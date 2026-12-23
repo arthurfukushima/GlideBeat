@@ -42,8 +42,10 @@ npm run dev
 | Mirrorball | Disco house | 122 |
 | Midnight Arcade | 90s Eurodance | 138 |
 | Gold Shoes | Funk / disco, sung | 114 |
+| Last Bell | Pop-punk, sung | 160 |
+| Corner Store Moon | Hip-hop / R&B, rap and sung | 92 |
 
-Gold Shoes was AI-generated with Google Flow Music. All other songs are synthesised by the code in `src/music`.
+Gold Shoes, Last Bell and Corner Store Moon were AI-generated with Google Flow Music. All other songs are synthesised by the code in `src/music`.
 
 ### Add a recorded song
 

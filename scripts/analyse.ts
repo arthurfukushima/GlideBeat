@@ -230,9 +230,11 @@ export function findGrid(drums: Float32Array, mix: Float32Array, hint?: number, 
   const swing = odd.length > 12 ? Math.max(0, Math.min(0.45, median(odd))) : 0;
   const err = off.map((o) => ({ t: o.t, d: o.d - (o.k % 2 !== 0 ? swing * sixteenth : 0) }));
   const window = eighth * 64;
+  // Only 8th notes count: swung 16ths move about by design.
+  const steady = off.filter((o) => o.k % 2 === 0);
   let drift = 0;
   for (let t = hits[0].t; t < hits[hits.length - 1].t; t += window) {
-    const part = err.filter((e) => e.t >= t && e.t < t + window).map((e) => e.d);
+    const part = steady.filter((e) => e.t >= t && e.t < t + window).map((e) => e.d);
     if (part.length > 8) drift = Math.max(drift, Math.abs(median(part)) * 1000);
   }
 
