@@ -7,7 +7,7 @@ import { FLICK_DOWN, FLICK_SIDE, FLICK_UP, SLIDES, TAP_LOW, TAP_SIDE, TAP_UP } f
 import { type Chart, type ChartNote, type Difficulty, RULES, type Rules } from './types.ts';
 import { validateChart } from './validate.ts';
 
-interface Style {
+export interface Style {
   /** Finest rhythm used, in beats. */
   grid: number;
   /** Notes per second at energy 0 and 1. */
@@ -26,15 +26,15 @@ const STYLES: Record<Difficulty, Style> = {
   hard: { grid: 0.25, density: [1.7, 3.8], metric: 0.25, sliderRate: 0.28, flickRate: 0.12, pace: 0.7 },
 };
 
-type Pt = [number, number];
+export type Pt = [number, number];
 interface Plan extends Cue {
   /** Quick notes skipped after this one: a slider can cover them. */
   tail: number[];
 }
 
-const hash = (s: string) => [...s].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0;
-const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const r3 = (v: number) => Math.round(v * 1000) / 1000;
+export const hash = (s: string) => [...s].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0;
+export const dist = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+export const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 export function pathLength(path: Pt[]) {
   let len = 0;
@@ -42,11 +42,11 @@ export function pathLength(path: Pt[]) {
   return len;
 }
 
-const sectionAt = (sections: Section[], bar: number) =>
+export const sectionAt = (sections: Section[], bar: number) =>
   sections.find((s) => bar >= s.bar && bar < s.bar + s.bars) ?? sections[sections.length - 1];
 
 /** Merge cues that share a moment, keeping the strongest and longest. */
-function mergeCues(cues: Cue[]): Cue[] {
+export function mergeCues(cues: Cue[]): Cue[] {
   const by = new Map<number, Cue>();
   for (const c of cues) {
     const key = Math.round(c.beat * 4);
@@ -64,7 +64,7 @@ function mergeCues(cues: Cue[]): Cue[] {
 }
 
 /** Pick which moments become notes, bar by bar, strongest first. */
-function selectRhythm(song: SongDef, cues: Cue[], st: Style, rules: Rules, spb: number): Plan[] {
+export function selectRhythm(song: SongDef, cues: Cue[], st: Style, rules: Rules, spb: number): Plan[] {
   const chosen: Cue[] = [];
   const gridGap = rules.minGap;
   const fits = (c: Cue) => chosen.every((o) => Math.abs(o.beat - c.beat) * spb >= gridGap - 1e-6);
@@ -115,7 +115,7 @@ function reachCost(p: Pt) {
 }
 
 /** The thumb covers what lies below and to the right of the touch point. */
-function hiddenCost(from: Pt, to: Pt) {
+export function hiddenCost(from: Pt, to: Pt) {
   const dx = to[0] - from[0];
   const dy = to[1] - from[1];
   const d = Math.hypot(dx, dy);
@@ -126,7 +126,7 @@ function hiddenCost(from: Pt, to: Pt) {
 
 const inside = (p: Pt) => p[0] >= 0 && p[0] <= 1 && p[1] >= 0 && p[1] <= 1;
 
-function curve(a: Pt, b: Pt, shape: string, amp: number): Pt[] {
+export function curve(a: Pt, b: Pt, shape: string, amp: number): Pt[] {
   const n = 16;
   const len = dist(a, b) || 1;
   const nx = -(b[1] - a[1]) / len;
@@ -165,7 +165,6 @@ function buildChart(song: SongDef, songCues: Cue[], difficulty: Difficulty, seed
   let sliderRun = 0;
   let sinceFlick = 9;
   let fastRun = 0; // quick gaps in a row up to the current note
-  let lastMove = '';
 
   for (let i = 0; i < plan.length; i++) {
     const c = plan[i];
@@ -302,7 +301,13 @@ function buildChart(song: SongDef, songCues: Cue[], difficulty: Difficulty, seed
     notes.push(note);
   }
 
-  // Flicks point at the next note, so the swipe already carries the thumb there.
+  aimFlicks(notes);
+  choreograph(song, notes);
+  return { song: song.id, difficulty, bpm: song.bpm, approach: rules.approach, notes };
+}
+
+/** Flicks point at the thumb's next note, so the swipe already carries it there. */
+export function aimFlicks(notes: ChartNote[]) {
   notes.forEach((n, i) => {
     if (n.type !== 'flick') return;
     const next = notes[i + 1];
@@ -313,9 +318,19 @@ function buildChart(song: SongDef, songCues: Cue[], difficulty: Difficulty, seed
     const raw = Math.atan2(next.y - n.y, next.x - n.x);
     n.dir = r3(Math.round(raw / (Math.PI / 4)) * (Math.PI / 4));
   });
+}
 
-  // Choreography.
-  notes.forEach((n) => {
+/** Gives every note its dance move. */
+export function choreograph(song: SongDef, notes: ChartNote[]) {
+  const spb = 60 / song.bpm;
+  let lastMove = '';
+  notes.forEach((n, i) => {
+    // A pair is one move, for both arms.
+    if (i && notes[i - 1].t === n.t) {
+      n.move = notes[i - 1].move;
+      return;
+    }
+    const pair = notes[i + 1]?.t === n.t;
     const bar = Math.floor(n.t / spb / 4 + 1e-3);
     const sec = sectionAt(song.sections, bar);
     const rand = rng(hash(`dance:${song.id}:${sec.kind}:${(bar - sec.bar) % 4}:${n.num}`));
@@ -329,11 +344,9 @@ function buildChart(song: SongDef, songCues: Cue[], difficulty: Difficulty, seed
       const dx = Math.cos(n.dir!);
       const dy = Math.sin(n.dir!);
       n.move = Math.abs(dx) > 0.5 ? pick(FLICK_SIDE, dx < 0 ? 'L' : 'R') : dy < 0 ? pick(FLICK_UP) : pick(FLICK_DOWN);
-    } else if (n.x > 0.36 && n.x < 0.64) n.move = n.y < 0.5 ? pick(TAP_UP) : pick(TAP_LOW);
+    } else if (pair || (n.x > 0.36 && n.x < 0.64)) n.move = n.y < 0.5 ? pick(TAP_UP) : pick(TAP_LOW);
     else n.move = pick(TAP_SIDE, n.x < 0.5 ? 'L' : 'R');
   });
-
-  return { song: song.id, difficulty, bpm: song.bpm, approach: rules.approach, notes };
 }
 
 /** Hand-written map for the tutorial: taps, then sliders, then flicks, then a mix. */

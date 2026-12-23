@@ -1,4 +1,5 @@
-// Renders songs to public/songs/<id>/audio.flac and writes their beat maps to chart.json.
+// Renders songs to public/songs/<id>/audio.flac and writes their beat maps to chart.json
+// (one thumb) and duo.json (two hands).
 //   node scripts/render-songs.ts [--charts-only] [song-id ...]
 // Recorded songs are cut from music/<id>/ instead; run scripts/import-song.ts on them first.
 // Each song renders in its own process, so the total time is that of the slowest one.
@@ -6,9 +7,10 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { duoTutorialChart, generateDuoChart, TUTORIAL_RULES } from '../src/charts/duo.ts';
 import { generateChart, tutorialChart } from '../src/charts/generate.ts';
-import { DIFFICULTIES, type SongFile } from '../src/charts/types.ts';
-import { validateChart } from '../src/charts/validate.ts';
+import { type Chart, DIFFICULTIES, type DuoFile, type SongFile } from '../src/charts/types.ts';
+import { validateChart, validateDuo } from '../src/charts/validate.ts';
 import { SR, type Stereo } from '../src/music/dsp.ts';
 import { limit, renderMix } from '../src/music/render.ts';
 import { ALL_SONGS, type RecordedSong, type SongDef } from '../src/songs/index.ts';
@@ -68,16 +70,24 @@ function writeCharts(song: SongDef) {
   mkdirSync(outDir + song.id, { recursive: true });
   if (song.loop) return;
   const file: SongFile = { id: song.id, bpm: song.bpm, length: songLength(song), sections: song.sections, charts: {} };
+  const duo: DuoFile = { id: song.id, charts: {} };
   const cues = songCues(song);
+  const report = (what: string, chart: Chart, problems: string[]) => {
+    const n = (t: string) => chart.notes.filter((x) => x.type === t).length;
+    const pairs = chart.notes.filter((x, i) => chart.notes[i + 1]?.t === x.t).length;
+    console.log(`${song.id.padEnd(17)} ${what.padEnd(10)} ${String(chart.notes.length).padStart(3)} notes  tap ${n('tap')}  slider ${n('slider')}  flick ${n('flick')}${chart.hands ? `  pairs ${pairs}` : ''}  problems ${problems.length}`);
+    for (const p of problems.slice(0, 5)) console.log(`   ! ${p}`);
+  };
   for (const d of song.tutorial ? (['easy'] as const) : DIFFICULTIES) {
     const chart = song.tutorial ? tutorialChart(song) : generateChart(song, cues, d);
     file.charts[d] = chart;
-    const n = (t: string) => chart.notes.filter((x) => x.type === t).length;
-    const problems = validateChart(chart);
-    console.log(`${song.id.padEnd(13)} ${d.padEnd(6)} ${String(chart.notes.length).padStart(3)} notes  tap ${n('tap')}  slider ${n('slider')}  flick ${n('flick')}  problems ${problems.length}`);
-    for (const p of problems.slice(0, 5)) console.log(`   ! ${p}`);
+    report(d, chart, validateChart(chart));
+    const two = song.tutorial ? duoTutorialChart(song) : generateDuoChart(song, cues, d);
+    duo.charts[d] = two;
+    report(`${d} duo`, two, validateDuo(two, song.tutorial ? TUTORIAL_RULES : undefined));
   }
   writeFileSync(`${outDir}${song.id}/chart.json`, JSON.stringify(file));
+  writeFileSync(`${outDir}${song.id}/duo.json`, JSON.stringify(duo));
 }
 
 function wav(bus: Stereo) {

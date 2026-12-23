@@ -2,7 +2,7 @@
 // and reports what happened, so tests can play whole maps without a browser.
 
 import type { Chart, ChartNote, Difficulty } from '../charts/types.ts';
-import { type Layout, toPx } from './layout.ts';
+import { handAt, type Layout, toPx } from './layout.ts';
 import { type Judge, judgeTiming, ScoreBoard, WINDOW } from './scoring.ts';
 
 export interface LiveNote {
@@ -24,6 +24,18 @@ export interface LiveNote {
   doneAt: number;
   /** Song time of the last too-early tap, for the shake animation. */
   earlyAt: number;
+  /** The same thumb's previous note, and the other half of a pair. */
+  prev: LiveNote | null;
+  twin: LiveNote | null;
+}
+
+interface Pointer {
+  x: number;
+  y: number;
+  /** Two hands: the half it touched down in. It counts there and nowhere else. */
+  hand?: 0 | 1;
+  /** Strayed over the middle line. */
+  over: boolean;
 }
 
 export type GameEvent =
@@ -31,12 +43,15 @@ export type GameEvent =
   | { k: 'tick'; note: LiveNote; x: number; y: number; ok: boolean }
   | { k: 'arm'; note: LiveNote; x: number; y: number }
   | { k: 'stray'; x: number; y: number }
+  | { k: 'cross' }
   | { k: 'fever'; on: boolean }
   | { k: 'failed' };
 
 const FLICK_TIME = 0.3;
 const FLICK_ANGLE = (55 * Math.PI) / 180;
 const TAIL_SLACK = 0.09;
+/** How far a thumb may lean over the middle line, in pixels. */
+const LEAN = 12;
 
 const cache = new WeakMap<ChartNote, number[]>();
 
@@ -67,7 +82,8 @@ export class GameLogic {
   private readonly emit: (e: GameEvent) => void;
   private readonly noFail: boolean;
   private readonly tickLen: number;
-  private pointers = new Map<number, [number, number]>();
+  private readonly duo: boolean;
+  private pointers = new Map<number, Pointer>();
   private first = 0;
   private assistUntil = -Infinity;
 
@@ -77,10 +93,19 @@ export class GameLogic {
     this.noFail = !!o.noFail || chart.difficulty === 'easy';
     this.board = new ScoreBoard(chart.difficulty);
     this.tickLen = 30 / chart.bpm;
+    this.duo = chart.hands === 2;
     this.notes = chart.notes.map((n, index) => ({
       n, index, state: 'idle', judge: null, followed: 0, holding: false, touched: false, nextTick: n.t + this.tickLen,
-      downX: 0, downY: 0, downT: 0, pointer: -1, doneAt: 0, earlyAt: -9,
+      downX: 0, downY: 0, downT: 0, pointer: -1, doneAt: 0, earlyAt: -9, prev: null, twin: null,
     }));
+    this.notes.forEach((l, i) => {
+      l.prev = this.notes.slice(0, i).findLast((o) => o.n.hand === l.n.hand) ?? null;
+      const next = this.notes[i + 1];
+      if (this.duo && next?.n.t === l.n.t) {
+        l.twin = next;
+        next.twin = l;
+      }
+    });
   }
 
   /** Starts partway through: earlier notes are dropped without being judged. */
@@ -143,12 +168,13 @@ export class GameLogic {
   down(id: number, t: number, x: number, y: number) {
     if (this.failed) return;
     this.update(t);
-    this.pointers.set(id, [x, y]);
+    const hand = this.duo ? handAt(this.layout, x) : undefined;
+    this.pointers.set(id, { x, y, hand, over: false });
     let blocked: LiveNote | null = null;
     for (let i = this.first; i < this.notes.length; i++) {
       const l = this.notes[i];
       if (l.n.t - t > 0.6) break;
-      if (l.state !== 'idle') continue;
+      if (l.state !== 'idle' || l.n.hand !== hand) continue;
       const err = t - l.n.t;
       if (err < -WINDOW.good) {
         // Too early: shake the note instead of punishing the tap.
@@ -167,7 +193,7 @@ export class GameLogic {
       }
       blocked ??= l;
     }
-    const slider = this.notes.find((l) => l.state === 'active');
+    const slider = this.notes.find((l) => l.state === 'active' && l.n.hand === hand);
     if (!slider) this.emit({ k: 'stray', x, y });
   }
 
@@ -195,8 +221,17 @@ export class GameLogic {
   }
 
   move(id: number, t: number, x: number, y: number) {
-    if (!this.pointers.has(id)) return;
-    this.pointers.set(id, [x, y]);
+    const p = this.pointers.get(id);
+    if (!p) return;
+    p.x = x;
+    p.y = y;
+    if (this.duo) {
+      const mid = this.layout.width / 2;
+      const over = handAt(this.layout, x) !== p.hand && Math.abs(x - mid) > LEAN;
+      // Only worth a warning when it costs something: swipes often end over the line.
+      if (over && !p.over && this.notes.some((q) => q.state === 'active' && q.n.hand === p.hand)) this.emit({ k: 'cross' });
+      p.over = over;
+    }
     const l = this.notes.find((q) => q.state === 'armed' && q.pointer === id);
     if (l) this.checkFlick(l, t, x, y);
   }
@@ -255,8 +290,8 @@ export class GameLogic {
     const [bx, by] = this.ball(l, t);
     const reach = this.layout.hitR * 1.65;
     l.holding = t < this.assistUntil && l.touched;
-    for (const [x, y] of this.pointers.values()) {
-      if (Math.hypot(x - bx, y - by) <= reach) {
+    for (const { x, y, hand, over } of this.pointers.values()) {
+      if (hand === n.hand && !over && Math.hypot(x - bx, y - by) <= reach) {
         l.holding = true;
         l.touched = true;
       }

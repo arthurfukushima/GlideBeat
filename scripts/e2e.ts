@@ -1,23 +1,28 @@
 // Plays the production build in a real browser.   npm run build && npm run e2e
 //   - every song and difficulty from start to finish with a scripted thumb (real pointer events)
+//   - two-handed maps of a few songs with two scripted thumbs, and genuine touches with two fingers
 //   - a run without input, which has to fail
 //   - the menus, style screen, pause/resume, settings, calibration and a genuine touch
+// Add words to run only the checks with one of them in the name:   npm run e2e -- duo menus
+// Set E2E_PORT to run it next to another copy of the project.
 // Up to MAX_GAMES run at the same time; more would make frames late and fail good maps.
+// On a busy computer, lower it with E2E_GAMES=3.
 
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { preview } from 'vite';
 import type { App } from '../src/app.ts';
 import type { audio } from '../src/core/audio.ts';
 import type { save } from '../src/core/store.ts';
-import { DIFFICULTIES } from '../src/charts/types.ts';
+import { DIFFICULTIES, type Hands } from '../src/charts/types.ts';
 import { SONGS, type SongDef } from '../src/songs/index.ts';
 
 declare global {
   interface Window { __gb: { app: App; audio: typeof audio; save: typeof save } }
 }
 
-const server = await preview({ preview: { port: 5310 }, logLevel: 'error' });
-const base = 'http://localhost:5310/';
+const port = Number(process.env.E2E_PORT ?? 5310);
+const server = await preview({ preview: { port, strictPort: true }, logLevel: 'error' });
+const base = `http://localhost:${port}/`;
 const problems: string[] = [];
 const check = (ok: boolean, what: string) => {
   if (!ok) problems.push(what);
@@ -44,10 +49,10 @@ const report = (p: Page) => p.evaluate(() => {
   return { ...b.counts, combo: b.maxCombo, total: s.logic.totalJudgements, acc: b.accuracy, rank: b.rank, score: b.score, frame: f[f.length >> 1], worst: s.worstFrame, late: e[e.length >> 1] };
 });
 
-async function fullRun(b: Browser, def: SongDef, diff: string) {
+async function fullRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1) {
   const song = def.id;
-  const name = `${song} ${diff}`;
-  const p = await open(b, name, `?auto=perfect&song=${song}&diff=${diff}`);
+  const name = `${song} ${diff}${hands === 2 ? ' duo' : ''}`;
+  const p = await open(b, name, `?auto=perfect&song=${song}&diff=${diff}&hands=${hands}`);
   await p.waitForSelector('.results', { timeout: ((def.bars * 240) / def.bpm + 45) * 1000 });
   const r = await report(p);
   console.log(`${name.padEnd(22)} ${r.rank}  ${r.combo}/${r.total} combo  ${r.perfect}/${r.great}/${r.good}/${r.miss}  ${(r.acc * 100).toFixed(1)}%  ${r.score} pts  hit +${r.late.toFixed(1)} ms  frame ${r.frame.toFixed(1)} ms, worst ${r.worst.toFixed(0)}`);
@@ -62,6 +67,71 @@ async function failRun(b: Browser) {
   await p.click('[data-act=quit]');
   await p.waitForSelector('.select');
   console.log('no input               fails and returns to song select');
+  await p.context().close();
+}
+
+/** Picks two hands in the menu, then plays the first pair of a song with two real fingers at once. */
+async function twoFingers(b: Browser) {
+  const p = await open(b, 'two fingers', '', { width: 390, height: 844 });
+  await p.evaluate(() => { window.__gb.save.tutorialDone = true; });
+  await p.tap('[data-act=enter]');
+  await p.tap('[data-act=play-menu]');
+  await p.tap('[data-h="2"]');
+  check(await p.evaluate(() => window.__gb.save.hands === 2 && window.__gb.app.field.layout.hands === 2), 'two fingers: mode was not selected');
+  await p.tap('.d-hard');
+  await p.tap('[data-act=start]');
+  await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 30_000 });
+  const pair = await p.evaluate(() => {
+    const { app } = window.__gb;
+    const s = app.session!;
+    const a = s.logic.notes.find((l) => l.twin && l.n.type === 'tap' && l.n.t > 1)!;
+    // Notes before the pair would drain the energy, as nobody plays them.
+    s.logic.skipTo(a.n.t - 0.001);
+    const l = app.field.layout;
+    return { i: a.index, t: a.n.t, points: [a, a.twin!].map(({ n }, id) => ({ x: l.ox + n.x * l.w, y: l.oy + n.y * l.h, id })) };
+  });
+  const cdp = await p.context().newCDPSession(p);
+  await p.waitForFunction((t) => window.__gb.app.session!.time >= t - 0.03, pair.t, { polling: 4, timeout: 60_000 });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pair.points });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await p.waitForTimeout(100);
+  const judges = await p.evaluate((i) => window.__gb.app.session!.logic.notes.slice(i, i + 2).map((l) => l.judge), pair.i);
+  check(judges.every((j) => j && j !== 'miss'), `two fingers: pair was ${judges.join(' and ')}`);
+  console.log(`two fingers            pair ${judges.join(' and ')}`);
+  await p.context().close();
+}
+
+/** The keys that stand in for thumbs on a computer. */
+async function duoKeys(b: Browser) {
+  const p = await open(b, 'duo keys', '?hands=2');
+  await p.tap('[data-act=enter]');
+  await p.tap('[data-act=tutorial]');
+  await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 30_000 });
+  await p.evaluate(() => new Promise<void>((done) => {
+    const s = window.__gb.app.session!;
+    const press = (hand: number, down: boolean) => dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { key: hand ? 'x' : 'z' }));
+    const queues = [0, 1].map((h) => s.logic.notes.filter((l) => l.n.hand === h));
+    const held: (number | null)[] = [null, null];
+    const timer = setInterval(() => {
+      queues.forEach((q, h) => {
+        if (held[h] !== null) {
+          if (s.time < held[h]) return;
+          press(h, false);
+          held[h] = null;
+        } else if (q.length && s.time >= q[0].n.t) {
+          press(h, true);
+          held[h] = q.shift()!.n.end + 0.03;
+        }
+      });
+      if (!queues[0].length && !queues[1].length && held.every((x) => x === null)) {
+        clearInterval(timer);
+        done();
+      }
+    }, 4);
+  }));
+  const r = await report(p);
+  check(r.miss === 0 && r.combo === r.total, `duo keys: dropped ${r.miss} of ${r.total} (${r.perfect}/${r.great}/${r.good})`);
+  console.log(`duo keys               ${r.rank}  ${r.combo}/${r.total} combo`);
   await p.context().close();
 }
 
@@ -163,15 +233,24 @@ async function menus(b: Browser) {
 }
 
 // One GPU process cannot keep this many games smooth, so spread them over several browsers.
-const browsers = await Promise.all(Array.from({ length: 6 }, () => chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'msedge', args: ['--enable-gpu', '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'] })));
+const browsers = await Promise.all(Array.from({ length: Math.min(6, Number(process.env.E2E_GAMES ?? 6)) }, () => chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'msedge', args: ['--enable-gpu', '--autoplay-policy=no-user-gesture-required', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows'] })));
 let turn = 0;
 const next = () => browsers[turn++ % browsers.length];
-const guard = (name: string, job: Promise<void>) => job.catch((e: Error) => void problems.push(`${name}: ${e.message.split('\n')[0]}`));
-const MAX_GAMES = 9;
+const only = process.argv.slice(2);
+const guard = async (name: string, job: () => Promise<void>) => {
+  if (only.length && !only.some((word) => name.includes(word))) return;
+  await job().catch((e: Error) => void problems.push(`${name}: ${e.message.split('\n')[0]}`));
+};
+const MAX_GAMES = Number(process.env.E2E_GAMES ?? 9);
+// The unit tests play every two-handed map; here the fastest and busiest ones are enough.
+const DUO_SONGS = SONGS.filter((s) => ['hyperglide', 'last-bell', 'neon-skyline'].includes(s.id));
 const queue = [
-  () => guard('menus', menus(next())),
-  () => guard('no input', failRun(next())),
-  ...SONGS.flatMap((s) => DIFFICULTIES.map((d) => () => guard(`${s.id} ${d}`, fullRun(next(), s, d)))),
+  () => guard('menus', () => menus(next())),
+  () => guard('no input', () => failRun(next())),
+  () => guard('two fingers', () => twoFingers(next())),
+  () => guard('duo keys', () => duoKeys(next())),
+  ...DUO_SONGS.flatMap((s) => DIFFICULTIES.map((d) => () => guard(`${s.id} ${d} duo`, () => fullRun(next(), s, d, 2)))),
+  ...SONGS.flatMap((s) => DIFFICULTIES.map((d) => () => guard(`${s.id} ${d}`, () => fullRun(next(), s, d)))),
 ];
 await Promise.all(Array.from({ length: MAX_GAMES }, async () => {
   for (let job = queue.shift(); job; job = queue.shift()) await job();

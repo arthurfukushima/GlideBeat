@@ -1,4 +1,4 @@
-import { DIFFICULTIES, type Difficulty } from '../charts/types.ts';
+import { DIFFICULTIES, type Difficulty, type Hands } from '../charts/types.ts';
 import { bestKey, save } from '../core/store.ts';
 import { isUnlocked, type Item, type Slot, WARDROBE } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
@@ -13,10 +13,10 @@ export const splashScreen = () => `
     <button class="splash" data-act="enter"><span>Tap to start</span></button>
   </section>`;
 
-export const titleScreen = () => `
+export const titleScreen = (hands: Hands) => `
   <section class="screen title">
     <h1 class="logo" aria-label="GlideBeat"><span>GLIDE</span><span>BEAT</span></h1>
-    <p class="tag">One thumb. Every beat is a move.</p>
+    <p class="tag">${hands === 2 ? 'Two thumbs' : 'One thumb'}. Every beat is a move.</p>
     <div class="stack">
       <button class="btn main" data-act="play-menu">Play</button>
       <button class="btn" data-act="style">${ICON.style} Style your dancer</button>
@@ -73,9 +73,9 @@ export const firstTimeScreen = () => `
     </div>
   </section>`;
 
-export function selectScreen(index: number, diff: Difficulty) {
+export function selectScreen(index: number, diff: Difficulty, hands: Hands) {
   const rows = SONGS.map((s, i) => {
-    const best = save.best[bestKey(s.id, diff)];
+    const best = save.best[bestKey(s.id, diff, hands)];
     return `<button class="song ${i === index ? 'on' : ''}" data-act="song" data-i="${i}" aria-pressed="${i === index}" style="--a:${s.colors[0]};--b:${s.colors[1]}">
       ${cover(s.id, s.colors)}
       <span class="song-text"><b>${s.title}</b><small>${s.style} · ${Math.round(s.bpm)} BPM</small></span>
@@ -83,11 +83,13 @@ export function selectScreen(index: number, diff: Difficulty) {
     </button>`;
   }).join('');
   const tabs = DIFFICULTIES.map((d) => `<button class="${d === diff ? 'on' : ''} d-${d}" data-act="diff" data-d="${d}" aria-pressed="${d === diff}">${NAMES[d]}<i>${SONGS[index].levels[d]}</i></button>`).join('');
+  const modes = ([1, 2] as const).map((h) => `<button class="${h === hands ? 'on' : ''}" data-act="hands" data-h="${h}" aria-pressed="${h === hands}">${h === 1 ? '1 hand' : '2 hands'}</button>`).join('');
   return `
   <section class="screen select">
     <header><button class="icon-btn" data-act="home" aria-label="Back">${ICON.back}</button><h2>Pick a track</h2><button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.settings}</button></header>
     <div class="sheet">
       <div class="songs">${rows}</div>
+      <div class="tabs hands" role="group" aria-label="Hands">${modes}</div>
       <div class="tabs" role="group" aria-label="Difficulty">${tabs}</div>
       <button class="btn main" data-act="start">${ICON.play} Dance</button>
     </div>
@@ -132,14 +134,14 @@ export const readyScreen = () => `
 
 const CHEER: Record<string, string> = { SS: 'ULTIMATE', S: 'SENSATIONAL', A: 'GREAT SHOW', B: 'NICE MOVES', C: 'KEEP DANCING', D: 'WARMING UP' };
 
-export function resultScreen(s: SongDef, d: Difficulty, b: ScoreBoard, isBest: boolean) {
+export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, b: ScoreBoard, isBest: boolean) {
   const lines: [string, string, string] = b.fullCombo ? [CHEER[b.rank], 'FULL COMBO', `${b.rank} RANK`] : ['STAGE CLEAR', CHEER[b.rank], `${b.rank} RANK`];
   const cell = (k: string, v: number, c: string) => `<div class="${c}"><b>${v}</b><small>${k}</small></div>`;
   return `
   <section class="screen results">
     <div class="sheet clear">
       ${badge(lines, b.stars)}
-      <p class="song-line">${s.title} · ${NAMES[d]}</p>
+      <p class="song-line">${s.title} · ${NAMES[d]}${hands === 2 ? ' · 2 hands' : ''}</p>
       <div class="big-score"><b id="final-score">0</b>${isBest ? '<em>New best</em>' : ''}</div>
       <div class="facts"><span>${(b.accuracy * 100).toFixed(1)}% accuracy</span><span>${b.maxCombo}x max combo</span></div>
       <div class="cells">${cell('Perfect', b.counts.perfect, 'c-p')}${cell('Great', b.counts.great, 'c-g')}${cell('Good', b.counts.good, 'c-o')}${cell('Miss', b.counts.miss, 'c-m')}</div>

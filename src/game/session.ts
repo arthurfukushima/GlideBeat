@@ -7,6 +7,7 @@ import type { SongDef } from '../songs/index.ts';
 import type { Stage } from '../stage/stage.ts';
 import type { Hud } from '../ui/hud.ts';
 import { Bot, type BotMode } from './bot.ts';
+import { handAt, toPx } from './layout.ts';
 import { type GameEvent, GameLogic } from './logic.ts';
 import type { Playfield } from './playfield.ts';
 
@@ -16,6 +17,14 @@ const TIPS: [number, number, string, string][] = [
   [17, 28, 'Follow the ribbon', 'Press the circle, then keep your thumb on the ball.'],
   [29, 40, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
   [41, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
+];
+const DUO_TIPS: typeof TIPS = [
+  [0, 15, 'A thumb for each side', 'Left thumb plays the left half, right thumb the right half.'],
+  [16, 21, 'Both at once', 'Tap linked circles together.'],
+  [22, 32, 'Follow the ribbon', 'Keep your thumb on the ball, on its own side of the line.'],
+  [33, 41, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
+  [42, 53, 'One holds, one taps', 'Keep the ribbon while the other thumb taps.'],
+  [54, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
 ];
 
 export interface SessionHooks {
@@ -27,7 +36,7 @@ export class Session {
   readonly song: SongDef;
   readonly chart: Chart;
   readonly logic: GameLogic;
-  readonly bot: Bot | null;
+  readonly bots: Bot[];
   state: 'play' | 'paused' | 'resuming' | 'failing' | 'ending' | 'over' = 'play';
   private readonly file: SongFile;
   private readonly buffer: AudioBuffer;
@@ -44,6 +53,10 @@ export class Session {
   private counted = 0;
   private lastMilestone = 0;
   private lastT = -LEAD_IN;
+  /** Beat time of the last dance move: the second tap of a pair must not start it again. */
+  private danced = -1;
+  /** Hands whose key is held down, in two-handed play. */
+  private readonly keys = new Set<0 | 1>();
   /** Difference in ms between each hit and the beat, for tests and tuning. */
   readonly errors: number[] = [];
   /** Longest frame during play in ms, for tests and tuning. */
@@ -62,9 +75,14 @@ export class Session {
     this.logic = new GameLogic(o.chart, o.field.layout, (e) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial });
     this.from = o.from ?? 0;
     if (this.from) this.logic.skipTo(this.from + 0.5);
-    this.bot = o.bot ? new Bot(this.logic, o.bot) : null;
+    const { bot } = o;
+    this.bots = !bot ? [] : this.duo ? [new Bot(this.logic, bot, 0), new Bot(this.logic, bot, 1)] : [new Bot(this.logic, bot)];
     const last = o.chart.notes[o.chart.notes.length - 1];
     this.lastEnd = last.end;
+  }
+
+  get duo() {
+    return this.chart.hands === 2;
   }
 
   get time() {
@@ -91,7 +109,7 @@ export class Session {
     this.hud.show(true, this.song.tutorial);
     audio.play(this.buffer, this.from, LEAD_IN);
     // On a timer, not per frame: real touches also arrive while a frame is being drawn.
-    if (this.bot) this.botTimer = window.setInterval(() => this.state === 'play' && this.runBot(audio.songTime()), 4);
+    if (this.bots.length) this.botTimer = window.setInterval(() => this.state === 'play' && this.runBot(audio.songTime()), 4);
     if (!this.song.tutorial) this.hud.banner('READY?');
   }
 
@@ -104,13 +122,13 @@ export class Session {
 
   down(e: PointerEvent, x: number, y: number) {
     if (this.state !== 'play') return;
-    this.field.pointer(x, y, true);
+    this.field.pointer(x, y, true, e.pointerId);
     this.logic.down(e.pointerId, this.songTimeOf(e), x, y);
   }
 
   move(e: PointerEvent, x: number, y: number) {
     if (this.state !== 'play' || !this.logic.pointerPositions.has(e.pointerId)) return;
-    this.field.pointer(x, y, false);
+    this.field.pointer(x, y, false, e.pointerId);
     this.logic.move(e.pointerId, this.songTimeOf(e), x, y);
   }
 
@@ -118,10 +136,43 @@ export class Session {
     if (this.state === 'play') this.logic.up(e.pointerId, this.songTimeOf(e));
   }
 
-  key(down: boolean, x: number, y: number) {
+  /** `side` is the half of the screen a key plays in two-handed mode; with one hand, keys tap at the pointer. */
+  key(down: boolean, side: 0 | 1, x: number, y: number) {
     if (this.state !== 'play') return;
+    if (this.duo) return this.handKey(down, side);
     if (down) this.logic.down(900, audio.songTime(), x, y);
     else this.logic.up(900, audio.songTime());
+  }
+
+  /** A mouse can't be in two places, so on a computer each hand has a key that aims by itself. */
+  private handKey(down: boolean, side: 0 | 1) {
+    const { logic } = this;
+    const { layout } = logic;
+    const hand = handAt(layout, side * layout.width);
+    const id = 901 + hand;
+    const t = audio.songTime();
+    if (!down) {
+      this.keys.delete(hand);
+      logic.up(id, t);
+      return;
+    }
+    logic.update(t);
+    const l = logic.notes.find((q) => q.n.hand === hand && q.state !== 'done');
+    if (!l) return;
+    this.keys.add(hand);
+    const [x, y] = l.state === 'active' ? logic.ball(l, t) : toPx(layout, l.n.x, l.n.y);
+    logic.down(id, t, x, y);
+    if (l.state !== 'armed') return;
+    const dir = layout.mirror ? Math.PI - l.n.dir! : l.n.dir!;
+    logic.move(id, t, x + Math.cos(dir) * layout.noteR, y + Math.sin(dir) * layout.noteR);
+  }
+
+  /** Held keys keep following their ribbon. */
+  private steerKeys(t: number) {
+    for (const hand of this.keys) {
+      const l = this.logic.notes.find((q) => q.n.hand === hand && q.state === 'active');
+      if (l) this.logic.move(901 + hand, t, ...this.logic.ball(l, t));
+    }
   }
 
   // ---------------------------------------------------------------- pause
@@ -136,6 +187,7 @@ export class Session {
     this.state = 'paused';
     audio.stop();
     this.logic.releaseAll();
+    this.keys.clear();
     return true;
   }
 
@@ -173,6 +225,9 @@ export class Session {
       case 'stray':
         field.stray(e.x, e.y);
         break;
+      case 'cross':
+        field.cross();
+        break;
       case 'tick':
         field.tick(e.x, e.y, e.ok, e.note);
         if (e.ok) {
@@ -193,8 +248,9 @@ export class Session {
         if (e.part !== 'tail') this.errors.push((t - n.t) * 1000);
         const gain = e.judge === 'perfect' ? 1 : e.judge === 'great' ? 0.85 : 0.6;
         audio.sfx(e.part === 'flick' ? 'flick' : e.part === 'tail' ? 'end' : 'tap', { gain, pan });
-        if (e.part === 'tail') stage.dancer.pulse(0.5);
+        if (e.part === 'tail' || (this.duo && n.t === this.danced)) stage.dancer.pulse(0.5);
         else stage.dancer.trigger(n.move, { judge: e.judge, t, spb: this.spb, hold: n.end - t, tier: this.tier(), accent: n.accent });
+        if (e.part !== 'tail') this.danced = n.t;
         stage.hit(e.part === 'flick' ? 0.9 : n.accent ? 0.6 : 0.28);
         const c = this.logic.board.combo;
         const step = c >= 100 ? 50 : 25;
@@ -234,6 +290,7 @@ export class Session {
       const t = audio.songTime();
       if (t > 0 && this.lastT > 0) this.worstFrame = Math.max(this.worstFrame, (t - this.lastT) * 1000);
       this.lastT = t;
+      if (this.keys.size) this.steerKeys(t);
       logic.update(t);
       this.follow(t);
       if (this.state === 'play' && logic.finished && t > this.lastEnd + 0.45) this.finish();
@@ -271,10 +328,12 @@ export class Session {
 
   private runBot(t: number) {
     const box = this.field.el.getBoundingClientRect();
-    for (const a of this.bot!.step(t)) {
-      const type = { down: 'pointerdown', move: 'pointermove', up: 'pointerup' }[a.k];
-      this.field.el.dispatchEvent(new PointerEvent(type, { pointerId: 77, clientX: box.left + a.x, clientY: box.top + a.y, bubbles: true, cancelable: true, isPrimary: true }));
-    }
+    this.bots.forEach((bot, i) => {
+      for (const a of bot.step(t)) {
+        const type = { down: 'pointerdown', move: 'pointermove', up: 'pointerup' }[a.k];
+        this.field.el.dispatchEvent(new PointerEvent(type, { pointerId: 77 + i, clientX: box.left + a.x, clientY: box.top + a.y, bubbles: true, cancelable: true, isPrimary: i === 0 }));
+      }
+    });
   }
 
   private follow(t: number) {
@@ -291,7 +350,7 @@ export class Session {
     }
     if (this.song.tutorial) {
       const b = t / this.spb;
-      const tip = TIPS.find(([a, z]) => b >= a - 3 && b < z);
+      const tip = (this.duo ? DUO_TIPS : TIPS).find(([a, z]) => b >= a - 3 && b < z);
       this.hud.caption(tip?.[2] ?? '', tip?.[3] ?? '');
     }
   }

@@ -1,6 +1,6 @@
 # GlideBeat
 
-A one-thumb dance rhythm game for the browser. The dancer performs in the top half of the screen, you play in the bottom half, and every note you hit is a dance move.
+A dance rhythm game for the browser, played with one thumb or two. The dancer performs at the top of the screen, you play below, and every note you hit is a dance move.
 
 **[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
 
@@ -31,6 +31,16 @@ npm run dev
 - Running out of energy ends the song on Normal and Hard. Easy never fails.
 - On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
 
+### Two hands
+
+Pick **2 hands** above the difficulty. The play area grows to 60% of the screen and splits down the middle: the left thumb plays the blue notes, the right thumb the pink ones.
+
+- A thumb only counts in the half where it touched down. If it strays over the line it lets go of its ribbon until it comes back.
+- Linked circles are a pair: tap both at once.
+- Easy mostly alternates between hands. Normal adds pairs, and taps for one hand while the other holds a ribbon. Hard adds ribbons for both hands.
+- Best scores are kept apart from one-thumb scores.
+- On a computer, Z plays the left half and X the right. They aim by themselves; hold the key to follow a ribbon.
+
 ## Songs
 
 | Song | Style | BPM |
@@ -59,9 +69,9 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 1. Copy a file in `src/songs/` and edit it. Melodies are 16-step text patterns: a number is a scale note, `.` holds it, `-` is silence. Notes marked with `cue` can become playable notes.
 2. Add the song to the end of the list in `src/songs/index.ts`, and optionally a cover in `src/ui/icons.ts`.
-3. Run `npm run songs` (needs `ffmpeg`). It writes the audio and all three beat maps to `public/songs/<id>/`.
+3. Run `npm run songs` (needs `ffmpeg`). It writes the audio and the beat maps for one hand (`chart.json`) and two (`duo.json`) to `public/songs/<id>/`.
 
-`npm run charts` rebuilds only the beat maps, which is quick when tuning difficulty. The limits that keep maps playable with one thumb are in `RULES` in `src/charts/types.ts`.
+`npm run charts` rebuilds only the beat maps, which is quick when tuning difficulty. The limits that keep maps playable with one thumb are in `RULES` in `src/charts/types.ts`. For two hands, tune `STYLES` in `src/charts/duo.ts` and `DUO_RULES` in `src/charts/types.ts`.
 
 ## Change the dancer
 
@@ -83,7 +93,7 @@ npm run build && npm run e2e     # plays every map in Microsoft Edge (about 5 mi
 
 Set `BROWSER_CHANNEL=chrome` to use Chrome instead.
 
-To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`. Add `&from=40` to start 40 seconds in.
+To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`. Add `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
 
 ## Code map
 
@@ -91,7 +101,7 @@ To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`
 |---|---|
 | `src/core` | Audio playback, song clock, saved data |
 | `src/music`, `src/songs` | Synth, mixer, compositions |
-| `src/charts` | Beat-map generator and one-thumb validator |
+| `src/charts` | Beat-map generators and validators, for one thumb and two |
 | `scripts` | Song renderer, recorded-song importer, browser tests |
 | `music` | Source files of recorded songs, not part of the built game |
 | `src/game` | Rules, scoring, playfield drawing, play session |

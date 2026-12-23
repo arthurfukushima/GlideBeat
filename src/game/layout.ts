@@ -1,3 +1,5 @@
+import type { Hands } from '../charts/types.ts';
+
 /** Maps playfield units (0 to 1) to pixels. */
 export interface Layout {
   /** Playfield panel, in CSS pixels. */
@@ -13,16 +15,22 @@ export interface Layout {
   /** Touch radius around a note. Never below 44 px. */
   hitR: number;
   mirror: boolean;
+  hands: Hands;
 }
 
-export function makeLayout(width: number, screenH: number, mirror: boolean, safeBottom = 0): Layout {
-  const top = Math.round(screenH * 0.5);
+export function makeLayout(width: number, screenH: number, mirror: boolean, safeBottom = 0, hands: Hands = 1): Layout {
+  // Two thumbs share the width, so they get more height, smaller notes and narrower margins.
+  const duo = hands === 2;
+  const top = Math.round(screenH * (duo ? 0.4 : 0.5));
   const height = screenH - top;
-  const noteR = Math.max(29, Math.min(40, width * 0.086));
-  const mx = noteR + 14;
+  const noteR = duo ? Math.max(29, Math.min(38, width * 0.077)) : Math.max(29, Math.min(40, width * 0.086));
+  const mx = noteR + (duo ? 6 : 14);
   const mt = noteR + 34;
   const mb = noteR + 18 + safeBottom;
-  return { top, width, height, ox: mx, oy: top + mt, w: width - mx * 2, h: height - mt - mb, noteR, hitR: Math.max(46, noteR * 1.45), mirror };
+  return { top, width, height, ox: mx, oy: top + mt, w: width - mx * 2, h: height - mt - mb, noteR, hitR: Math.max(46, noteR * 1.45), mirror, hands };
 }
+
+/** The hand that owns a point of a two-handed field. */
+export const handAt = (l: Layout, x: number): 0 | 1 => (x < l.width / 2 !== l.mirror ? 0 : 1);
 
 export const toPx = (l: Layout, x: number, y: number): [number, number] => [l.ox + (l.mirror ? 1 - x : x) * l.w, l.oy + y * l.h];

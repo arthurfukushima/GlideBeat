@@ -1,4 +1,4 @@
-import type { Difficulty, SongFile } from './charts/types.ts';
+import type { Difficulty, DuoFile, Hands, SongFile } from './charts/types.ts';
 import { DIFFICULTIES } from './charts/types.ts';
 import { audio } from './core/audio.ts';
 import { persist, recordBest, save, type Settings } from './core/store.ts';
@@ -32,7 +32,8 @@ export class App {
   private readonly shade = $('#shade');
   private song = Math.min(SONGS.length - 1, save.lastSong);
   private diff: Difficulty = save.lastDifficulty;
-  private readonly files = new Map<string, Promise<SongFile>>();
+  private hands: Hands = save.hands;
+  private readonly files = new Map<string, Promise<unknown>>();
   private before: ScreenName = 'title';
   private styleTab = ui.STYLE_TABS[0].id;
   private last = performance.now();
@@ -60,6 +61,7 @@ export class App {
     const q = new URLSearchParams(location.search);
     const auto = q.get('auto');
     this.bot = auto === 'perfect' || auto === 'sloppy' || auto === 'none' ? auto : null;
+    if (q.has('hands')) this.hands = q.get('hands') === '2' ? 2 : 1;
     this.stage = new Stage(this.stageEl);
     this.stage.dancer.wear(save.style);
     this.field = new Playfield(this.fieldEl);
@@ -71,7 +73,7 @@ export class App {
     this.applySettings();
     this.resize();
     this.bind();
-    // Test entry: /?auto=perfect&song=neon-skyline&diff=hard&from=40 starts a run at once.
+    // Test entry: /?auto=perfect&song=neon-skyline&diff=hard&hands=2&from=40 starts a run at once.
     const want = SONGS.find((s) => s.id === q.get('song')) ?? (q.get('song') === TUTORIAL.id ? TUTORIAL : null);
     const d = DIFFICULTIES.find((x) => x === q.get('diff'));
     // Browsers block sound until a tap, so the menu music starts from a splash screen.
@@ -86,7 +88,8 @@ export class App {
     const r = this.frameEl.getBoundingClientRect();
     this.box = { left: r.left, top: r.top };
     const safe = parseFloat(getComputedStyle(this.frameEl).getPropertyValue('--sab')) || 0;
-    const layout = makeLayout(r.width, r.height, save.settings.leftHanded, safe);
+    const layout = makeLayout(r.width, r.height, save.settings.leftHanded, safe, this.hands);
+    this.frameEl.style.setProperty('--split', `${(layout.top / r.height) * 100}%`);
     this.field.resize(r.width, r.height, layout);
     if (this.session) this.session.logic.layout = layout;
     this.sizeStage();
@@ -122,7 +125,7 @@ export class App {
   private show(name: ScreenName) {
     this.screen = name;
     const html: Partial<Record<ScreenName, () => string>> = {
-      splash: ui.splashScreen, title: ui.titleScreen, first: ui.firstTimeScreen, select: () => ui.selectScreen(this.song, this.diff), settings: ui.settingsScreen,
+      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands), first: ui.firstTimeScreen, select: () => ui.selectScreen(this.song, this.diff, this.hands), settings: ui.settingsScreen,
       calibrate: ui.calibrateScreen, style: () => ui.styleScreen(this.styleTab), ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
       fail: () => ui.failScreen(Math.round((this.session?.progress ?? 0) * 100)),
     };
@@ -173,17 +176,26 @@ export class App {
     setTimeout(() => el.classList.remove('on'), 3600);
   }
 
-  private file(id: string) {
-    let f = this.files.get(id);
+  private json<T>(path: string) {
+    let f = this.files.get(path) as Promise<T> | undefined;
     if (!f) {
-      f = fetch(`${import.meta.env.BASE_URL}songs/${id}/chart.json`).then((r) => {
+      f = fetch(`${import.meta.env.BASE_URL}songs/${path}`).then((r) => {
         if (!r.ok) throw new Error(`Could not load the beat map (${r.status})`);
-        return r.json() as Promise<SongFile>;
+        return r.json() as Promise<T>;
       });
-      f.catch(() => this.files.delete(id));
-      this.files.set(id, f);
+      f.catch(() => this.files.delete(path));
+      this.files.set(path, f);
     }
     return f;
+  }
+
+  private file(id: string) {
+    return this.json<SongFile>(`${id}/chart.json`);
+  }
+
+  /** The song's maps for the chosen number of hands. */
+  private maps(id: string): Promise<Pick<SongFile, 'charts'>> {
+    return this.hands === 2 ? this.json<DuoFile>(`${id}/duo.json`) : this.file(id);
   }
 
   private async startPreview() {
@@ -251,15 +263,15 @@ export class App {
     this.session = null;
     this.hud.show(false);
     this.show('loading');
-    this.screens.innerHTML = ui.loadingScreen(song, song.tutorial ? 'Warm-up' : `${diff[0].toUpperCase() + diff.slice(1)} · ${Math.round(song.bpm)} BPM`);
+    this.screens.innerHTML = ui.loadingScreen(song, song.tutorial ? 'Warm-up' : `${diff[0].toUpperCase() + diff.slice(1)}${this.hands === 2 ? ' · 2 hands' : ''} · ${Math.round(song.bpm)} BPM`);
     if (this.warmFrames > 0) this.screens.firstElementChild!.classList.add('cover-all');
     const shown = performance.now();
     try {
-      const [file, buffer] = await Promise.all([this.file(song.id), audio.load(song.id)]);
+      const [file, { charts }, buffer] = await Promise.all([this.file(song.id), this.maps(song.id), audio.load(song.id)]);
       await new Promise((r) => setTimeout(r, Math.max(0, 900 - (performance.now() - shown))));
       while (this.warmFrames > 0 && !document.hidden) await new Promise((r) => setTimeout(r, 30));
       if (job !== this.startJob) return;
-      const chart = file.charts[diff]!;
+      const chart = charts[diff]!;
       this.show('play');
       this.session = new Session({
         song, file, chart, buffer, stage: this.stage, field: this.field, hud: this.hud, bot: this.bot, from,
@@ -300,11 +312,11 @@ export class App {
       return;
     }
     const b = s.logic.board;
-    const best = this.bot ? false : recordBest(s.song.id, s.chart.difficulty, { score: b.score, accuracy: b.accuracy, rank: b.rank, fullCombo: b.fullCombo });
+    const best = this.bot ? false : recordBest(s.song.id, s.chart.difficulty, this.hands, { score: b.score, accuracy: b.accuracy, rank: b.rank, fullCombo: b.fullCombo });
     this.screen = 'results';
     this.fieldEl.classList.remove('live');
     this.setShot('results');
-    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, b, best);
+    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, b, best);
     this.stage.dancer.freeze(b.stars >= 1 ? 'victory' : 'peace', this.dancerTime, 0.3);
     if (b.stars >= 2) this.stage.confetti(140, true);
     for (let i = 0; i < b.stars; i++) setTimeout(() => this.screen === 'results' && audio.sfx('star', { rate: 1 + i * 0.12 }), 480 + i * 170);
@@ -401,10 +413,10 @@ export class App {
       if (e.key === 'Escape') {
         if (this.screen === 'play') this.pause();
         else if (this.screen === 'pause') this.act('resume', e.target as HTMLElement);
-      } else if (this.screen === 'play' && /^[zx]$/i.test(e.key)) this.session?.key(true, ...this.mouse);
+      } else if (this.screen === 'play' && /^[zx]$/i.test(e.key)) this.session?.key(true, /z/i.test(e.key) ? 0 : 1, ...this.mouse);
     });
     addEventListener('keyup', (e) => {
-      if (this.screen === 'play' && /^[zx]$/i.test(e.key)) this.session?.key(false, ...this.mouse);
+      if (this.screen === 'play' && /^[zx]$/i.test(e.key)) this.session?.key(false, /z/i.test(e.key) ? 0 : 1, ...this.mouse);
     });
 
     this.frameEl.addEventListener('click', (e) => {
@@ -489,6 +501,13 @@ export class App {
         this.diff = el.dataset.d as Difficulty;
         save.lastDifficulty = this.diff;
         persist();
+        this.show('select');
+        break;
+      case 'hands':
+        this.hands = el.dataset.h === '2' ? 2 : 1;
+        save.hands = this.hands;
+        persist();
+        this.resize();
         this.show('select');
         break;
       case 'start':

@@ -1,6 +1,6 @@
 // Settings and best results, saved on the device.
 
-import type { Difficulty } from '../charts/types.ts';
+import type { Difficulty, Hands } from '../charts/types.ts';
 import { cleanStyle, type DancerStyle, DEFAULT_STYLE } from '../dancer/wardrobe.ts';
 
 export type Quality = 'auto' | 'high' | 'medium' | 'low';
@@ -29,6 +29,7 @@ interface Save {
   tutorialDone: boolean;
   lastSong: number;
   lastDifficulty: Difficulty;
+  hands: Hands;
   /** What the dancer wears. */
   style: DancerStyle;
 }
@@ -42,6 +43,7 @@ const DEFAULTS: Save = {
   tutorialDone: false,
   lastSong: 0,
   lastDifficulty: 'easy',
+  hands: 1,
   style: DEFAULT_STYLE,
 };
 
@@ -64,11 +66,11 @@ export function persist() {
   }
 }
 
-export const bestKey = (song: string, d: Difficulty) => `${song}:${d}`;
+export const bestKey = (song: string, d: Difficulty, hands: Hands) => `${song}:${d}${hands === 2 ? ':duo' : ''}`;
 
 /** Stores the result if it beats the old one. Returns true for a new best score. */
-export function recordBest(song: string, d: Difficulty, result: Best) {
-  const key = bestKey(song, d);
+export function recordBest(song: string, d: Difficulty, hands: Hands, result: Best) {
+  const key = bestKey(song, d, hands);
   const old = save.best[key];
   const better = !old || result.score > old.score;
   save.best[key] = better ? { ...result, fullCombo: result.fullCombo || !!old?.fullCombo } : { ...old, fullCombo: old.fullCombo || result.fullCombo };

@@ -1,7 +1,7 @@
-// Draws the bottom half (notes, ribbons, hit effects) and the effects that fly up to the dancer.
+// Draws the play area (notes, ribbons, hit effects) and the effects that fly up to the dancer.
 
 import type { ChartNote } from '../charts/types.ts';
-import { type Layout, toPx } from './layout.ts';
+import { handAt, type Layout, toPx } from './layout.ts';
 import type { GameLogic, LiveNote } from './logic.ts';
 import type { Judge } from './scoring.ts';
 
@@ -44,7 +44,11 @@ export class Playfield {
   private readonly words = new Map<Judge, HTMLCanvasElement>();
   private parts: Particle[] = [];
   private readonly paths = new WeakMap<ChartNote, { key: string; path: Path2D; len: number }>();
-  private readonly trail: { x: number; y: number; age: number; gap: boolean }[] = [];
+  /** Pieces of the glowing line behind each finger. */
+  private readonly trail: { x: number; y: number; fx: number; fy: number; age: number }[] = [];
+  private readonly fingers = new Map<number, [number, number]>();
+  /** Fades after a thumb strays over the middle line. */
+  private crossed = 0;
   private shake = 0;
   private time = 0;
   colors: [string, string] = [HUES.cyan, HUES.pink];
@@ -71,6 +75,8 @@ export class Playfield {
   reset() {
     this.parts = [];
     this.trail.length = 0;
+    this.fingers.clear();
+    this.crossed = 0;
     this.fever = 0;
   }
 
@@ -189,16 +195,34 @@ export class Playfield {
     g.fillStyle = grad;
     g.fillRect(0, 0, width, height);
     g.lineWidth = 1;
-    const vx = width / 2;
-    for (let i = -6; i <= 6; i++) {
-      const line = g.createLinearGradient(0, 0, 0, height);
-      line.addColorStop(0, 'rgba(120,140,255,.02)');
-      line.addColorStop(1, 'rgba(120,140,255,.13)');
-      g.strokeStyle = line;
+    // With two hands each half gets its own set of lanes, tinted like its notes.
+    const duo = this.layout.hands === 2;
+    const half = width / 2;
+    for (const side of duo ? [0, 1] : [0]) {
+      const w = duo ? half : width;
+      const vx = side * half + w / 2;
+      g.save();
       g.beginPath();
-      g.moveTo(vx + i * width * 0.075, 0);
-      g.lineTo(vx + i * width * 0.17, height);
-      g.stroke();
+      g.rect(side * half, 0, w, height);
+      g.clip();
+      if (duo) {
+        const tint = g.createLinearGradient(side * width, 0, half, 0);
+        tint.addColorStop(0, `${this.sideHue(side)}26`);
+        tint.addColorStop(1, `${this.sideHue(side)}08`);
+        g.fillStyle = tint;
+        g.fillRect(side * half, 0, w, height);
+      }
+      for (let i = -6; i <= 6; i++) {
+        const line = g.createLinearGradient(0, 0, 0, height);
+        line.addColorStop(0, 'rgba(120,140,255,.02)');
+        line.addColorStop(1, 'rgba(120,140,255,.13)');
+        g.strokeStyle = line;
+        g.beginPath();
+        g.moveTo(vx + i * w * 0.075, 0);
+        g.lineTo(vx + i * w * 0.17, height);
+        g.stroke();
+      }
+      g.restore();
     }
     for (let i = 1; i < 8; i++) {
       const y = height * (i / 8) ** 1.35;
@@ -209,6 +233,11 @@ export class Playfield {
       g.stroke();
     }
     void top;
+  }
+
+  /** Colour of the notes on the left (0) or right (1) of the screen, with two hands. */
+  private sideHue(side: number) {
+    return handAt(this.layout, side * this.layout.width) ? HUES.pink : HUES.cyan;
   }
 
   /** Soft round glow in any colour, cached. */
@@ -248,10 +277,13 @@ export class Playfield {
   }
 
   popup(j: Judge, x: number, y: number) {
-    // Older popups step aside so only the latest reads.
-    for (const p of this.parts) if (p.k === 'text') p.age = Math.max(p.age, p.life * 0.62);
+    // Older popups step aside so only the latest reads, on each side.
+    const mid = this.w / 2;
+    for (const p of this.parts) if (p.k === 'text' && (this.layout.hands === 1 || p.x < mid === x < mid)) p.age = Math.max(p.age, p.life * 0.62);
     const half = this.layout.noteR * 2.2;
-    this.add({ k: 'text', x: Math.max(half, Math.min(this.w - half, x)), y: Math.max(this.layout.top + 30, y - this.layout.noteR * 1.75), life: j === 'miss' ? 0.55 : 0.6, hue: '#fff', text: j });
+    // With two hands the text also stays on its own side of the line.
+    const [left, right] = this.layout.hands === 1 ? [0, this.w] : x < mid ? [0, mid] : [mid, this.w];
+    this.add({ k: 'text', x: Math.max(left + half, Math.min(right - half, x)), y: Math.max(this.layout.top + 30, y - this.layout.noteR * 1.75), life: j === 'miss' ? 0.55 : 0.6, hue: '#fff', text: j });
   }
 
   hit(l: LiveNote, j: Judge, x: number, y: number, o: { target: [number, number]; part: string }) {
@@ -291,9 +323,16 @@ export class Playfield {
     this.add({ k: 'ring', x, y, life: 0.3, hue: '#6f78b8', size: this.layout.noteR * 0.45, power: 0.35 });
   }
 
-  pointer(x: number, y: number, isNew: boolean) {
-    this.trail.push({ x, y, age: 0, gap: isNew });
-    if (this.trail.length > 40) this.trail.shift();
+  pointer(x: number, y: number, isNew: boolean, id = 0) {
+    const from = this.fingers.get(id);
+    this.fingers.set(id, [x, y]);
+    if (isNew || !from) return;
+    this.trail.push({ x, y, fx: from[0], fy: from[1], age: 0 });
+    if (this.trail.length > 40 * this.layout.hands) this.trail.shift();
+  }
+
+  cross() {
+    this.crossed = 1;
   }
 
   celebrate() {
@@ -340,6 +379,7 @@ export class Playfield {
     if (game) {
       g.drawImage(this.bg, 0, L.top, L.width, L.height);
       this.panel(beat);
+      if (L.hands === 2) this.middle(dt);
       g.save();
       g.beginPath();
       g.rect(0, L.top, L.width, L.height);
@@ -385,6 +425,38 @@ export class Playfield {
     g.globalAlpha = 1;
   }
 
+  /** The line neither thumb should cross. */
+  private middle(dt: number) {
+    const { g, layout: L } = this;
+    const x = L.width / 2;
+    g.fillStyle = '#c9d2ff';
+    g.globalAlpha = 0.3;
+    g.fillRect(x - 0.75, L.top, 1.5, L.height);
+    if (this.crossed > 0.01) {
+      const w = 3 + 9 * this.crossed;
+      g.fillStyle = HUES.gold;
+      g.globalAlpha = this.crossed * (this.calm ? 0.5 : 0.9);
+      g.fillRect(x - w / 2, L.top, w, L.height);
+      this.crossed *= Math.exp(-dt * 5);
+    }
+    g.globalAlpha = 1;
+  }
+
+  /** Joins the two circles of a pair, so it reads as one move for both hands. */
+  private drawLink(a: LiveNote, b: LiveNote, t: number, approach: number) {
+    const { g } = this;
+    const [ax, ay] = toPx(this.layout, a.n.x, a.n.y);
+    const [bx, by] = toPx(this.layout, b.n.x, b.n.y);
+    g.globalAlpha = 0.6 * clamp01((t - (a.n.t - approach)) / (approach * 0.35));
+    g.strokeStyle = '#fff';
+    g.lineCap = 'round';
+    g.lineWidth = 5;
+    g.beginPath();
+    g.moveTo(ax, ay);
+    g.lineTo(bx, by);
+    g.stroke();
+  }
+
   private drawNotes(game: GameLogic, t: number, beat: number, approach: number) {
     const { g } = this;
     const { notes } = game;
@@ -394,10 +466,10 @@ export class Playfield {
       if (l.state === 'done' && t - l.doneAt > 0.25) continue;
       live.push(l);
     }
-    // Dotted guides towards the next note help a single thumb plan its path.
+    // Dotted guides towards the next note help each thumb plan its path.
     for (let i = 0; i < live.length; i++) {
       const b = live[i];
-      const a = notes[b.index - 1];
+      const a = b.prev;
       if (!a || b.state !== 'idle' || b.n.t - a.n.end > 1.6) continue;
       const [ax, ay] = a.n.path ? toPx(this.layout, ...a.n.path[a.n.path.length - 1]) : toPx(this.layout, a.n.x, a.n.y);
       const [bx, by] = toPx(this.layout, b.n.x, b.n.y);
@@ -415,6 +487,7 @@ export class Playfield {
         g.fill();
       }
     }
+    for (const l of live) if (l.twin && l.index < l.twin.index && l.state === 'idle' && l.twin.state === 'idle') this.drawLink(l, l.twin, t, approach);
     // Later notes first, so the next one to hit is always on top.
     for (let i = live.length - 1; i >= 0; i--) if (live[i].n.type === 'slider') this.drawRibbon(live[i], t, approach);
     for (let i = live.length - 1; i >= 0; i--) this.drawHead(live[i], t, beat, approach);
@@ -590,17 +663,15 @@ export class Playfield {
     const { g, trail } = this;
     for (const p of trail) p.age += dt;
     while (trail.length && trail[0].age > 0.2) trail.shift();
-    if (trail.length < 2) return;
     g.globalCompositeOperation = 'lighter';
     g.lineCap = 'round';
-    for (let i = 1; i < trail.length; i++) {
-      if (trail[i].gap) continue;
+    for (let i = 0; i < trail.length; i++) {
       const u = 1 - trail[i].age / 0.2;
       g.globalAlpha = u * 0.55;
       g.strokeStyle = this.fever > 0.5 ? RAINBOW[i % 7] : this.colors[0];
       g.lineWidth = 3 + 15 * u;
       g.beginPath();
-      g.moveTo(trail[i - 1].x, trail[i - 1].y);
+      g.moveTo(trail[i].fx, trail[i].fy);
       g.lineTo(trail[i].x, trail[i].y);
       g.stroke();
     }
