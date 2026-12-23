@@ -1,0 +1,91 @@
+# GlideBeat
+
+A one-thumb dance rhythm game for the browser. The dancer performs in the top half of the screen, you play in the bottom half, and every note you hit is a dance move.
+
+## Run it
+
+Needs Node 22.18 or newer.
+
+```
+npm install
+npm run dev
+```
+
+**On your phone:** run `npm run dev -- --host` and open the "Network" address on a phone in the same Wi-Fi. If hits feel early or late, use Settings → Calibrate by tapping, especially with Bluetooth headphones.
+
+`npm run build` writes a static site to `dist/` that any web host can serve.
+
+## How to play
+
+| Note | What to do |
+|---|---|
+| Blue or pink circle | Tap it when the ring closes |
+| Ribbon | Press the circle, then keep your thumb on the ball |
+| Gold arrow | Press, then swipe the way it points |
+
+- Timing: Perfect within 55 ms, Great within 100 ms, Good within 150 ms.
+- Swiping a gold note the wrong way, or not at all, still counts as Good.
+- Accurate hits fill the Fever bar. Fever lasts 10 seconds and doubles the score.
+- Running out of energy ends the song on Normal and Hard. Easy never fails.
+- On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
+
+## Songs
+
+| Song | Style | BPM |
+|---|---|---|
+| Candy Static | Bubbly pop | 104 |
+| Neon Skyline | Dance / house | 128 |
+| Hyperglide | Electro-pop / drum & bass | 170 |
+| Dial-Up Heart | Y2K teen pop | 100 |
+| Velvet Rope | 2000s R&B club | 96 |
+| Verano 04 | Latin pop / reggaeton | 98 |
+| Mirrorball | Disco house | 122 |
+| Midnight Arcade | 90s Eurodance | 138 |
+| Gold Shoes | Funk / disco, sung | 114 |
+
+Gold Shoes was AI-generated with Google Flow Music. All other songs are synthesised by the code in `src/music`.
+
+### Add a recorded song
+
+Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo.
+
+The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `dance` list in that file sets which move the dancer does on which beat. Run `npm run songs -- menu` to render it again after a change.
+
+### Change or add a song
+
+1. Copy a file in `src/songs/` and edit it. Melodies are 16-step text patterns: a number is a scale note, `.` holds it, `-` is silence. Notes marked with `cue` can become playable notes.
+2. Add the song to the end of the list in `src/songs/index.ts`, and optionally a cover in `src/ui/icons.ts`.
+3. Run `npm run songs` (needs `ffmpeg`). It writes the audio and all three beat maps to `public/songs/<id>/`.
+
+`npm run charts` rebuilds only the beat maps, which is quick when tuning difficulty. The limits that keep maps playable with one thumb are in `RULES` in `src/charts/types.ts`.
+
+## Change the dancer
+
+- Poses: `src/dancer/poses.ts`. Write the left version; the right one is mirrored for you.
+- Moves (pose sequences, jumps, spins): `src/dancer/moves.ts`.
+- Which notes trigger which moves: `src/charts/moveNames.ts`, then `npm run charts`.
+- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=point,kick` enlarges some of them.
+
+## Tests
+
+```
+npm test                         # rules, every map, audio alignment, song importer (under a minute)
+npm run build && npm run e2e     # plays every map in Microsoft Edge (about 5 minutes)
+```
+
+Set `BROWSER_CHANNEL=chrome` to use Chrome instead.
+
+To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`. Add `&from=40` to start 40 seconds in.
+
+## Code map
+
+| Folder | Contents |
+|---|---|
+| `src/core` | Audio playback, song clock, saved data |
+| `src/music`, `src/songs` | Synth, mixer, compositions |
+| `src/charts` | Beat-map generator and one-thumb validator |
+| `scripts` | Song renderer, recorded-song importer, browser tests |
+| `music` | Source files of recorded songs, not part of the built game |
+| `src/game` | Rules, scoring, playfield drawing, play session |
+| `src/dancer`, `src/stage` | Character, set, lights, camera |
+| `src/ui` | Menus and overlay |

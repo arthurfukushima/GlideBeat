@@ -1,0 +1,1 @@
+{ "name": "GlideBeat", "short_name": "GlideBeat", "display": "fullscreen", "orientation": "portrait", "background_color": "#05040f", "theme_color": "#05040f", "start_url": "./", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

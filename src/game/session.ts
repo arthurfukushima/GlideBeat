@@ -1,0 +1,312 @@
+// One play-through of a song: connects the rules to sound, stage, effects and overlay.
+
+import type { Chart, SongFile } from '../charts/types.ts';
+import { audio } from '../core/audio.ts';
+import { save } from '../core/store.ts';
+import type { SongDef } from '../songs/index.ts';
+import type { Stage } from '../stage/stage.ts';
+import type { Hud } from '../ui/hud.ts';
+import { Bot, type BotMode } from './bot.ts';
+import { type GameEvent, GameLogic } from './logic.ts';
+import type { Playfield } from './playfield.ts';
+
+const LEAD_IN = 2.4;
+const TIPS: [number, number, string, string][] = [
+  [0, 16, 'Tap on the beat', 'Touch each circle as its ring closes in.'],
+  [17, 28, 'Follow the ribbon', 'Press the circle, then keep your thumb on the ball.'],
+  [29, 40, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
+  [41, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
+];
+
+export interface SessionHooks {
+  onEnd(s: Session): void;
+  onFail(s: Session): void;
+}
+
+export class Session {
+  readonly song: SongDef;
+  readonly chart: Chart;
+  readonly logic: GameLogic;
+  readonly bot: Bot | null;
+  state: 'play' | 'paused' | 'resuming' | 'failing' | 'ending' | 'over' = 'play';
+  private readonly file: SongFile;
+  private readonly buffer: AudioBuffer;
+  private readonly stage: Stage;
+  private readonly field: Playfield;
+  private readonly hud: Hud;
+  private readonly hooks: SessionHooks;
+  private readonly spb: number;
+  private readonly lastEnd: number;
+  private readonly from: number;
+  private section = -1;
+  private botTimer = 0;
+  private wait = 0;
+  private counted = 0;
+  private lastMilestone = 0;
+  private lastT = -LEAD_IN;
+  /** Difference in ms between each hit and the beat, for tests and tuning. */
+  readonly errors: number[] = [];
+  /** Longest frame during play in ms, for tests and tuning. */
+  worstFrame = 0;
+
+  constructor(o: { song: SongDef; file: SongFile; chart: Chart; buffer: AudioBuffer; stage: Stage; field: Playfield; hud: Hud; bot?: BotMode | null; from?: number; hooks: SessionHooks }) {
+    this.song = o.song;
+    this.file = o.file;
+    this.chart = o.chart;
+    this.buffer = o.buffer;
+    this.stage = o.stage;
+    this.field = o.field;
+    this.hud = o.hud;
+    this.hooks = o.hooks;
+    this.spb = 60 / o.song.bpm;
+    this.logic = new GameLogic(o.chart, o.field.layout, (e) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial });
+    this.from = o.from ?? 0;
+    if (this.from) this.logic.skipTo(this.from + 0.5);
+    this.bot = o.bot ? new Bot(this.logic, o.bot) : null;
+    const last = o.chart.notes[o.chart.notes.length - 1];
+    this.lastEnd = last.end;
+  }
+
+  get time() {
+    return this.state === 'play' || this.state === 'ending' ? audio.songTime() : this.lastT;
+  }
+
+  get beat() {
+    return this.time / this.spb;
+  }
+
+  get progress() {
+    return Math.max(0, Math.min(1, this.time / this.lastEnd));
+  }
+
+  get feverOn() {
+    return this.logic.board.feverUntil > 0;
+  }
+
+  start() {
+    this.field.reset();
+    this.stage.setFever(false);
+    this.stage.dancer.baseMood = 'smile';
+    this.stage.dancer.relax(this.from - LEAD_IN);
+    this.hud.show(true, this.song.tutorial);
+    audio.play(this.buffer, this.from, LEAD_IN);
+    // On a timer, not per frame: real touches also arrive while a frame is being drawn.
+    if (this.bot) this.botTimer = window.setInterval(() => this.state === 'play' && this.runBot(audio.songTime()), 4);
+    if (!this.song.tutorial) this.hud.banner('READY?');
+  }
+
+  // ---------------------------------------------------------------- input
+
+  private songTimeOf(e: PointerEvent) {
+    const now = performance.now();
+    return audio.songTime(Math.abs(now - e.timeStamp) < 400 ? e.timeStamp : now);
+  }
+
+  down(e: PointerEvent, x: number, y: number) {
+    if (this.state !== 'play') return;
+    this.field.pointer(x, y, true);
+    this.logic.down(e.pointerId, this.songTimeOf(e), x, y);
+  }
+
+  move(e: PointerEvent, x: number, y: number) {
+    if (this.state !== 'play' || !this.logic.pointerPositions.has(e.pointerId)) return;
+    this.field.pointer(x, y, false);
+    this.logic.move(e.pointerId, this.songTimeOf(e), x, y);
+  }
+
+  up(e: PointerEvent) {
+    if (this.state === 'play') this.logic.up(e.pointerId, this.songTimeOf(e));
+  }
+
+  key(down: boolean, x: number, y: number) {
+    if (this.state !== 'play') return;
+    if (down) this.logic.down(900, audio.songTime(), x, y);
+    else this.logic.up(900, audio.songTime());
+  }
+
+  // ---------------------------------------------------------------- pause
+
+  pause() {
+    if (this.state === 'resuming') {
+      this.state = 'paused';
+      return true;
+    }
+    if (this.state !== 'play') return false;
+    this.lastT = audio.songTime();
+    this.state = 'paused';
+    audio.stop();
+    this.logic.releaseAll();
+    return true;
+  }
+
+  resume() {
+    if (this.state !== 'paused') return;
+    this.state = 'resuming';
+    this.wait = 1.95;
+    this.counted = 4;
+  }
+
+  dispose() {
+    clearInterval(this.botTimer);
+    this.state = 'over';
+    audio.stop(0.12);
+    this.hud.show(false);
+    this.stage.setFever(false);
+    this.field.fever = 0;
+  }
+
+  // ---------------------------------------------------------------- events
+
+  private tier() {
+    const c = this.logic.board.combo;
+    return this.feverOn ? 3 : c >= 30 ? 2 : c >= 10 ? 1 : 0;
+  }
+
+  private on(e: GameEvent) {
+    const { stage, field } = this;
+    const t = this.logic.time;
+    const pan = 'x' in e ? (e.x / field.layout.width - 0.5) * 0.7 : 0;
+    switch (e.k) {
+      case 'arm':
+        audio.sfx('tap', { gain: 0.6, pan });
+        break;
+      case 'stray':
+        field.stray(e.x, e.y);
+        break;
+      case 'tick':
+        field.tick(e.x, e.y, e.ok, e.note);
+        if (e.ok) {
+          audio.sfx('slide', { gain: 0.7, pan });
+          stage.dancer.pulse(0.3);
+        }
+        break;
+      case 'hit': {
+        const target = stage.heartOnScreen();
+        field.hit(e.note, e.judge, e.x, e.y, { target, part: e.part });
+        const { n } = e.note;
+        if (e.judge === 'miss') {
+          audio.sfx('miss', { gain: 0.6 });
+          stage.dancer.stumble(t, this.spb);
+          this.lastMilestone = 0;
+          break;
+        }
+        if (e.part !== 'tail') this.errors.push((t - n.t) * 1000);
+        const gain = e.judge === 'perfect' ? 1 : e.judge === 'great' ? 0.85 : 0.6;
+        audio.sfx(e.part === 'flick' ? 'flick' : e.part === 'tail' ? 'end' : 'tap', { gain, pan });
+        if (e.part === 'tail') stage.dancer.pulse(0.5);
+        else stage.dancer.trigger(n.move, { judge: e.judge, t, spb: this.spb, hold: n.end - t, tier: this.tier(), accent: n.accent });
+        stage.hit(e.part === 'flick' ? 0.9 : n.accent ? 0.6 : 0.28);
+        const c = this.logic.board.combo;
+        const step = c >= 100 ? 50 : 25;
+        if (c > 0 && c % step === 0 && c !== this.lastMilestone && !this.song.tutorial) {
+          this.lastMilestone = c;
+          this.hud.banner(`${c} COMBO!`);
+          stage.confetti(36);
+          audio.sfx('star', { gain: 0.8 });
+        }
+        break;
+      }
+      case 'fever':
+        stage.setFever(e.on);
+        field.fever = e.on ? 1 : 0;
+        if (e.on) {
+          this.hud.banner('FEVER!', 'fever');
+          audio.sfx('fever', { gain: 0.9 });
+          field.celebrate();
+        }
+        break;
+      case 'failed':
+        this.state = 'failing';
+        this.wait = 1.5;
+        this.lastT = t;
+        audio.windDown(1);
+        stage.setFever(false);
+        field.fever = 0;
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------- frame
+
+  frame(dt: number) {
+    const { logic, hud, stage, field } = this;
+    if (this.state === 'play') {
+      const t = audio.songTime();
+      if (t > 0 && this.lastT > 0) this.worstFrame = Math.max(this.worstFrame, (t - this.lastT) * 1000);
+      this.lastT = t;
+      logic.update(t);
+      this.follow(t);
+      if (this.state === 'play' && logic.finished && t > this.lastEnd + 0.45) this.finish();
+    } else if (this.state === 'resuming') {
+      this.wait -= dt;
+      const n = Math.ceil(this.wait / 0.65);
+      if (n !== this.counted && n > 0) {
+        this.counted = n;
+        hud.count(String(n));
+        audio.sfx('count');
+      }
+      if (this.wait <= 0) {
+        // Rewind slightly for a running start; notes already judged stay judged.
+        const at = Math.max(-0.6, this.lastT - 1);
+        audio.play(this.buffer, Math.max(0, at), 0.06 + Math.max(0, -at), { fadeIn: 0.25 });
+        logic.releaseAll(this.lastT + 0.9);
+        stage.dancer.relax(at);
+        this.state = 'play';
+      }
+    } else if (this.state === 'failing' || this.state === 'ending') {
+      this.wait -= dt;
+      if (this.state === 'failing' && this.wait < 1.25) stage.dancer.stumble(this.lastT + (1.5 - this.wait), this.spb);
+      if (this.wait <= 0) {
+        const failed = this.state === 'failing';
+        this.state = 'over';
+        clearInterval(this.botTimer);
+        if (failed) this.hooks.onFail(this);
+        else this.hooks.onEnd(this);
+      }
+    }
+    hud.update(logic.board, this.progress, this.feverOn);
+    const t = this.time;
+    field.draw(logic, t, this.beat, dt, this.chart.approach);
+  }
+
+  private runBot(t: number) {
+    const box = this.field.el.getBoundingClientRect();
+    for (const a of this.bot!.step(t)) {
+      const type = { down: 'pointerdown', move: 'pointermove', up: 'pointerup' }[a.k];
+      this.field.el.dispatchEvent(new PointerEvent(type, { pointerId: 77, clientX: box.left + a.x, clientY: box.top + a.y, bubbles: true, cancelable: true, isPrimary: true }));
+    }
+  }
+
+  private follow(t: number) {
+    const bar = t / this.spb / 4;
+    const { sections } = this.file;
+    let i = sections.findIndex((s) => bar >= s.bar && bar < s.bar + s.bars);
+    if (i < 0) i = bar < 0 ? 0 : sections.length - 1;
+    if (i !== this.section) {
+      this.section = i;
+      const s = sections[i];
+      const p = this.song.palettes[s.palette];
+      this.stage.setPalette(p, s.kind, s.energy);
+      this.field.colors = [p.a, p.b];
+    }
+    if (this.song.tutorial) {
+      const b = t / this.spb;
+      const tip = TIPS.find(([a, z]) => b >= a - 3 && b < z);
+      this.hud.caption(tip?.[2] ?? '', tip?.[3] ?? '');
+    }
+  }
+
+  private finish() {
+    this.state = 'ending';
+    this.wait = 1.7;
+    const { board } = this.logic;
+    this.stage.setFever(false);
+    this.field.fever = 0;
+    this.stage.dancer.trigger('victory', { t: this.time, spb: this.spb, tier: 1 });
+    this.stage.confetti(130);
+    this.stage.fireworks(1.6);
+    this.field.celebrate();
+    audio.sfx('cheer', { gain: 0.9 });
+    if (!this.song.tutorial) this.hud.banner(board.fullCombo ? 'FULL COMBO!' : 'CLEAR!', board.fullCombo ? 'fever' : '');
+  }
+}
