@@ -2,6 +2,8 @@
 
 A one-thumb dance rhythm game for the browser. The dancer performs in the top half of the screen, you play in the bottom half, and every note you hit is a dance move.
 
+**[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
+
 ## Run it
 
 Needs Node 22.18 or newer.
@@ -13,7 +15,7 @@ npm run dev
 
 **On your phone:** run `npm run dev -- --host` and open the "Network" address on a phone in the same Wi-Fi. If hits feel early or late, use Settings → Calibrate by tapping, especially with Bluetooth headphones.
 
-`npm run build` writes a static site to `dist/` that any web host can serve.
+`npm run build` writes a static site to `dist/` that any web host can serve. Every push to `main` builds and publishes the game to GitHub Pages (`.github/workflows/deploy.yml`).
 
 ## How to play
 
