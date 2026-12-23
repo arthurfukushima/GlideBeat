@@ -1,14 +1,19 @@
 import * as THREE from 'three';
+import { DEFAULT_STYLE, type Eyes, type Skin, worn } from './wardrobe.ts';
 
 export type Mood = 'smile' | 'joy' | 'cool' | 'wink' | 'wow' | 'worried' | 'sad' | 'star';
 
 const S = 512;
+const LINER = '#230c3c';
 
 /** Face drawn on a small canvas and wrapped on the front of the head. */
 export class Face {
   readonly texture: THREE.CanvasTexture;
   private readonly g: CanvasRenderingContext2D;
   private key = '';
+  private skin: Skin = worn(DEFAULT_STYLE, 'skin');
+  private eyes: Eyes = worn(DEFAULT_STYLE, 'eyes');
+  private brow = worn(DEFAULT_STYLE, 'hairColor').brow;
 
   constructor() {
     const c = document.createElement('canvas');
@@ -18,6 +23,15 @@ export class Face {
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 4;
     this.draw('smile', false, 0);
+  }
+
+  /** Takes effect on the next draw. */
+  setColors(skin: Skin, eyes: Eyes, brow: string) {
+    if (skin === this.skin && eyes === this.eyes && brow === this.brow) return;
+    this.skin = skin;
+    this.eyes = eyes;
+    this.brow = brow;
+    this.key = '';
   }
 
   draw(mood: Mood, blink: boolean, look: number) {
@@ -30,72 +44,92 @@ export class Face {
     g.lineCap = 'round';
     g.lineJoin = 'round';
 
-    // Cheeks.
-    for (const x of [118, 394]) {
-      const b = g.createRadialGradient(x, 318, 4, x, 318, 46);
-      b.addColorStop(0, 'rgba(255,96,140,.55)');
-      b.addColorStop(1, 'rgba(255,96,140,0)');
+    // Blush, swept up along the cheekbones.
+    for (const s of [-1, 1]) {
+      g.save();
+      g.translate(256 + s * 146, 304);
+      g.rotate(s * -0.45);
+      g.scale(1.5, 0.8);
+      const b = g.createRadialGradient(0, 0, 2, 0, 0, 40);
+      b.addColorStop(0, `rgba(${this.skin.blush},.36)`);
+      b.addColorStop(1, `rgba(${this.skin.blush},0)`);
       g.fillStyle = b;
-      g.fillRect(x - 50, 268, 100, 100);
+      g.fillRect(-42, -42, 84, 84);
+      g.restore();
     }
 
     const closed = blink || mood === 'joy';
     this.eye(158, mood, closed || false, q, -1);
     this.eye(354, mood, closed || mood === 'wink', q, 1);
 
-    // Brows.
-    g.strokeStyle = '#5a2390';
-    g.lineWidth = 12;
+    // Brows: full near the nose, arched, tapering out.
+    g.fillStyle = this.brow;
     const lift = mood === 'wow' || mood === 'star' ? -16 : mood === 'cool' ? 6 : 0;
     const tilt = mood === 'worried' || mood === 'sad' ? -20 : mood === 'cool' ? 14 : -4;
     for (const s of [-1, 1]) {
-      const cx = 256 + s * 100;
+      const cx = 256 + s * 104;
+      const [y0, y1, y2] = [158 + lift + tilt, 136 + lift + tilt * 0.1, 152 + lift - tilt * 0.5];
       g.beginPath();
-      g.moveTo(cx - s * 34, 150 + lift + tilt);
-      g.quadraticCurveTo(cx, 134 + lift + tilt * 0.2, cx + s * 40, 152 + lift - tilt * 0.4);
-      g.stroke();
+      g.moveTo(cx - s * 44, y0 - 7);
+      g.quadraticCurveTo(cx + s * 12, y1 - 10, cx + s * 52, y2);
+      g.quadraticCurveTo(cx + s * 12, y1 + 6, cx - s * 42, y0 + 8);
+      g.closePath();
+      g.fill();
     }
 
     // Nose.
-    g.strokeStyle = 'rgba(190,84,92,.75)';
+    g.strokeStyle = this.skin.line;
+    g.globalAlpha = 0.6;
     g.lineWidth = 6;
     g.beginPath();
     g.moveTo(252, 306);
     g.quadraticCurveTo(258, 312, 264, 306);
     g.stroke();
+    g.globalAlpha = 1;
 
+    g.save();
+    g.translate(256, 374);
+    g.scale(1.24, 1.16);
+    g.translate(-256, -366);
     this.mouth(mood);
+    g.restore();
     this.texture.needsUpdate = true;
   }
 
   private eye(x: number, mood: Mood, closed: boolean, lookX: number, side: number) {
     const { g } = this;
     const y = 232;
-    g.strokeStyle = '#2a1048';
+    this.shadow(x, y, side);
+    g.strokeStyle = g.fillStyle = LINER;
     if (closed) {
       g.lineWidth = 13;
       g.beginPath();
-      g.moveTo(x - 44, y + 10);
-      g.quadraticCurveTo(x, y - 36, x + 44, y + 10);
+      g.moveTo(x - 46, y + 10);
+      g.quadraticCurveTo(x, y - 30, x + 46, y + 10);
       g.stroke();
+      this.wing(x + side * 42, y + 6, side);
       return;
     }
-    const w = mood === 'wow' ? 52 : 49;
-    const h = mood === 'cool' ? 45 : mood === 'wow' || mood === 'star' ? 66 : 60;
+    const w = 52;
+    const h = mood === 'cool' ? 36 : mood === 'wow' || mood === 'star' ? 56 : 47;
+    // Almond shape: the outer corner sits higher than the inner one.
+    const outer = [x + side * w, y - 8] as const;
+    const inner = [x - side * w, y + 12] as const;
+    const upper = () => g.bezierCurveTo(x - side * w * 0.62, y - h * 1.12, x + side * w * 0.5, y - h * 1.38, ...outer);
     g.save();
     g.beginPath();
-    g.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
+    g.moveTo(...inner);
+    upper();
+    g.bezierCurveTo(x + side * w * 0.72, y + h * 0.98, x - side * w * 0.4, y + h * 1.12, ...inner);
     g.fillStyle = '#fff';
     g.fill();
     g.clip();
     const ix = x + lookX * 12 - side * 2;
     const iris = g.createLinearGradient(0, y - 50, 0, y + 50);
-    iris.addColorStop(0, '#3b1480');
-    iris.addColorStop(0.5, '#8a3df0');
-    iris.addColorStop(1, '#ff8af0');
+    this.eyes.iris.forEach((c, i) => iris.addColorStop(i / 2, c));
     g.fillStyle = iris;
     g.beginPath();
-    g.ellipse(ix, y + 4, 38, 52, 0, 0, Math.PI * 2);
+    g.ellipse(ix, y, 35, 45, 0, 0, Math.PI * 2);
     g.fill();
     if (mood === 'star') {
       g.fillStyle = '#fff6b0';
@@ -109,36 +143,89 @@ export class Face {
     } else {
       g.fillStyle = '#1d0a3d';
       g.beginPath();
-      g.ellipse(ix, y + 4, 15, 22, 0, 0, Math.PI * 2);
+      g.ellipse(ix, y, 14, 20, 0, 0, Math.PI * 2);
       g.fill();
       g.fillStyle = '#fff';
       g.beginPath();
-      g.ellipse(ix + 13, y - 17, 11, 14, 0, 0, Math.PI * 2);
-      g.ellipse(ix - 13, y + 24, 6, 7, 0, 0, Math.PI * 2);
+      g.ellipse(ix + 12, y - 15, 9, 11, 0, 0, Math.PI * 2);
+      g.ellipse(ix - 12, y + 19, 5, 6, 0, 0, Math.PI * 2);
       g.fill();
     }
-    if (mood === 'cool') {
-      g.fillStyle = 'rgba(42,16,72,.28)';
-      g.fillRect(x - w, y - h, w * 2, 16);
-    }
+    // Shade cast by the upper lid.
+    g.fillStyle = 'rgba(42,16,72,.24)';
+    g.fillRect(x - w, y - h * 1.2, w * 2, h * (mood === 'cool' ? 0.72 : 0.42));
     g.restore();
-    // Upper lash line with a flick at the outer corner.
-    g.lineWidth = 14;
+    // Lash line, winged liner and a thin lower line.
+    g.lineWidth = 13;
     g.beginPath();
-    g.ellipse(x, y, w, h, 0, Math.PI * 1.08, Math.PI * 1.92);
+    g.moveTo(...inner);
+    upper();
     g.stroke();
-    g.lineWidth = 10;
+    this.wing(outer[0], outer[1], side);
+    g.lineWidth = 4;
     g.beginPath();
-    g.moveTo(x + side * (w - 5), y - h * 0.36);
-    g.lineTo(x + side * (w + 15), y - h * 0.62);
+    g.moveTo(...outer);
+    g.quadraticCurveTo(x + side * w * 0.66, y + h * 0.62, x + side * w * 0.1, y + h * 0.8);
+    g.stroke();
+  }
+
+  private wing(x: number, y: number, side: number) {
+    const { g } = this;
+    g.fillStyle = LINER;
+    g.beginPath();
+    g.moveTo(x - side * 14, y - 9);
+    g.quadraticCurveTo(x + side * 12, y - 10, x + side * 31, y - 28);
+    g.quadraticCurveTo(x + side * 20, y + 2, x - side * 4, y + 8);
+    g.closePath();
+    g.fill();
+  }
+
+  /** Eyeshadow in the darkest iris colour. */
+  private shadow(x: number, y: number, side: number) {
+    const { g } = this;
+    g.save();
+    g.translate(x + side * 14, y - 22);
+    g.scale(1.45, 1);
+    const s = g.createRadialGradient(0, 0, 8, 0, 0, 48);
+    s.addColorStop(0, this.eyes.iris[1]);
+    s.addColorStop(1, `${this.eyes.iris[1]}00`);
+    g.globalAlpha = 0.42;
+    g.fillStyle = s;
+    g.fillRect(-50, -50, 100, 100);
+    g.restore();
+  }
+
+  /** Closed lips. `tilt` raises the outer corner on one side for a smirk. */
+  private lips(w: number, curve: number, tilt = 0) {
+    const { g } = this;
+    const y = 368;
+    const [lx, ly, rx, ry] = [256 - w, y - curve + tilt, 256 + w, y - curve - tilt];
+    g.fillStyle = this.skin.lip;
+    g.beginPath();
+    g.moveTo(lx, ly);
+    g.quadraticCurveTo(256 - w * 0.5, y - 11, 256 - 9, y - 13);
+    g.quadraticCurveTo(256, y - 8, 256 + 9, y - 13);
+    g.quadraticCurveTo(256 + w * 0.5, y - 11, rx, ry);
+    g.quadraticCurveTo(256 + w * 0.45, y + 21, 256, y + 21);
+    g.quadraticCurveTo(256 - w * 0.45, y + 21, lx, ly);
+    g.fill();
+    g.fillStyle = 'rgba(255,255,255,.4)';
+    g.beginPath();
+    g.ellipse(256 + 5, y + 11, 10, 3.4, 0, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = 'rgba(70,8,34,.7)';
+    g.lineWidth = 5;
+    g.beginPath();
+    g.moveTo(lx, ly);
+    g.quadraticCurveTo(256, y + 7, rx, ry);
     g.stroke();
   }
 
   private mouth(mood: Mood) {
     const { g } = this;
     const y = 366;
-    g.strokeStyle = '#a02c50';
-    g.lineWidth = 10;
+    g.strokeStyle = this.skin.lip;
+    g.lineWidth = 13;
     const open = (w: number, h: number) => {
       g.beginPath();
       g.moveTo(256 - w, y - 8);
@@ -170,9 +257,7 @@ export class Face {
         g.stroke();
         break;
       case 'cool':
-        g.moveTo(228, y + 4);
-        g.quadraticCurveTo(262, y + 16, 290, y - 8);
-        g.stroke();
+        this.lips(33, 6, 5);
         break;
       case 'worried':
         g.moveTo(222, y + 8);
@@ -181,14 +266,10 @@ export class Face {
         g.stroke();
         break;
       case 'sad':
-        g.moveTo(226, y + 16);
-        g.quadraticCurveTo(256, y - 14, 286, y + 16);
-        g.stroke();
+        this.lips(28, -9);
         break;
       default:
-        g.moveTo(220, y - 6);
-        g.quadraticCurveTo(256, y + 26, 292, y - 6);
-        g.stroke();
+        this.lips(36, 9);
     }
   }
 }

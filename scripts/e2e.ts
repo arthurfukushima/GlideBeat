@@ -1,7 +1,7 @@
 // Plays the production build in a real browser.   npm run build && npm run e2e
 //   - every song and difficulty from start to finish with a scripted thumb (real pointer events)
 //   - a run without input, which has to fail
-//   - the menus, pause/resume, settings, calibration and a genuine touch
+//   - the menus, style screen, pause/resume, settings, calibration and a genuine touch
 // Up to MAX_GAMES run at the same time; more would make frames late and fail good maps.
 
 import { type Browser, chromium, type Page } from 'playwright-core';
@@ -71,6 +71,17 @@ async function menus(b: Browser) {
   const themePlaying = () => p.waitForFunction(() => !!(window.__gb.app as unknown as { menu: unknown }).menu && window.__gb.audio.songTime() > 0.3, undefined, { timeout: 30_000 });
   await p.tap('[data-act=enter]');
   await themePlaying();
+
+  // Style screen: picks show at once, and the theme plays on.
+  await p.tap('[data-act=style]');
+  await p.tap('[data-slot=hair][data-id=bob]');
+  await p.tap('[data-tab=top]');
+  await p.tap('[data-slot=topColor][data-id=cherry]');
+  check((await p.locator('.rack .on').count()) === 2, 'style: expected one selected item per row');
+  await p.tap('[data-act=close-style]');
+  await p.waitForSelector('[data-act=play-menu]');
+  check(await p.evaluate(() => !!(window.__gb.app as unknown as { menu: unknown }).menu && window.__gb.audio.playing), 'style: menu theme stopped');
+
   await p.tap('[data-act=play-menu]');
   await p.tap('[data-act=tutorial]');
   await p.waitForFunction(() => (window.__gb.app.session?.time ?? -9) > 1);
@@ -146,6 +157,7 @@ async function menus(b: Browser) {
   await p.waitForFunction(() => !!window.__gb);
   const kept = await p.evaluate(() => window.__gb.save);
   check(kept.settings.leftHanded && kept.settings.offset === offset && kept.lastDifficulty === 'hard', 'settings: not kept after reload');
+  check(kept.style.hair === 'bob' && kept.style.topColor === 'cherry' && kept.style.bottom === 'leggings', `style: not kept after reload (${JSON.stringify(kept.style)})`);
   console.log(`menus                  touch ${first.judge} (${first.err?.toFixed(0)} ms), calibration ${offset} ms, settings kept`);
   await p.context().close();
 }

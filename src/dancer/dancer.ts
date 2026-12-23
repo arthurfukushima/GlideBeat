@@ -2,20 +2,23 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Judge } from '../game/scoring.ts';
 import { Face, type Mood } from './face.ts';
-import { faceGeometry, hairGeometry, HEAD_R, skullGeometry } from './head.ts';
+import { bridgeGeometry, brimGeometry, capGeometry, earGeometry, faceGeometry, glassesGeometry, hairGeometry, skullGeometry } from './head.ts';
 import { Loft, tube } from './loft.ts';
 import { look, outline, toon, type ToonOptions } from './materials.ts';
 import { MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
+import { type Cloth, type DancerStyle, DEFAULT_STYLE, type Profile, type Tail, worn } from './wardrobe.ts';
 
 const DEG = Math.PI / 180;
-const HIP_Y = 0.8;
+const HIP_Y = 0.85;
 const ANKLE = 0.085;
-const THIGH = 0.355;
-const SHIN = 0.35;
+const THIGH = 0.378;
+const SHIN = 0.373;
 const UPPER = 0.225;
 const FORE = 0.215;
 const ARM = UPPER + FORE;
+/** The head is modelled at 1 and worn slightly smaller. */
+const HEAD_S = 0.92;
 
 const vec = (v?: V3) => new THREE.Vector3(...(v ?? [0, 0, 0]));
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -44,14 +47,22 @@ function copyBody(to: Body, from: Body) {
   }
 }
 
-/** Springy strand simulated in world space, used for the ponytail. */
+const TAIL_R = [0.028, 0.06, 0.084, 0.09, 0.086, 0.074, 0.056, 0.034, 0.004];
+
+/** Springy strand simulated in world space, used for tails of hair. */
 class Strand {
   readonly pts: THREE.Vector3[] = [];
   private readonly old: THREE.Vector3[] = [];
   private readonly seg: number;
   private started = false;
-  constructor(n: number, seg: number) {
-    this.seg = seg;
+  readonly tail: Tail;
+  readonly loft: Loft;
+  readonly radii: number[];
+  constructor(n: number, tail: Tail, loft: Loft) {
+    this.tail = tail;
+    this.loft = loft;
+    this.radii = TAIL_R.map((r) => r * tail.width * HEAD_S);
+    this.seg = tail.seg * HEAD_S;
     for (let i = 0; i < n; i++) {
       this.pts.push(vec());
       this.old.push(vec());
@@ -130,18 +141,26 @@ function limbPoints(a: THREE.Vector3, m: THREE.Vector3, b: THREE.Vector3, out: T
   for (let pass = 0; pass < 2; pass++) for (let i = 7; i <= 11; i++) out[i].lerp(tmpC.lerpVectors(out[i - 1], out[i + 1], 0.5), 0.55);
 }
 /** Samples a radius profile given as [position 0-2, radius] pairs at every limb ring. */
-const profile = (list: [number, number][]) => LIMB_U.map((u) => {
+const profile = (list: Profile) => LIMB_U.map((u) => {
   let i = 1;
   while (i < list.length - 1 && list[i][0] < u) i++;
   const [a, ra] = list[i - 1];
   const [b, rb] = list[i];
   return mix(ra, rb, smooth(clamp01((u - a) / (b - a))));
 });
-const LEG_R = profile([[0, 0.05], [0.12, 0.09], [0.5, 0.078], [0.95, 0.058], [1.3, 0.061], [1.8, 0.043], [2, 0.041]]);
-const SLEEVE_R = profile([[0, 0.036], [0.12, 0.062], [0.4, 0.068], [0.95, 0.056], [1.45, 0.071], [1.78, 0.066], [1.86, 0.04], [2, 0.038]]);
+/** How many limb rings a garment covers when it ends at position `to`. */
+const ringsTo = (to: number) => LIMB_U.findLastIndex((u) => u <= to) + 1;
+const BARE_LEG_R = profile([[0, 0.046], [0.12, 0.08], [0.5, 0.071], [0.95, 0.053], [1.3, 0.057], [1.8, 0.04], [2, 0.038]]);
+const BARE_ARM_R = profile([[0, 0.04], [0.12, 0.05], [0.4, 0.045], [0.95, 0.034], [1.25, 0.036], [1.8, 0.026], [2, 0.025]]);
 
-const SKIN: ToonOptions = { color: '#fbd6c0', shade: '#ffc2c8', soft: 0.85 };
-const DARK = '#342a68';
+/** Undershirt, visible in open jackets. */
+const UNDER = '#1c1538';
+/** Material for cloth: holographic foil, or plain colours painted per ring. */
+const fabric = (c: Cloth): ToonOptions => (c.holo ? { color: '#cfe6ff', ringColors: true, iridescent: 0.85 } : { color: '#fff', ringColors: true });
+
+/** A sleeve or leg: a tube over the first few rings of a limb. */
+interface Cover { loft: Loft; radii: number[]; points: THREE.Vector3[] }
+interface Part { key: string; pieces: [THREE.Mesh, THREE.Mesh | null, THREE.Mesh][] }
 
 function capsule(r: number, len: number, x: number, y: number, z: number, rz = 0, rx = 0) {
   const g = new THREE.CapsuleGeometry(r, len, 4, 8);
@@ -181,6 +200,38 @@ function shoeGeometries() {
   return { sole: sole.geo, upper: upper.geo, strap };
 }
 
+const HAND_SHAPES: HandShape[] = ['open', 'fist', 'point', 'peace'];
+const pair = <T>(fn: (side: number) => T): [T, T] => [fn(-1), fn(1)];
+const topRings = (body: [number, number, number, number, string][]) => body.map(([y, rx, rz, z]) => ({ y, rx, rz, z }));
+
+function starGeometry(r: number) {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + Math.PI / 2;
+    const d = i % 2 ? r * 0.46 : r;
+    if (i) s.lineTo(Math.cos(a) * d, Math.sin(a) * d);
+    else s.moveTo(Math.cos(a) * d, Math.sin(a) * d);
+  }
+  s.closePath();
+  return new THREE.ExtrudeGeometry(s, { depth: 0.006, bevelEnabled: false });
+}
+
+/** A coil of hair: a ball with a swirl of the lighter colour. */
+function bunGeometry(root: string, mid: string) {
+  const g = new THREE.SphereGeometry(0.064, 24, 18).scale(1, 1, 0.86);
+  const p = g.attributes.position;
+  const a = new THREE.Color(root);
+  const b = new THREE.Color(mid);
+  const c = new THREE.Color();
+  const col = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const turn = Math.atan2(p.getY(i), p.getX(i)) + p.getZ(i) * 70;
+    c.lerpColors(a, b, 0.5 + 0.5 * Math.sin(turn * 2)).toArray(col, i * 3);
+  }
+  g.setAttribute('ringColor', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
 export interface TriggerOptions {
   judge?: Judge;
   t: number;
@@ -198,7 +249,7 @@ export class Dancer {
   readonly face = new Face();
   /** World position of the chest, target for energy orbs. */
   readonly heart = vec();
-  private readonly pairs: [THREE.Mesh, THREE.Mesh][] = [];
+  private readonly pairs = new Set<[THREE.Mesh, THREE.Mesh]>();
 
   private readonly from = newBody();
   private readonly cur = newBody();
@@ -232,91 +283,42 @@ export class Dancer {
   /** When set, the dancer stays in this pose instead of grooving (results, fail). */
   holdPose: string | null = null;
 
-  private readonly torso: Loft;
-  private readonly neck: Loft;
-  private readonly jacket: Loft;
-  private readonly belt: Loft;
-  private readonly sleeves: [Loft, Loft];
-  private readonly wrists: [Loft, Loft];
-  private readonly legs: [Loft, Loft];
-  private readonly tail: Loft;
+  private readonly torso = {} as { loft: Loft };
+  private readonly neck = new Loft(4, 12);
+  private readonly jacket = {} as { loft: Loft; body: ReturnType<typeof topRings> };
+  private readonly belt = new Loft(4, 20);
+  private readonly wrists: [Loft, Loft] = [new Loft(3, 10), new Loft(3, 10)];
+  private arms: [Cover[], Cover[]] = [[], []];
+  private legs: [Cover[], Cover[]] = [[], []];
+  private strands: Strand[] = [];
   private readonly head = new THREE.Group();
-  private readonly hands: [THREE.Group, THREE.Group];
-  private readonly shoes: [THREE.Group, THREE.Group];
-  private readonly strand = new Strand(9, 0.078);
+  /** Follows the chest: hood, prints. */
+  private readonly chest = new THREE.Group();
+  private readonly hands: [THREE.Group, THREE.Group] = [new THREE.Group(), new THREE.Group()];
+  private readonly handShape: [HandShape, HandShape] = ['open', 'open'];
+  private readonly shoes: [THREE.Group, THREE.Group] = [new THREE.Group(), new THREE.Group()];
   private readonly shadows: THREE.Mesh[] = [];
+  private readonly parts = new Map<string, Part>();
+  private pieces: Part['pieces'] = [];
+  /** Turns the whole dancer, in radians. Used on the style screen. */
+  turn = 0;
+  private turned = 0;
 
   constructor() {
-    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, o: ToonOptions, ink = true) => {
-      const mesh = new THREE.Mesh(geo, toon(o));
-      mesh.frustumCulled = false;
-      parent.add(mesh);
-      if (ink) {
-        const line = new THREE.Mesh(geo, outline);
-        line.frustumCulled = false;
-        parent.add(line);
-      }
-      const twin = new THREE.Mesh(geo, toon(o, true));
-      twin.frustumCulled = false;
-      twin.matrixAutoUpdate = false;
-      twin.matrixWorldAutoUpdate = false;
-      this.reflection.add(twin);
-      this.pairs.push([mesh, twin]);
-      return mesh;
-    };
-    const g = this.group;
-    this.torso = new Loft(10, 20, { colors: ['#241b45', '#241b45', '#241b45', '#2d2358', '#2d2358', '#1c1538', '#1c1538', '#1c1538', '#1c1538', '#ffd9c2'] });
-    add(g, this.torso.geo, { color: '#fff', ringColors: true });
-    this.belt = new Loft(4, 20);
-    add(g, this.belt.geo, { color: '#7ff0ff', iridescent: 0.8 });
-    this.neck = new Loft(4, 12);
-    add(g, this.neck.geo, SKIN, false);
-    this.jacket = new Loft(8, 26, { arc: [Math.PI / 2 + 0.62, Math.PI * 2.5 - 0.62], colors: ['#6b5bd0', '#6b5bd0', '#fff', '#fff', '#fff', '#fff', '#6b5bd0', '#6b5bd0'] });
-    add(g, this.jacket.geo, { color: '#cfe6ff', ringColors: true, iridescent: 0.85, double: true });
-    const sleeveColors = [...Array(16).fill('#ffffff'), '#6b5bd0'];
-    const pair = <T>(fn: (side: number) => T): [T, T] => [fn(-1), fn(1)];
-    this.sleeves = pair(() => { const l = new Loft(LIMB, 18, { colors: sleeveColors }); add(g, l.geo, { color: '#d4e8ff', ringColors: true, iridescent: 0.85 }); return l; });
-    this.wrists = pair(() => { const l = new Loft(3, 10); add(g, l.geo, SKIN, false); return l; });
-    this.legs = pair((side) => { const l = new Loft(LIMB, 24, { colors: [DARK], stripe: { at: side > 0 ? 0.085 : 0.415, color: '#63f3ff' } }); add(g, l.geo, { color: '#fff', ringColors: true }); return l; });
-
-    const shapes: HandShape[] = ['open', 'fist', 'point', 'peace'];
-    this.hands = pair((side) => {
-      const hand = new THREE.Group();
-      for (const s of shapes) {
+    this.head.scale.setScalar(HEAD_S);
+    for (const hand of this.hands) {
+      for (const s of HAND_SHAPES) {
         const holder = new THREE.Group();
         holder.name = s;
-        add(holder, handGeometry(s, side), SKIN);
         hand.add(holder);
       }
-      g.add(hand);
-      return hand;
-    });
-    const shoe = shoeGeometries();
-    this.shoes = pair(() => {
-      const s = new THREE.Group();
-      add(s, shoe.sole, { color: '#8ff6ff', glow: 0.75 });
-      add(s, shoe.upper, { color: '#fff4ff', shade: '#c9b4ff', gloss: 0.3 });
-      add(s, shoe.strap, { color: '#ff6fc4' }, false);
-      g.add(s);
-      return s;
-    });
-
-    // Head, face, hair, headphones.
-    add(this.head, skullGeometry(), SKIN);
+    }
+    this.group.add(this.head, this.chest, ...this.hands, ...this.shoes);
+    this.add(this.group, this.belt.geo, { color: '#7ff0ff', iridescent: 0.8 });
     const faceMesh = new THREE.Mesh(faceGeometry(), new THREE.MeshBasicMaterial({ map: this.face.texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
     faceMesh.renderOrder = 3;
     this.head.add(faceMesh);
-    add(this.head, hairGeometry(), { color: '#fff', shade: '#8f7bff', ringColors: true, gloss: 0.32, double: true });
-    const band = new THREE.TorusGeometry(0.186, 0.0125, 10, 40, Math.PI).scale(1, 1.03, 1).translate(0, 0.0, -0.012);
-    add(this.head, band, { color: '#f4f0ff', gloss: 0.4 });
-    for (const s of [-1, 1]) {
-      add(this.head, new THREE.CylinderGeometry(0.052, 0.058, 0.042, 24).rotateZ(Math.PI / 2).translate(s * 0.178, -0.005, -0.01), { color: '#3a2a78', gloss: 0.3 });
-      add(this.head, new THREE.TorusGeometry(0.036, 0.008, 8, 28).rotateY(Math.PI / 2).translate(s * 0.2, -0.005, -0.01), { color: '#6ff5ff', glow: 0.95 }, false);
-    }
-    add(this.head, new THREE.TorusGeometry(0.036, 0.014, 10, 20).rotateX(-0.6).rotateZ(-0.62).translate(0.052, 0.142, -0.115), { color: '#ff6fc4', glow: 0.5 });
-    g.add(this.head);
-    this.tail = new Loft(9, 18, { colors: ['#7a35e0', '#8b3ff0', '#9a48f5', '#a850fa', '#b65aff', '#c868ff', '#e07aff', '#ff8df0', '#ffa3ea'] });
-    add(g, this.tail.geo, { color: '#fff', shade: '#8f7bff', ringColors: true, gloss: 0.3 });
+    this.wear(DEFAULT_STYLE);
 
     // Soft contact shadows.
     const blob = new THREE.ShaderMaterial({
@@ -331,6 +333,180 @@ export class Dancer {
     }
     this.setPose('groove', 0, 0.01, 0);
     this.update(0, 0, 1 / 60, 0.3);
+  }
+
+  // ---------------------------------------------------------------- wardrobe
+
+  /** Adds a mesh with its contour line and its reflection in the floor. */
+  private add(parent: THREE.Object3D, geo: THREE.BufferGeometry, o: ToonOptions, ink = true) {
+    const mesh = new THREE.Mesh(geo, toon(o));
+    mesh.frustumCulled = false;
+    parent.add(mesh);
+    let line: THREE.Mesh | null = null;
+    if (ink) {
+      line = new THREE.Mesh(geo, outline);
+      line.frustumCulled = false;
+      parent.add(line);
+    }
+    const twin = new THREE.Mesh(geo, toon(o, true));
+    twin.frustumCulled = false;
+    twin.matrixAutoUpdate = false;
+    twin.matrixWorldAutoUpdate = false;
+    this.reflection.add(twin);
+    this.pairs.add([mesh, twin]);
+    this.pieces.push([mesh, line, twin]);
+  }
+
+  /** Builds one part of the look, or keeps it if nothing it depends on has changed. */
+  private part(name: string, depends: string[], build: () => void) {
+    const key = depends.join();
+    const old = this.parts.get(name);
+    if (old?.key === key) return;
+    this.pieces = [];
+    build();
+    this.parts.set(name, { key, pieces: this.pieces });
+    // The new meshes come first, so shared shader programs stay compiled.
+    for (const [mesh, line, twin] of old?.pieces ?? []) {
+      for (const m of [mesh, line, twin]) m?.removeFromParent();
+      for (const pair of this.pairs) if (pair[0] === mesh) this.pairs.delete(pair);
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+      (twin.material as THREE.Material).dispose();
+    }
+  }
+
+  /** Dresses the dancer. Only what changed is rebuilt. */
+  wear(style: DancerStyle) {
+    const g = this.group;
+    const skinItem = worn(style, 'skin');
+    const skin: ToonOptions = { color: skinItem.color, shade: skinItem.shade, soft: 0.85 };
+    const hairColor = worn(style, 'hairColor');
+    this.face.setColors(skinItem, worn(style, 'eyes'), hairColor.brow);
+
+    this.part('skin', [style.skin], () => {
+      this.add(this.head, skullGeometry(), skin);
+      this.add(g, this.neck.geo, skin, false);
+      for (const i of [0, 1] as const) {
+        this.add(g, this.wrists[i].geo, skin, false);
+        for (const holder of this.hands[i].children) this.add(holder, handGeometry(holder.name as HandShape, i ? 1 : -1), skin);
+      }
+    });
+
+    this.part('torso', [style.skin, style.bottomColor], () => {
+      const hips = worn(style, 'bottomColor').main;
+      this.torso.loft = new Loft(10, 20, { colors: [hips, hips, hips, hips, UNDER, UNDER, UNDER, UNDER, UNDER, skinItem.color] });
+      this.add(g, this.torso.loft.geo, { color: '#fff', ringColors: true });
+    });
+
+    this.part('top', [style.top, style.topColor, style.skin], () => {
+      const top = worn(style, 'top');
+      const c = worn(style, 'topColor');
+      const o = fabric(c);
+      this.jacket.body = topRings(top.body);
+      this.jacket.loft = new Loft(top.body.length, 26, { arc: top.open ? [Math.PI / 2 + top.open, Math.PI * 2.5 - top.open] : undefined, colors: top.body.map((r) => c[r[4]]) });
+      this.add(g, this.jacket.loft.geo, { ...o, double: true });
+      const { sleeve } = top;
+      const n = sleeve ? ringsTo(sleeve.to) : 0;
+      this.arms = pair(() => {
+        const covers: Cover[] = [];
+        if (n < LIMB) covers.push(this.cover(new Loft(LIMB, 14), BARE_ARM_R, LIMB, skin));
+        if (sleeve) {
+          const cuffAt = n === LIMB ? n - 3 : n - 1;
+          const colors = Array.from({ length: n }, (_, i) => c[i >= cuffAt ? sleeve.cuff ?? sleeve.color : sleeve.color]);
+          covers.push(this.cover(new Loft(n, 18, { colors }), profile(sleeve.shape), n, { ...o, double: n < LIMB }));
+        }
+        return covers;
+      });
+      if (top.detail === 'hood') {
+        this.add(this.chest, new THREE.TorusGeometry(0.083, 0.03, 10, 28).scale(1, 0.92, 0.95).rotateX(Math.PI / 2 + 0.42).translate(0, 0.306, -0.022), { ...o, color: c.holo ? o.color : c.main, ringColors: false });
+        for (const s of [-1, 1]) this.add(this.chest, capsule(0.0045, 0.075, s * 0.032, 0.18, 0.137, 0, -0.1), { color: c.trim }, false);
+      }
+      if (top.detail === 'star') this.add(this.chest, starGeometry(0.044).rotateX(-0.03).translate(0, 0.165, 0.1115), { color: c.trim, glow: 0.35 }, false);
+    });
+
+    this.part('bottom', [style.bottom, style.bottomColor, style.skin], () => {
+      const bottom = worn(style, 'bottom');
+      const c = worn(style, 'bottomColor');
+      const n = ringsTo(bottom.to);
+      this.legs = pair((side) => {
+        const covers: Cover[] = [];
+        if (n < LIMB) covers.push(this.cover(new Loft(LIMB, 16), BARE_LEG_R, LIMB, skin));
+        const stripe = bottom.stripe ? { at: side > 0 ? 0.085 : 0.415, color: c.trim } : undefined;
+        covers.push(this.cover(new Loft(n, 24, { colors: [c.main], stripe }), profile(bottom.shape), n, { ...fabric(c), double: true }));
+        return covers;
+      });
+    });
+
+    this.part('shoes', [style.shoes], () => {
+      const c = worn(style, 'shoes');
+      for (const shoe of this.shoes) {
+        const { sole, upper, strap } = shoeGeometries();
+        this.add(shoe, sole, { color: c.sole, glow: 0.75 });
+        this.add(shoe, upper, { color: c.upper, shade: '#c9b4ff', gloss: 0.3 });
+        this.add(shoe, strap, { color: c.strap }, false);
+      }
+    });
+
+    const cap = style.headwear === 'cap';
+    this.part('hair', [style.hair, style.hairColor, String(cap)], () => {
+      const hair = worn(style, 'hair');
+      const { root, mid, tip } = hairColor;
+      const o: ToonOptions = { color: '#fff', shade: '#8f7bff', gloss: 0.32 };
+      this.add(this.head, hairGeometry(hair, hairColor, cap), { ...o, ringColors: true, double: true });
+      const tie: ToonOptions = { color: '#ff6fc4', glow: 0.5 };
+      const [r, m, t] = [root, mid, tip].map((x) => new THREE.Color(x));
+      const fade = Array.from({ length: 9 }, (_, i) => (i < 5 ? r.clone().lerp(m, i / 5) : m.clone().lerp(t, (i - 5) / 3)));
+      this.strands = ((cap && hair.capTails) || hair.tails || []).map((tail) => {
+        const strand = new Strand(9, tail, new Loft(9, 18, { colors: fade }));
+        this.add(g, strand.loft.geo, { ...o, ringColors: true });
+        this.add(this.head, new THREE.TorusGeometry(0.036, 0.014, 10, 20).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(vec([0, 0, 1]), vec(tail.dir).normalize())).translate(...tail.at), tie);
+        return strand;
+      });
+      for (const at of (cap && hair.capBuns) || hair.buns || []) {
+        const out = vec(at).normalize();
+        const facing = new THREE.Quaternion().setFromUnitVectors(vec([0, 0, 1]), out);
+        this.add(this.head, bunGeometry(root, mid).applyQuaternion(facing).translate(...at), { ...o, ringColors: true });
+        this.add(this.head, new THREE.TorusGeometry(0.04, 0.012, 10, 20).applyQuaternion(facing).translate(...at).translate(out.x * -0.026, out.y * -0.026, out.z * -0.026), tie);
+      }
+    });
+
+    this.part('headwear', [style.headwear, style.headwearColor], () => {
+      if (style.headwear === 'none') return;
+      const c = worn(style, 'headwearColor');
+      if (cap) {
+        this.add(this.head, capGeometry(), { color: c.main, double: true });
+        this.add(this.head, brimGeometry(), { color: c.cup });
+        this.add(this.head, new THREE.SphereGeometry(0.012, 10, 8).scale(1, 0.6, 1).translate(0, 0.186, -0.04), { color: c.cup }, false);
+        this.add(this.head, starGeometry(0.028).rotateX(-0.6).translate(0, 0.137, 0.127), { color: c.glow, glow: 0.6 }, false);
+        return;
+      }
+      this.add(this.head, new THREE.TorusGeometry(0.186, 0.0125, 10, 40, Math.PI).scale(1, 1.03, 1).translate(0, 0, -0.012), { color: c.main, gloss: 0.4 });
+      for (const s of [-1, 1]) {
+        this.add(this.head, new THREE.CylinderGeometry(0.052, 0.058, 0.042, 24).rotateZ(Math.PI / 2).translate(s * 0.178, -0.005, -0.01), { color: c.cup, gloss: 0.3 });
+        this.add(this.head, new THREE.TorusGeometry(0.036, 0.008, 8, 28).rotateY(Math.PI / 2).translate(s * 0.2, -0.005, -0.01), { color: c.glow, glow: 0.95 }, false);
+        if (style.headwear !== 'cat-ears') continue;
+        this.add(this.head, earGeometry(s), { color: c.main, gloss: 0.3 });
+        this.add(this.head, earGeometry(s, 0.66), { color: c.glow, glow: 0.95 }, false);
+      }
+    });
+
+    this.part('glasses', [style.glasses], () => {
+      if (style.glasses === 'none') return;
+      const round = style.glasses === 'round';
+      const frame: ToonOptions = round ? { color: '#ffd27a', gloss: 0.6 } : { color: '#1b1530', gloss: 0.5 };
+      for (const side of [-1, 1]) {
+        const { lens, rim, arm } = glassesGeometry(side, round);
+        if (!round) this.add(this.head, lens, { color: '#2a2148', gloss: 0.8 }, false);
+        this.add(this.head, rim, frame, false);
+        this.add(this.head, arm, frame, false);
+      }
+      this.add(this.head, bridgeGeometry(), frame, false);
+    });
+  }
+
+  private cover(loft: Loft, radii: number[], rings: number, o: ToonOptions): Cover {
+    this.add(this.group, loft.geo, o);
+    return { loft, radii, points: pts.slice(0, rings) };
   }
 
   get shadowMeshes() {
@@ -406,6 +582,12 @@ export class Dancer {
     this.airT = this.spinT = this.travelEnd = this.moveT = -99;
   }
 
+  /** Undoes `turn` the short way round. */
+  faceFront() {
+    this.turn = 0;
+    this.turned = Math.atan2(Math.sin(this.turned), Math.cos(this.turned));
+  }
+
   pulse(v: number) {
     this.flash = Math.max(this.flash, v);
   }
@@ -441,7 +623,7 @@ export class Dancer {
     out.set(...h.at);
     if (h.from === 'sh') out.multiplyScalar(ARM);
     else if (h.from === 'hip') out.applyQuaternion(qh).add(hipC).sub(shoulder);
-    else if (h.from === 'head') out.add(head).sub(shoulder);
+    else if (h.from === 'head') out.multiplyScalar(HEAD_S).add(head).sub(shoulder);
     else if (h.from === 'chest') out.add(chest).sub(shoulder);
     else out.sub(shoulder);
   }
@@ -468,7 +650,8 @@ export class Dancer {
     const air = clamp01((t - this.airT) / this.airDur);
     const airY = air > 0 && air < 1 ? 4 * air * (1 - air) * this.airH : 0;
     const spin = clamp01((t - this.spinT) / this.spinDur);
-    group.rotation.y = spin > 0 && spin < 1 ? smooth(spin) * Math.PI * 2 * this.spinTurns : 0;
+    this.turned += (this.turn - this.turned) * (1 - Math.exp(-dt * 14));
+    group.rotation.y = this.turned + (spin > 0 && spin < 1 ? smooth(spin) * Math.PI * 2 * this.spinTurns : 0);
     this.rootX += ((t < this.travelEnd ? this.travelX : 0) - this.rootX) * (1 - Math.exp(-dt * (t < this.travelEnd ? 9 : 4)));
     group.position.set(this.rootX, airY, 0);
 
@@ -507,7 +690,7 @@ export class Dancer {
     const neck = P.neck.set(0, 0.33, 0).applyQuaternion(qc).add(pivot);
     qHead.copy(qc).slerp(qIdent, 0.45);
     qHead.multiply(quat(tmpA.set(cur.head.x + dip * 5 * energy, cur.head.y, cur.head.z), qTmp));
-    const headC = P.head.set(0, 0.165, 0.012).applyQuaternion(qHead).add(neck);
+    const headC = P.head.set(0, 0.155, 0.012).applyQuaternion(qHead).add(neck);
 
     // Arms.
     for (const i of [0, 1] as const) {
@@ -538,29 +721,34 @@ export class Dancer {
       const yaw = cur.foot[i].yaw * DEG;
       solve(j, tmpC.copy(ankles[i]), THIGH, SHIN, tmpD2.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw)), P.knee, P.ankle);
       limbPoints(j, P.knee, P.ankle, pts);
-      tube(this.legs[i], pts, LEG_R, tmpD2.set(1, 0, 0));
+      for (const c of this.legs[i]) tube(c.loft, c.points, c.radii, tmpD2.set(1, 0, 0));
     }
 
     this.shapeTorso(hip, qh, qc, pivot, neck, headC);
     this.head.position.copy(headC);
     this.head.quaternion.copy(qHead);
+    this.chest.position.copy(pivot);
+    this.chest.quaternion.copy(qc);
 
     // Hands: pick a shape once most of the way into the pose.
     for (const i of [0, 1] as const) {
       const want = x > 0.35 ? (i ? pose.hr : pose.hl).shape : null;
-      if (want) for (const c2 of this.hands[i].children) c2.visible = c2.name === want;
+      if (want) this.handShape[i] = want;
+      for (const c2 of this.hands[i].children) c2.visible = c2.name === this.handShape[i];
     }
 
-    // Ponytail in world space, so spins and jumps throw it around.
+    // Tails of hair in world space, so spins and jumps throw it around.
     group.updateMatrixWorld(true);
-    const anchor = P.a.set(0.05, 0.15, -0.115).applyQuaternion(qHead).add(headC).applyMatrix4(group.matrixWorld);
-    const dir = P.b.set(0.86, 0.5, -0.32).applyQuaternion(qHead).transformDirection(group.matrixWorld);
     const headW = P.c.copy(headC).applyMatrix4(group.matrixWorld);
     const chestW = this.heart.copy(chestC).applyMatrix4(group.matrixWorld);
-    this.strand.step(anchor, dir, dt, [[headW, 0.2], [chestW, 0.19]]);
     inv.copy(group.matrixWorld).invert();
-    this.strand.pts.forEach((p, i) => tailPts[i].copy(p).applyMatrix4(inv));
-    tube(this.tail, tailPts, [0.028, 0.06, 0.084, 0.09, 0.086, 0.074, 0.056, 0.034, 0.004], tmpD2.set(1, 0, 0));
+    for (const strand of this.strands) {
+      const anchor = P.a.set(...strand.tail.at).multiplyScalar(HEAD_S).applyQuaternion(qHead).add(headC).applyMatrix4(group.matrixWorld);
+      const dir = P.b.set(...strand.tail.dir).applyQuaternion(qHead).transformDirection(group.matrixWorld);
+      strand.step(anchor, dir, dt, [[headW, 0.185], [chestW, 0.19]]);
+      strand.pts.forEach((p, i) => tailPts[i].copy(p).applyMatrix4(inv));
+      tube(strand.loft, tailPts, strand.radii, tmpD2.set(1, 0, 0));
+    }
 
     // Face.
     const blinking = t % 3.7 < 0.11 || (t + 1.3) % 5.9 < 0.1;
@@ -603,7 +791,7 @@ export class Dancer {
   private placeArm(i: 0 | 1, side: number) {
     const sh = P.sh[i], el = P.el[i], wr = P.wr[i];
     limbPoints(tmpD2.copy(sh).lerp(P.neck, 0.12), el, wr, pts);
-    tube(this.sleeves[i], pts, SLEEVE_R, tmpD2.set(0, 0, 1));
+    for (const c of this.arms[i]) tube(c.loft, c.points, c.radii, tmpD2.set(0, 0, 1));
     const dir = tmpA.subVectors(wr, el).normalize();
     wristPts[0].copy(wr).addScaledVector(dir, -0.03);
     wristPts[1].copy(wr).addScaledVector(dir, 0.004);
@@ -623,7 +811,7 @@ export class Dancer {
     const at = (q: THREE.Quaternion, o: THREE.Vector3, y: number, z = 0) => ringP.set(0, y, z).applyQuaternion(q).add(o);
     const axes = (q: THREE.Quaternion) => { rx.set(1, 0, 0).applyQuaternion(q); rz.set(0, 0, 1).applyQuaternion(q); };
     qMid.copy(qh).slerp(qc, 0.5);
-    const T = this.torso;
+    const T = this.torso.loft;
     T.begin();
     axes(qh);
     T.ring(at(qh, hip, -0.105), rx, rz, 0.05, 0.05);
@@ -647,10 +835,10 @@ export class Dancer {
     for (const [y, a, b] of [[-0.04, 0.119, 0.092], [-0.037, 0.126, 0.098], [-0.013, 0.12, 0.094], [-0.01, 0.112, 0.087]]) B.ring(at(qMid, pivot, y), rx, rz, a, b);
     B.end();
 
-    const J = this.jacket;
+    const J = this.jacket.loft;
     J.begin();
     axes(qc);
-    for (const [y, a, b, z] of [[0.035, 0.128, 0.104, 0], [0.066, 0.13, 0.106, 0], [0.085, 0.158, 0.13, 0], [0.16, 0.166, 0.134, 0], [0.235, 0.158, 0.118, 0], [0.292, 0.118, 0.092, -0.004], [0.318, 0.082, 0.078, -0.01], [0.366, 0.086, 0.084, -0.022]]) J.ring(at(qc, pivot, y, z), rx, rz, a, b);
+    for (const r of this.jacket.body) J.ring(at(qc, pivot, r.y, r.z), rx, rz, r.rx, r.rz);
     J.end();
 
     const K = this.neck;
@@ -679,4 +867,3 @@ const tailPts = Array.from({ length: 9 }, () => vec());
 const wristPts = [vec(), vec(), vec()];
 const tmpD2 = vec(), ringP = vec(), rx = vec(), rz = vec();
 const mat = new THREE.Matrix4(), inv = new THREE.Matrix4();
-export { HEAD_R };

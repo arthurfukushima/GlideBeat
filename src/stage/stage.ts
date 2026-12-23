@@ -13,7 +13,7 @@ import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shade
 
 type Level = 'high' | 'medium' | 'low';
 /** How the dancer is framed: top half while playing, or full height behind menus. */
-export type Shot = 'play' | 'title' | 'select' | 'results';
+export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHead';
 
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
 
@@ -49,6 +49,9 @@ export class Stage {
   private wantPitch = 0.05;
   private camX = 0;
   private shot: Shot = 'title';
+  private readonly view = { dist: 5, y: 0.7 };
+  /** The camera glides between shots of the style screen and cuts between all others. */
+  private glide = false;
   private readonly freq = new Uint8Array(256);
   calm = false;
 
@@ -131,6 +134,8 @@ export class Stage {
   }
 
   setShot(shot: Shot) {
+    if (shot === this.shot) return;
+    this.glide = shot.startsWith('style') && this.shot.startsWith('style');
     this.shot = shot;
   }
 
@@ -267,17 +272,21 @@ export class Stage {
     const cam = this.camera;
     const aspect = this.width / this.height;
     // Metres that must stay visible, and where the dancer sits in the frame (0 = bottom, 1 = top).
-    const F = { play: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 } }[this.shot];
+    const F = { play: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 }, style: { w: 1.35, h: 3.1, y: 0.4 }, styleHead: { w: 0.62, h: 1.16, y: 1.2 } }[this.shot];
     const tan = Math.tan((cam.fov * Math.PI) / 360);
-    const dist = Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) * (1 - this.punch * (this.calm ? 0.015 : 0.045));
+    const move = this.glide ? 1 - Math.exp(-dt * 7) : 1;
+    this.view.dist += (Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) - this.view.dist) * move;
+    this.view.y += (F.y - this.view.y) * move;
+    const { y } = this.view;
+    const dist = this.view.dist * (1 - this.punch * (this.calm ? 0.015 : 0.045));
     const yaw = this.camYaw + Math.sin(beat * 0.098) * 0.07;
     const pitch = this.camPitch + Math.sin(beat * 0.061) * 0.02;
     // Follow the dancer sideways so slides and lunges stay in frame.
     this.camX += (this.dancer.heart.x * 0.55 - this.camX) * (1 - Math.exp(-dt * 5));
     cam.aspect = aspect;
-    cam.position.set(this.camX + Math.sin(yaw) * Math.cos(pitch) * dist, F.y + Math.sin(pitch) * dist + 0.08, Math.cos(yaw) * Math.cos(pitch) * dist);
+    cam.position.set(this.camX + Math.sin(yaw) * Math.cos(pitch) * dist, y + Math.sin(pitch) * dist + 0.08, Math.cos(yaw) * Math.cos(pitch) * dist);
     cam.position.y = Math.max(0.12, cam.position.y);
-    cam.lookAt(this.camX, F.y, 0);
+    cam.lookAt(this.camX, y, 0);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
     for (const b of this.beams) b.flare.lookAt(cam.position);

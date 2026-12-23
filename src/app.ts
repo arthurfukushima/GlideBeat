@@ -7,13 +7,14 @@ import { makeLayout } from './game/layout.ts';
 import { GameLogic } from './game/logic.ts';
 import { Playfield } from './game/playfield.ts';
 import { Session } from './game/session.ts';
+import { hasItem, isUnlocked, type Slot } from './dancer/wardrobe.ts';
 import type { Section } from './music/score.ts';
 import { MENU, SONGS, type SongDef, TUTORIAL } from './songs/index.ts';
 import { type Shot, Stage } from './stage/stage.ts';
 import { Hud } from './ui/hud.ts';
 import * as ui from './ui/screens.ts';
 
-type ScreenName = 'splash' | 'title' | 'first' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate';
+type ScreenName = 'splash' | 'title' | 'first' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate' | 'style';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const IDLE_MOVES = ['pointL', 'hipPopR', 'waveL', 'headphones', 'reachR', 'heart', 'shoulderL', 'vHands', 'peace', 'archerR', 'elbowL', 'spinR'];
@@ -33,6 +34,7 @@ export class App {
   private diff: Difficulty = save.lastDifficulty;
   private readonly files = new Map<string, Promise<SongFile>>();
   private before: ScreenName = 'title';
+  private styleTab = ui.STYLE_TABS[0].id;
   private last = performance.now();
   private idleT = 0;
   private idleBeat = -1;
@@ -59,6 +61,7 @@ export class App {
     const auto = q.get('auto');
     this.bot = auto === 'perfect' || auto === 'sloppy' || auto === 'none' ? auto : null;
     this.stage = new Stage(this.stageEl);
+    this.stage.dancer.wear(save.style);
     this.field = new Playfield(this.fieldEl);
     this.hud = new Hud($('#hud'));
     this.field.onOrb = (p) => {
@@ -120,7 +123,7 @@ export class App {
     this.screen = name;
     const html: Partial<Record<ScreenName, () => string>> = {
       splash: ui.splashScreen, title: ui.titleScreen, first: ui.firstTimeScreen, select: () => ui.selectScreen(this.song, this.diff), settings: ui.settingsScreen,
-      calibrate: ui.calibrateScreen, ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
+      calibrate: ui.calibrateScreen, style: () => ui.styleScreen(this.styleTab), ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
       fail: () => ui.failScreen(Math.round((this.session?.progress ?? 0) * 100)),
     };
     const scroll = this.screens.querySelector('.songs')?.scrollTop ?? 0;
@@ -133,12 +136,34 @@ export class App {
     this.fieldEl.classList.toggle('live', name === 'play');
     if (name === 'splash' || name === 'title' || name === 'first') this.setShot('title');
     if (name === 'select') this.setShot('select');
+    if (name === 'style') this.showStyleTab(this.styleTab);
+    else this.stage.dancer.faceFront();
     if (name === 'play' || name === 'loading') this.setShot('play');
     // While the theme plays, its sections set the colours.
     if ((name === 'splash' || name === 'title') && !this.menu) this.stage.setPalette(MENU.palettes[0], 'verse', 0.55);
     if (name === 'title' || name === 'first') void this.startMenu();
     if (name === 'calibrate') this.startCalibration();
     else this.cal = null;
+  }
+
+  private showStyleTab(id: string) {
+    this.styleTab = id;
+    $('#style-sheet').innerHTML = ui.styleSheet(id);
+    this.screens.querySelectorAll('.rack .on').forEach((el) => el.scrollIntoView({ block: 'nearest', inline: 'center' }));
+    this.setShot(ui.STYLE_TABS.find((t) => t.id === id)!.close ? 'styleHead' : 'style');
+  }
+
+  private wear(slot: Slot, id: string, el: HTMLElement) {
+    if (!hasItem(slot, id) || !isUnlocked(slot, id)) return;
+    save.style[slot] = id;
+    persist();
+    this.stage.dancer.wear(save.style);
+    this.stage.dancer.pulse(0.6);
+    // Changed in place, so the row keeps its scroll position.
+    for (const b of el.parentElement!.children) {
+      b.classList.toggle('on', b === el);
+      b.setAttribute('aria-pressed', String(b === el));
+    }
   }
 
   toast(text: string) {
@@ -211,10 +236,10 @@ export class App {
     }
   }
 
-  /** True on the title screen, including its first-time card and settings opened from it. */
+  /** True on the title screen, including its first-time card, the style screen and settings opened from it. */
   private get onMainMenu() {
     const screen = this.screen === 'settings' ? this.before : this.screen;
-    return screen === 'title' || screen === 'first';
+    return screen === 'title' || screen === 'first' || screen === 'style';
   }
 
   // ---------------------------------------------------------------- playing
@@ -386,6 +411,22 @@ export class App {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
       if (b) void audio.unlock().then(() => this.act(b.dataset.act!, b));
     });
+    // On the style screen, dragging the dancer turns them around.
+    let grip: { id: number; x: number } | null = null;
+    this.screens.addEventListener('pointerdown', (e) => {
+      if (this.screen === 'style' && !grip && (e.target as HTMLElement).matches('.style')) grip = { id: e.pointerId, x: e.clientX };
+    });
+    addEventListener('pointermove', (e) => {
+      if (grip?.id !== e.pointerId || this.screen !== 'style') return;
+      this.stage.dancer.turn += (e.clientX - grip.x) * 0.012;
+      grip.x = e.clientX;
+    });
+    for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, (e) => { if (grip?.id === e.pointerId) grip = null; });
+    // A mouse wheel scrolls the rows of items sideways.
+    this.screens.addEventListener('wheel', (e) => {
+      const row = (e.target as HTMLElement).closest('.rack');
+      if (row && !e.deltaX) row.scrollLeft += e.deltaY;
+    }, { passive: true });
     this.screens.addEventListener('input', (e) => {
       const el = e.target as HTMLInputElement;
       const k = el.dataset.set as keyof Settings | undefined;
@@ -424,6 +465,18 @@ export class App {
       case 'home':
         this.stopPreview();
         this.show('title');
+        break;
+      case 'style':
+        this.show('style');
+        break;
+      case 'close-style':
+        this.show('title');
+        break;
+      case 'style-tab':
+        this.showStyleTab(el.dataset.tab!);
+        break;
+      case 'wear':
+        this.wear(el.dataset.slot as Slot, el.dataset.id!, el);
         break;
       case 'song':
         this.song = Number(el.dataset.i);
@@ -571,7 +624,8 @@ export class App {
     const [start, move, hold = 1] = MENU.dance[i];
     const spb = 60 / MENU.bpm;
     // A move that is long overdue (after a slow frame) is skipped rather than played late.
-    if ((at - start) * spb < 0.2) this.stage.dancer.trigger(move, { t, spb, hold: hold * spb, tier: 1 });
+    // On the style screen they only groove, so the clothes stay easy to see.
+    if ((at - start) * spb < 0.2 && this.screen !== 'style') this.stage.dancer.trigger(move, { t, spb, hold: hold * spb, tier: 1 });
   }
 
   /** In the song list the dancer performs the song's real choreography. */

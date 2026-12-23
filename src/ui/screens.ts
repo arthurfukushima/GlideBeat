@@ -1,5 +1,6 @@
 import { DIFFICULTIES, type Difficulty } from '../charts/types.ts';
 import { bestKey, save } from '../core/store.ts';
+import { isUnlocked, type Item, type Slot, WARDROBE } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
 import { SONGS, type SongDef } from '../songs/index.ts';
 import { badge, cover, ICON } from './icons.ts';
@@ -18,11 +19,48 @@ export const titleScreen = () => `
     <p class="tag">One thumb. Every beat is a move.</p>
     <div class="stack">
       <button class="btn main" data-act="play-menu">Play</button>
+      <button class="btn" data-act="style">${ICON.style} Style your dancer</button>
       <div class="row">
         <button class="btn" data-act="tutorial">${ICON.help} How to play</button>
         <button class="btn" data-act="settings">${ICON.settings} Settings</button>
       </div>
     </div>
+  </section>`;
+
+/** Tabs of the style screen. `close` moves the camera to the head. */
+export const STYLE_TABS = [
+  { id: 'hair', name: 'Hair', close: true, slots: [['hair', 'Hairstyle'], ['hairColor', 'Hair colour']] },
+  { id: 'face', name: 'Face', close: true, slots: [['skin', 'Skin tone'], ['eyes', 'Eye colour']] },
+  { id: 'top', name: 'Top', close: false, slots: [['top', 'Top'], ['topColor', 'Top colour']] },
+  { id: 'bottom', name: 'Bottoms', close: false, slots: [['bottom', 'Bottoms'], ['bottomColor', 'Bottoms colour']] },
+  { id: 'shoes', name: 'Shoes', close: false, slots: [['shoes', 'Shoes']] },
+  { id: 'extras', name: 'Extras', close: true, slots: [['headwear', 'Headwear'], ['headwearColor', 'Headwear colour'], ['glasses', 'Glasses']] },
+] satisfies { id: string; name: string; close: boolean; slots: [Slot, string][] }[];
+
+/** Equal diagonal bands, one per colour. */
+const bands = (c: string[]) => `linear-gradient(135deg, ${c.map((x, i) => `${x} ${(i / c.length) * 100}% ${((i + 1) / c.length) * 100}%`).join(', ')})`;
+
+function rack(slot: Slot, label: string) {
+  const items = (WARDROBE[slot] as Item[]).map((x) => {
+    const on = save.style[slot] === x.id;
+    const data = `data-act="wear" data-slot="${slot}" data-id="${x.id}" aria-pressed="${on}" ${isUnlocked(slot, x.id) ? '' : 'disabled'}`;
+    return x.swatch
+      ? `<button class="swatch ${on ? 'on' : ''}" ${data} aria-label="${x.name}" title="${x.name}" style="--c:${bands(x.swatch)}"></button>`
+      : `<button class="chip ${on ? 'on' : ''}" ${data}>${x.name}</button>`;
+  }).join('');
+  return `<div class="rack" role="group" aria-label="${label}">${items}</div>`;
+}
+
+export function styleSheet(tab: string) {
+  const now = STYLE_TABS.find((t) => t.id === tab)!;
+  const tabs = STYLE_TABS.map((t) => `<button class="${t === now ? 'on' : ''}" data-act="style-tab" data-tab="${t.id}" aria-pressed="${t === now}">${t.name}</button>`).join('');
+  return `<div class="racks">${now.slots.map(([slot, label]) => rack(slot as Slot, label)).join('')}</div><div class="tabs" role="group" aria-label="What to change">${tabs}</div>`;
+}
+
+export const styleScreen = (tab: string) => `
+  <section class="screen style">
+    <header><button class="icon-btn" data-act="close-style" aria-label="Back">${ICON.back}</button><h2>Style</h2><span class="icon-btn blank"></span></header>
+    <div class="sheet" id="style-sheet">${styleSheet(tab)}</div>
   </section>`;
 
 export const firstTimeScreen = () => `

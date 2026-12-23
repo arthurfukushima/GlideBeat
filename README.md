@@ -65,10 +65,14 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 ## Change the dancer
 
+**Style your dancer** on the title screen changes hair, face, clothes, shoes and accessories. The choice is saved on the device.
+
+- Items and colours: `src/dancer/wardrobe.ts`. Add a line to a list and it appears on the style screen. Clothes, hairstyles and colours are pure data; new headwear and glasses also need a shape in `wear()` in `src/dancer/dancer.ts`.
+- Every item is unlocked. To lock some, change `isUnlocked` in the same file: locked items can't be picked, and a saved look that uses one goes back to the default.
 - Poses: `src/dancer/poses.ts`. Write the left version; the right one is mirrored for you.
 - Moves (pose sequences, jumps, spins): `src/dancer/moves.ts`.
 - Which notes trigger which moves: `src/charts/moveNames.ts`, then `npm run charts`.
-- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=point,kick` enlarges some of them.
+- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=point,kick` enlarges some of them, `?style=hair:bob,top:hoodie` dresses the dancer, and `?each=hair` shows every item of one kind.
 
 ## Tests
 
