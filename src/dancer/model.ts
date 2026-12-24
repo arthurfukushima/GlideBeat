@@ -2,26 +2,33 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import url from './dancer.glb?url';
 import { Face } from './face.ts';
-import { type Dye, faceMaterial, newDye, outline, toon, type ToonOptions } from './materials.ts';
-import { defaultOutfit, type Outfit, pieces, SLOTS, worn } from './wardrobe.ts';
+import { type Dye, faceMaterial, HAIR_TONES, type HairTone, newDye, newHairDye, outline, toon, type ToonOptions } from './materials.ts';
+import { defaultOutfit, type HairColour, hairOf, type Outfit, pieces, SLOTS, worn } from './wardrobe.ts';
 
 type Look = ToonOptions & { /** Has an outline, and this is its inner side (materials.ts). */ inside?: Parameters<typeof outline> };
 const SKIN: Look = { shade: '#e5cec9', edge: 0.24, inside: ['#ddb2a1', 0.7] };
 const CREAM: Look = { shade: '#e5dcd2', edge: 0.3, inside: ['#cfbfab', 0.7] };
 const LINES: Look = { flat: true };
 
+/** The colour of her hair right now. */
+const HAIR = newHairDye();
+const hairLook = (from: number, as: 'soft' | 'crisp' = 'soft'): Look => ({ shade: '#eaddd5', edge: 0.14, inside: [HAIR, from, true], hair: { dye: HAIR, as } });
+const HAIR_LINES: Look = { flat: true, hair: { dye: HAIR, as: 'lines' } };
+
 /** How each mesh of dancer.glb is shaded. Colours are in the file; shadow tones were measured on the sheet. */
 const LOOKS: Record<string, Look> = {
   skin: SKIN, skin_top: SKIN, skin_bottom: SKIN, skin_shoes: SKIN,
   /** Flat, as on the sheet; its shadows are painted. */
-  headskin: { edge: -2, inside: ['#ddb2a1', 0.7] },
+  headskin: { edge: -2, inside: ['#ddb2a1', 0.7], scalp: HAIR },
+  fringe: hairLook(0.7), fringe_lines: HAIR_LINES,
   cami: CREAM, shorts: CREAM,
   soles: { shade: '#d9d3ca', edge: 0.2, inside: ['#bdb3a5', 0.7, false, true] },
-  /** The large sheet of hair, and the separate locks on it. */
-  mane: { shade: '#eaddd5', edge: 0.14, inside: ['#cdb190', 0.45, true] },
-  locks: { shade: '#eaddd5', edge: 0.14, inside: ['#cdb190', 0.7, true] },
   lines: LINES, lines_top: LINES, lines_bottom: LINES, lines_shoes: LINES,
 };
+/** And each mesh of a hairstyle's file: the hair on the head, separate locks and tails, the drawn lines, hair ties. */
+const hairLooks = (as: 'soft' | 'crisp'): Record<string, Look> => ({
+  mane: hairLook(0.45, as), locks: hairLook(0.7, as), lines: HAIR_LINES, ties: { shade: '#b9aaa4', edge: 0.1, inside: ['#5a4035', 0.7] },
+});
 /** The same for meshes that take the colour the player chose. */
 const DYED: Record<string, { edge?: number; flat?: boolean }> = {
   tee: { edge: 0.54 }, tee_lines: { flat: true }, pants: { edge: 0.46 }, pants_lines: { flat: true }, sneakers: { edge: 0.4 }, sneakers_lines: { flat: true },
@@ -29,11 +36,19 @@ const DYED: Record<string, { edge?: number; flat?: boolean }> = {
 
 export interface DancerFile { meshes: Map<string, THREE.BufferGeometry>; bones: Map<string, THREE.Vector3> }
 
-let file: Promise<DancerFile> | null = null;
+const HAIR_FILES = import.meta.glob<string>('./hair/*.glb', { query: '?url', import: 'default', eager: true });
+const files = new Map<string, Promise<DancerFile>>();
 
-/** Downloads the dancer once. After a failure the next call tries again. */
-export function loadDancer(): Promise<DancerFile> {
-  file ??= new GLTFLoader().loadAsync(url).then(({ scene }) => {
+/** The dancer without the part of her hair that can change. */
+export const loadDancer = () => load(url);
+/** A hairstyle by its id in wardrobe.ts. */
+export const loadHair = (id: string) => load(HAIR_FILES[`./hair/${id}.glb`]);
+
+/** Downloads a file once. After a failure the next call tries again. */
+function load(from: string): Promise<DancerFile> {
+  const known = files.get(from);
+  if (known) return known;
+  const file = new GLTFLoader().loadAsync(from).then(({ scene }) => {
     const out: DancerFile = { meshes: new Map(), bones: new Map() };
     scene.updateMatrixWorld(true);
     let skeleton: THREE.Skeleton | null = null;
@@ -45,7 +60,8 @@ export function loadDancer(): Promise<DancerFile> {
     for (const b of skeleton!.bones) out.bones.set(b.name, b.getWorldPosition(new THREE.Vector3()));
     return out;
   });
-  file.catch(() => { file = null; });
+  files.set(from, file);
+  file.catch(() => files.delete(from));
   return file;
 }
 
@@ -72,38 +88,17 @@ export class DancerModel {
   readonly reflection = new THREE.Group();
   readonly face = new Face();
   readonly bones = new Map<string, THREE.Bone>();
-  readonly rest: ReadonlyMap<string, THREE.Vector3>;
+  readonly rest: Map<string, THREE.Vector3>;
   /** Everything drawn for a mesh of the file: itself, its outline and its mirror image. */
   private readonly parts = new Map<string, THREE.Object3D[]>();
   private readonly dyes = new Map<string, Dye>();
+  /** What belongs to the hairstyle she has now, and goes with it. */
+  private hair: { bones: string[]; parts: THREE.SkinnedMesh[] } = { bones: [], parts: [] };
 
-  constructor({ meshes, bones }: DancerFile) {
-    this.rest = bones;
-    const list: THREE.Bone[] = [];
-    const inverses: THREE.Matrix4[] = [];
-    for (const [name, at] of bones) {
-      const b = new THREE.Bone();
-      b.name = name;
-      b.position.copy(at);
-      list.push(b);
-      inverses.push(new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z));
-      this.bones.set(name, b);
-      this.group.add(b);
-    }
-    const skeleton = new THREE.Skeleton(list, inverses);
-    const add = (geo: THREE.BufferGeometry, material: THREE.Material, mirrored = false) => {
-      const m = new THREE.SkinnedMesh(geo, material);
-      m.frustumCulled = false;
-      if (mirrored) {
-        // Detached skinning ends in world space, so the mirror matrix alone places the twin.
-        m.bindMode = THREE.DetachedBindMode;
-        m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false;
-        m.matrixWorld.copy(MIRROR);
-      }
-      m.bind(skeleton, new THREE.Matrix4());
-      (mirrored ? this.reflection : this.group).add(m);
-      return m;
-    };
+  constructor({ meshes, bones }: DancerFile, hair: DancerFile, shadows: 'soft' | 'crisp') {
+    this.rest = new Map(bones);
+    const skeleton = this.skeleton(bones);
+    const draw = (geo: THREE.BufferGeometry, o: Look) => this.draw(geo, o, skeleton);
     const looks = { ...LOOKS };
     for (const slot of SLOTS) for (const { id, meshes: names, colours } of pieces(slot)) {
       if (!colours.length) continue;
@@ -112,16 +107,76 @@ export class DancerModel {
       for (const name of names) if (name in DYED) looks[name] = { ...DYED[name], dye, inside: DYED[name].flat ? undefined : [dye, 0.7] };
     }
     for (const [name, o] of Object.entries(looks)) {
-      const geo = meshes.get(name)!;
-      const all = [add(geo, toon(o)), add(geo, toon(o, true), true)];
-      if (o.inside) all.push(add(inked(geo), outline(...o.inside)));
-      this.parts.set(name, all);
+      this.parts.set(name, draw(meshes.get(name)!, o));
     }
-    add(meshes.get('face')!, faceMaterial(this.face.texture)).renderOrder = 3;
+    this.add(meshes.get('face')!, faceMaterial(this.face.texture), skeleton).renderOrder = 3;
+    this.setHair(hair, shadows);
     this.wear(defaultOutfit());
   }
 
+  /** Bones at rest for those of a file. One she already has is shared. */
+  private skeleton(bones: Map<string, THREE.Vector3>) {
+    const list = [...bones].map(([name, at]) => {
+      const known = this.bones.get(name);
+      if (known) return known;
+      const b = new THREE.Bone();
+      b.name = name;
+      b.position.copy(at);
+      this.bones.set(name, b);
+      this.group.add(b);
+      return b;
+    });
+    return new THREE.Skeleton(list, [...bones.values()].map((at) => new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z)));
+  }
+
+  private add(geo: THREE.BufferGeometry, material: THREE.Material, skeleton: THREE.Skeleton, mirrored = false) {
+    const m = new THREE.SkinnedMesh(geo, material);
+    m.frustumCulled = false;
+    if (mirrored) {
+      // Detached skinning ends in world space, so the mirror matrix alone places the twin.
+      m.bindMode = THREE.DetachedBindMode;
+      m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false;
+      m.matrixWorld.copy(MIRROR);
+    }
+    m.bind(skeleton, new THREE.Matrix4());
+    (mirrored ? this.reflection : this.group).add(m);
+    return m;
+  }
+
+  /** A mesh with its mirror image and outline. */
+  private draw(geo: THREE.BufferGeometry, o: Look, skeleton: THREE.Skeleton) {
+    const all = [this.add(geo, toon(o), skeleton), this.add(geo, toon(o, true), skeleton, true)];
+    if (o.inside) all.push(this.add(inked(geo), outline(...o.inside), skeleton));
+    return all;
+  }
+
+  /** Swaps the hairstyle. `shadows`: how they are stored (wardrobe.ts). */
+  setHair({ meshes, bones }: DancerFile, shadows: 'soft' | 'crisp') {
+    for (const m of this.hair.parts) {
+      m.removeFromParent();
+      (m.material as THREE.Material).dispose();
+    }
+    for (const name of this.hair.bones) {
+      this.bones.get(name)!.removeFromParent();
+      this.bones.delete(name);
+      this.rest.delete(name);
+    }
+    const own = [...bones.keys()].filter((name) => !this.bones.has(name));
+    for (const name of own) this.rest.set(name, bones.get(name)!);
+    const skeleton = this.skeleton(bones), looks = hairLooks(shadows);
+    this.hair = { bones: own, parts: [...meshes].flatMap(([name, geo]) => this.draw(geo, looks[name], skeleton)) };
+  }
+
+  isHair(bone: string) {
+    return /^(head|lock|ahoge)/.test(bone) || this.hair.bones.includes(bone);
+  }
+
+  private dyeHair(colour: HairColour) {
+    for (const [tone, uniform] of Object.entries(HAIR_TONES)) HAIR[uniform].value.set(colour[tone as HairTone]);
+  }
+
   wear(outfit: Outfit) {
+    this.dyeHair(hairOf(outfit).colour);
     for (const slot of SLOTS) {
       const { piece, colour } = worn(outfit, slot);
       for (const p of pieces(slot)) for (const name of p.meshes) for (const o of this.parts.get(name)!) o.visible = p === piece;

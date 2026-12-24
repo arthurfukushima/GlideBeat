@@ -20,6 +20,13 @@ export const look = {
 /** The colours of a piece players can dye, shared by all its materials. */
 export interface Dye { uMain: { value: THREE.Color }; uDark: { value: THREE.Color }; uLine: { value: THREE.Color } }
 export const newDye = (): Dye => ({ uMain: { value: new THREE.Color() }, uDark: { value: new THREE.Color() }, uLine: { value: new THREE.Color() } });
+/** The tones of her hair, shared by everything that has its colour. */
+export const HAIR_TONES = {
+  main: 'uMain', end: 'uEnd', low: 'uLow', under: 'uUnder', dark: 'uDark', line: 'uLine', faint: 'uFaint', shine: 'uShine', ink: 'uInk',
+} as const;
+export type HairTone = keyof typeof HAIR_TONES;
+export type HairDye = Record<(typeof HAIR_TONES)[HairTone], { value: THREE.Color }>;
+export const newHairDye = () => Object.fromEntries(Object.values(HAIR_TONES).map((u) => [u, { value: new THREE.Color() }])) as HairDye;
 /** Contour of the clothes, darker than hers. */
 const CLOTH_INK = new THREE.Color('#2b1a16');
 
@@ -45,6 +52,9 @@ const SKIN = /* glsl */ `
 const VERT = /* glsl */ `
   ${SKIN}
   attribute vec3 color;
+  #ifdef SCALP
+    uniform vec3 uUnder;
+  #endif
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
@@ -52,6 +62,10 @@ const VERT = /* glsl */ `
     vec3 at, n;
     place(at, n);
     vTint = color;
+    #ifdef SCALP
+      // How much hair there is on the skin.
+      vTint = mix(vTint, uUnder, uv.x);
+    #endif
     vec4 w = modelMatrix * vec4(at, 1.0);
     vP = w.xyz;
     vN = mat3(modelMatrix) * n;
@@ -63,6 +77,9 @@ const FRAG = /* glsl */ `
   uniform float uTime, uEdge, uFlash, uReflect, uRainbow, uStage, uFlat;
   #ifdef DYED
     uniform vec3 uMain, uDark, uLine, uInk;
+  #endif
+  #ifdef HAIR
+    uniform vec3 uMain, uEnd, uLow, uUnder, uDark, uLine, uFaint, uShine, uInk;
   #endif
   varying vec3 vN;
   varying vec3 vP;
@@ -85,6 +102,19 @@ const FRAG = /* glsl */ `
       // The colour channels say what a point is: a line, drawn shadow, contour, or none of these.
       vec3 col = mix(uMain, uDark, max(vTint.g, 1.0 - lit));
       col = mix(mix(col, uLine, vTint.r), uInk, vTint.b) * uKey;
+    #elif defined(HAIR)
+      // The channels say what a point is; what is left of 1 is the first tone.
+      float rest = 1.0 - vTint.r - vTint.g - vTint.b;
+      #if HAIR == 2
+        vec3 col = (uInk * rest + uLine * vTint.r + uFaint * vTint.g + uShine * vTint.b) * uKey;
+      #elif HAIR == 1
+        // Crisp shadows: the second channel is a field with their edge half way up.
+        float soft = max(fwidth(vTint.g), 0.02);
+        float dark = max(smoothstep(0.5 - soft, 0.5 + soft, vTint.g), 1.0 - lit);
+        vec3 col = mix(mix(mix(uMain, uEnd, vTint.r), uDark, dark), uUnder, vTint.b) * uKey;
+      #else
+        vec3 col = (uMain * rest + uEnd * vTint.r + uLow * vTint.g + uUnder * vTint.b) * mix(uShade, vec3(1.0), lit) * uKey;
+      #endif
     #else
       vec3 col = vTint * mix(uShade, vec3(1.0), lit) * uKey;
     #endif
@@ -117,6 +147,10 @@ export interface ToonOptions {
   flat?: boolean;
   /** Colours for a mesh whose vertex colours say what a point is (see build.py). */
   dye?: Dye;
+  /** The same for hair. `soft`: its shadows are gradients, as on the first model sheet; `crisp`: with an edge, as on the hair sheet. */
+  hair?: { dye: HairDye; as: 'soft' | 'crisp' | 'lines' };
+  /** Skin with a hairline: its first texture coordinate says how much of it is hair. */
+  scalp?: HairDye;
 }
 
 /** Two-tone shading for skinned meshes with vertex colours. */
@@ -127,10 +161,11 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: o.dye ? { DYED: '' } : {},
+    defines: { ...(o.dye && { DYED: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }) },
     uniforms: {
       ...look,
       ...(o.dye && { ...o.dye, uInk: { value: CLOTH_INK } }),
+      ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
       uEdge: { value: o.edge ?? 0 },
       uFlat: { value: o.flat ? 1 : 0 },
@@ -139,16 +174,17 @@ export function toon(o: ToonOptions, reflect = false) {
   });
 }
 
-const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && 'uDark' in x;
+const isHair = (x: unknown): x is HairDye => typeof x === 'object' && x !== null && 'uUnder' in x;
+const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && 'uDark' in x && !isHair(x);
 
 /** Brown contour drawn by inflating the back faces of a mesh. The colour's fourth channel says how much of it a point gets.
  *  Faces turned further away than `from` (0 edge-on, 1 fully) are no contour but the inner side of cloth or flying hair, and get
- *  the colour `inside`, or a dye's shadow. The rounder and thinner a shape, the further round its contour reaches.
+ *  the colour `inside`, or a dye's shadow. Hair brings its own ink. The rounder and thinner a shape, the further round its contour reaches.
  *  `cloth`: drawn in the darker ink of the clothes.
  *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well. */
-export const outline = (inside: THREE.ColorRepresentation | Dye, from: number, hair = false, cloth = isDye(inside)) => new THREE.ShaderMaterial({
+export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside)) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), uInside: isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
+  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(isHair(inside) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
   vertexShader: /* glsl */ `
     ${SKIN}
     attribute vec4 color;

@@ -56,12 +56,12 @@ export class App {
   private warmGame: GameLogic | null = null;
   readonly frameTimes: number[] = [];
 
-  constructor(dancer: DancerFile) {
+  constructor(dancer: DancerFile, hair: DancerFile) {
     const q = new URLSearchParams(location.search);
     const auto = q.get('auto');
     this.bot = auto === 'perfect' || auto === 'sloppy' || auto === 'none' ? auto : null;
     if (q.has('hands')) this.hands = q.get('hands') === '2' ? 2 : 1;
-    this.stage = new Stage(this.stageEl, dancer);
+    this.stage = new Stage(this.stageEl, dancer, hair);
     this.field = new Playfield(this.fieldEl);
     this.hud = new Hud($('#hud'));
     this.field.onOrb = (p) => {

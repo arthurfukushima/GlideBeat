@@ -2,11 +2,12 @@
 import numpy as np
 import body as B
 import hair as H
+import hairstyles
 from shapes import FLOOR, SIDE, pt, slices, smooth, tube
 
 mirror = lambda p: np.asarray(p) * [-1, 1, 1]
 row_y = lambda r: FLOOR - r
-CHAINS = [-90, -60, -30, 0, 30, 60, 90]      # where the hair chains hang, in degrees round the back
+CHAINS = H.ROUND
 CHAIN_ROWS = [385, 435, 485, 535, 585]
 LOCK_ROWS = [335, 378, 412]
 AHOGE_AT = [pt(343, 243, 1250), pt(336, 212, 1241), pt(350, 188, 1257)]
@@ -33,6 +34,13 @@ for s, m in (('L', np.asarray), ('R', mirror)):
         BONES[f'lock{s}{k}'] = m(pt(270, r, 1280))
 for k, p in enumerate(AHOGE_AT):
     BONES[f'ahoge{k}'] = p
+# Each hairstyle is a file of its own and brings its own bones; the long hair's are the ones above.
+OWN = {'long': [n for n in BONES if n.startswith('hair')]}
+BODY = [n for n in BONES if not n.startswith('hair')]
+for style in hairstyles.STYLES:
+    more = hairstyles.bones(style)
+    OWN[style] = [*(OWN['long'] if style == 'halfup' else []), *more]
+    BONES |= more
 NAMES = list(BONES)
 INDEX = {n: i for i, n in enumerate(NAMES)}
 
@@ -205,6 +213,65 @@ def long_hair(P):
         for ch, share in ((i, 1 - k), (i + 1, k)):
             w[n, [INDEX[f'hair{x}_{j}'] for x in ch]] += v * share
     return w
+
+
+def ring(P, name, table, rows, soft=13):
+    """Hair that ends all round at the same height: a short chain every 30 degrees."""
+    w = blank(len(P))
+    r = FLOOR - P[:, 1]
+    c = H.measures(r, table)[3]
+    u = np.clip((np.degrees(np.arctan2(P[:, 0], -(P[:, 2] - c))) + 90) / 30, 0, 6 - 1e-6)
+    i = u.astype(int)
+    k = smooth(0, 1, u - i)
+    head, links = steps(r, rows, soft)
+    w[:, INDEX['head']] = head
+    n = np.arange(len(P))
+    for j, v in enumerate(links):
+        for ch, share in ((i, 1 - k), (i + 1, k)):
+            w[n, [INDEX[f'{name}{x}_{j}'] for x in ch]] += v * share
+    return w
+
+
+def chain(P, name, root=None, soft=.38):
+    """Hair along one chain of joints. root: weights of what the chain grows out of; without it that is the head."""
+    names = [n for n in NAMES if n[:len(name)] == name and n[len(name):].isdigit()]
+    p = np.array([BONES[n] for n in names])
+    p = np.r_[[p[0] - (p[1] - p[0]) * .6], p, [p[-1] + (p[-1] - p[-2]) * 1.5]]
+    d = np.diff(p, axis=0)
+    size = np.linalg.norm(d, axis=1)
+    start = np.r_[0, np.cumsum(size)]
+    best, at = np.full(len(P), np.inf), np.zeros(len(P))
+    for i in range(len(d)):
+        t = np.clip((P - p[i]) @ d[i] / size[i] ** 2, 0, 1)
+        far = np.linalg.norm(P - p[i] - t[:, None] * d[i], axis=1)
+        on = far < best
+        best, at = np.where(on, far, best), np.where(on, start[i] + t * size[i], at)
+    w = blank(len(P))
+    on = [smooth(start[k + 1] - soft * min(size[k], size[k + 1]), start[k + 1] + soft * min(size[k], size[k + 1]), at) for k in range(len(names))]
+    if root is None:
+        w[:, INDEX['head']] = 1 - on[0]
+    else:
+        w += root * (1 - on[0])[:, None]
+    for k, n in enumerate(names):
+        w[:, INDEX[n]] = on[k] - (on[k + 1] if k + 1 < len(names) else 0)
+    return w
+
+
+def styled(P, bind, table=None):
+    """Weights of a piece of a hairstyle: 'head', 'side', 'long', 'ring:bob' or 'chain:' and a name."""
+    if bind == 'head':
+        return rigid(P, 'head')
+    if bind == 'side':
+        return side_lock(P)
+    if bind == 'long':
+        return long_hair(P)
+    kind, name = bind.split(':')
+    if kind == 'ring':
+        return ring(P, name, hairstyles.BOB, [350, 384, 414])
+    if name in hairstyles.PAIRS:
+        name += 'R' if P[:, 0].mean() > 0 else 'L'
+    root = {'strandL': 'pony', 'strandR': 'pony', 'tuft': 'braid'}.get(name)
+    return chain(P, name, root and chain(P, root))
 
 
 def side_lock(P):

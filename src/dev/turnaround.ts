@@ -1,13 +1,14 @@
 // The model sheets' views of the dancer at their own scale, to compare with art/dancer/sheet-clothes.jpg, or sheet.jpg when she wears nothing over
 // her own clothes. Open /dev-poses.html?turnaround while running `npm run dev`.
-//   &wear=...    clothes, as in poses.ts
+//   &wear=... &hair=...   clothes and hair, as in poses.ts
 //   &over        lays the sheet over it, half see-through      &mood=joy  another expression, &blink closes the eyes
 //   &turn=28     another camera angle for the 3/4 view, &head=13 how far her head turns back towards us in it
 //   &at=33,0,440,4  one view: camera turn in degrees, middle column from her axis, middle row, zoom
 import * as THREE from 'three';
 import type { Mood } from '../dancer/face.ts';
 import { look } from '../dancer/materials.ts';
-import { DancerModel, loadDancer } from '../dancer/model.ts';
+import { DancerModel, loadDancer, loadHair } from '../dancer/model.ts';
+import { hairOf } from '../dancer/wardrobe.ts';
 import bareSheet from '../../art/dancer/sheet.jpg?url';
 import clothesSheet from '../../art/dancer/sheet-clothes.jpg?url';
 import { wearFrom } from './wear.ts';
@@ -23,8 +24,9 @@ renderer.setClearColor('#f2f0e4');
 renderer.autoClear = false;
 renderer.clear();
 renderer.setScissorTest(true);
-const model = new DancerModel(await loadDancer());
 const outfit = wearFrom(q);
+const { style } = hairOf(outfit);
+const model = new DancerModel(await loadDancer(), await loadHair(style.id), style.shadows);
 model.wear(outfit);
 const sheet = Object.values(outfit.worn).every((p) => p === 'none') ? bareSheet : clothesSheet;
 look.uStage.value = 0;
@@ -44,7 +46,7 @@ function turnHead(degrees: number) {
   const pivot = model.rest.get('head')!;
   const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (degrees * Math.PI) / 180);
   for (const [name, bone] of model.bones) {
-    if (!/^(head|hair|lock|ahoge)/.test(name)) continue;
+    if (!model.isHair(name)) continue;
     bone.quaternion.copy(spin);
     bone.position.copy(model.rest.get(name)!).sub(pivot).applyQuaternion(spin).add(pivot);
   }

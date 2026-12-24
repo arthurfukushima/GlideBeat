@@ -53,8 +53,8 @@ export class Stage {
   private readonly freq = new Uint8Array(256);
   calm = false;
 
-  constructor(canvas: HTMLCanvasElement, dancer: DancerFile) {
-    this.dancer = new Dancer(dancer);
+  constructor(canvas: HTMLCanvasElement, dancer: DancerFile, hair: DancerFile) {
+    this.dancer = new Dancer(dancer, hair);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#05040f');
     const { scene } = this;

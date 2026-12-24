@@ -13,14 +13,14 @@ LINE = 1.25
 BASE, UNDER, SHINE = 'hair', 'hair_under', 'shine'
 
 
-def measures(row):
-    w, f, b, c = pchip(np.asarray(row, float), _T[:, 0], _T[:, 1:]).T
+def measures(row, table=_T):
+    w, f, b, c = pchip(np.asarray(row, float), table[:, 0], table[:, 1:]).T
     return w - LINE, (SIDE - f) - LINE, (SIDE - b) + LINE, SIDE - c
 
 
-def shell(angle, row, grow=0.0):
+def shell(angle, row, grow=0.0, table=_T):
     """A point on the shell; angle 0 is the front, 180 degrees the back."""
-    w, f, b, c = measures(row)
+    w, f, b, c = measures(row, table)
     s, k = np.sin(angle), np.cos(angle)
     return np.stack([(w + grow) * s, FLOOR - np.asarray(row) * np.ones_like(s), c + np.where(k > 0, (f - c + grow) * k, (c - b + grow) * k)], -1)
 
@@ -39,8 +39,8 @@ def on_face(x, row, lift=0.0):
     return z * (1 - k) + np.minimum(z, near) * k
 
 
-def on_back(x, row, lift=0.0):
-    w, _, b, c = measures(row)
+def on_back(x, row, lift=0.0, table=_T):
+    w, _, b, c = measures(row, table)
     k = np.clip(np.asarray(x) / w, -.985, .985)
     return c - (c - b) * np.sqrt(1 - k * k) - lift
 
@@ -58,6 +58,7 @@ SHORT, LONG = 101.0, 103.5   # last column that stops above the ear, first one t
 HEM = [(0, 286), (17, 286), (24, 293), (44, 294), (50, 295), (60, 298), (72, 304), (84, 326), (92, 343), (96.5, 347), (SHORT, 354), (LONG, 566), (112, 588), (140, 598), (180, 602)]
 EDGE = [(345, LONG), (358, 102.5), (365, 103.5), (385, 107.5), (400, 108.5), (420, 104), (436, 98.5), (470, 98.5), (620, 99)]   # row, angle of the front edge behind the ear
 INNER = (1, 2, 4, 7, 10, 14, 18, 22)   # rings, counted from the lower edge, that have a wall inside
+ROUND = [-90, -60, -30, 0, 30, 60, 90]   # where chains hang in hair that falls all round, in degrees from the back
 
 
 def zipper(a, b, va, vb):
@@ -73,27 +74,35 @@ def zipper(a, b, va, vb):
     return out
 
 
-def body_shell(rows=30):
+def body_shell(rows=30, shape=shell, hem=HEM, edge=EDGE, waves=1.0, fine=1.0, ragged=0.0, front=20):
+    """The hair on the head. Hairstyles bring their own shape, and from behind the ears on their own lower and front edge (a pair of
+    lists when her two sides differ, the one with positive x first). ragged: how far neighbouring points of the lower edge at the neck go
+    up and down, or a function of the angle that says how much lower it is. front: columns on each side of the part under the fringe."""
     # More columns where the lower edge changes quickly.
-    t = np.r_[np.linspace(0, 80, 20)[:-1], np.linspace(80, SHORT, 11), LONG, np.linspace(106, 112, 4), np.linspace(116.5, 180, 14)]
+    t = np.r_[np.linspace(0, 80, front)[:-1], np.linspace(80, SHORT, 11), LONG, np.linspace(106, 112, 4), np.linspace(116.5, 180, int(14 * fine))]
     a = np.radians(np.r_[t, -t[1:-1][::-1]])
     t = np.r_[t, t[1:-1][::-1]]
     n = len(a)
-    ends = pchip(t, *np.array(HEM, float).T)
     long = t >= LONG
-    out, waves, line, deep, hem = [], [], [], [], []
+    sides = lambda x: x if isinstance(x, tuple) else (x, x)
+    each = lambda pair, f: np.where(a > 0, f(np.array(pair[0], float)), f(np.array(pair[1], float)))
+    ends = each(tuple(h if h[0][0] < LONG else [*(x for x in HEM if x[0] <= SHORT), *h] for h in sides(hem)), lambda h: pchip(t, *h.T))
+    ends = ends + (ragged(t) if callable(ragged) else ragged * np.where(np.arange(n) % 2, 1, -1) * smooth(136, 142, t))
+    edges, strength = sides(edge), waves
+    out, waves, line, deep, hem, turns = [], [], [], [], [], []
     for v in np.linspace(0, 1, rows) ** 1.12:
         r = 225.9 + (ends - 225.9) * v
         # Behind the ear the front edge first swings back, then closes up into a curtain behind the shoulders.
-        edge = pchip(r, *np.array(EDGE, float).T)
+        edge = each(edges, lambda e: pchip(r, *e.T))
         b = np.radians(np.where(long, 180 - (180 - t) * (180 - edge) / (180 - LONG), t)) * np.sign(a + 1e-12)
-        p = shell(b, r)
+        p = shape(b, r)
         nrm = p - np.c_[np.zeros(n), p[:, 1], measures(r)[3]]
         nrm /= np.maximum(np.linalg.norm(nrm, axis=1), 1e-6)[:, None]
         # The front edge dips under the fringe.
         k = smooth(14, 24, t)
         dip = (4 + 5 * k) * smooth(-9 - 9 * k, -1 - 5 * k, r - ends) * (1 - smooth(320, 350, ends)) + 6 * smooth(-34, -8, r - ends) * smooth(500, 560, ends)
-        out.append(p + nrm * (wavy(b, r) - dip)[:, None])
+        out.append(p + nrm * (strength * wavy(b, r) - dip)[:, None])
+        turns.append(b)
         # Beside the shoulders the front edge lies under a lock, which has its own outline.
         line.append(1 - smooth(438, 462, r) * (t < 109))
         waves.append(-wavy(b, r) / 3.6 * smooth(410, 500, r))
@@ -142,7 +151,8 @@ def body_shell(rows=30):
         side = [(c, b, a) for a, b, c in side] if s != j else side
         f += [(*x, x[-1]) for x in side]
     tone = np.r_[np.zeros(rows * n, int), np.ones(len(INNER) * n, int)]
-    return v, np.array(f)[:, ::-1], tone, np.r_[np.concatenate(waves), np.zeros(len(INNER) * n)], np.concatenate(line + [line[rows - k] for k in INNER]), np.r_[np.concatenate(hem), np.zeros(len(INNER) * n)]
+    return (v, np.array(f)[:, ::-1], tone, np.r_[np.concatenate(waves), np.zeros(len(INNER) * n)], np.concatenate(line + [line[rows - k] for k in INNER]), np.r_[np.concatenate(hem), np.zeros(len(INNER) * n)],
+            np.concatenate(turns + [turns[rows - k] for k in INNER]), deep.ravel())
 
 
 def ribbon(e1, e2, thick, out, n=15, sink=0.0, grow=.35, full=False):

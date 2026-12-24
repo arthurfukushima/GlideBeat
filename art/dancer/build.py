@@ -1,15 +1,17 @@
-"""Builds the dancer and writes src/dancer/dancer.glb.
+"""Builds the dancer: src/dancer/dancer.glb, and one file for each hairstyle in src/dancer/hair.
 
-    blender -b --factory-startup -P art/dancer/build.py            (add  -- --save  to keep a .blend file to look at)
+    blender -b --factory-startup -P art/dancer/build.py            (add  -- --save  to keep .blend files to look at)
+    blender -b --factory-startup -P art/dancer/build.py -- --only bob,braid          (just these hairstyles)
 
-Shapes come from the model sheets: sheet.jpg for her (body.py, head.py, hair.py) and sheet-clothes.jpg for what she can
-wear (clothes.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in the temp folder, each until
+Shapes come from the model sheets: sheet.jpg for her (body.py, head.py, hair.py), sheet-hair.jpg for the other hairstyles
+(hairstyles.py) and sheet-clothes.jpg for what she can wear (clothes.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in the temp folder, each until
 its own shape changes."""
 import hashlib
 import inspect
 import os
+import re
 import sys
-import tempfile
+
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -27,16 +29,21 @@ from mathutils.geometry import delaunay_2d_cdt
 import body
 import clothes
 import hair
+import hairstyles
 import head as skull
 import ink
 import rig
 from pack import pack
 from shapes import FLOOR, MIDDLE, SCALE, SIDE, edges_on, even, outline_distance, settle, slope, smooth, spline, surface, trim
 
-OUT = os.path.join(HERE, '..', '..', 'src', 'dancer', 'dancer.glb')
-COLOURS = {'skin': '#fbe2cc', 'cloth': '#f0e3d0', 'hair': '#f4e5c3', 'hair_under': '#cdb190', 'hair_low': '#e3cba6', 'hair_end': '#e2cfae', 'shine': '#fdf6e2', 'ink': '#4d2b20', 'sole': '#ebe5d9', 'cap': '#e6dfd2', 'lace': '#f6f3ec'}
+OUT = os.path.join(HERE, '..', '..', 'src', 'dancer')
+ONLY = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else None
+COLOURS = {'skin': '#fbe2cc', 'cloth': '#f0e3d0', 'band': '#7d5b49', 'ink': '#4d2b20', 'sole': '#ebe5d9', 'cap': '#e6dfd2', 'lace': '#f6f3ec'}
 # Cloth that players can colour stores what a point is instead of a colour (materials.ts turns it into one).
 PLAIN, STITCH, SHADE, EDGE = np.eye(4, 3, -1)
+# So does the hair: its own colour, towards the ends, in the waves, and on the inside. Lines on it: outline, line, faint line, shine.
+MAIN, END, LOW, UNDER = np.eye(4, 3, -1)
+INK, STRAND, FAINT, GLOSS = np.eye(4, 3, -1)
 t0 = time.time()
 log = lambda *a: print(f'[{time.time() - t0:5.1f}s]', *a, flush=True)
 
@@ -121,14 +128,18 @@ def recipe(x, seen):
         spaces = [x.__globals__] + [m for m in map(x.__globals__.get, names) if inspect.ismodule(m) and getattr(m, '__file__', None) and m.__file__.startswith(HERE)]
         spaces = [s if isinstance(s, dict) else vars(s) for s in spaces]
         return inspect.getsource(x) + ''.join(n + recipe(s[n], seen) for n in sorted(set(names)) for s in spaces if n in s)
-    return '' if inspect.ismodule(x) or callable(x) else repr(x.tolist() if isinstance(x, np.ndarray) else x)
+    if isinstance(x, np.ndarray):
+        x = x.tolist()
+    # Functions in a table and other objects would show their address, which is new each time.
+    return re.sub(' at 0x[0-9A-Fa-f]+', '', repr(x)) if isinstance(x, (bool, int, float, str, tuple, list, dict)) else ''
 
 
 def made(name):
     """One blended surface as a light mesh: points, triangles, normals. Kept until its shape changes."""
     field, lo, hi, both, count, fine = PARTS[name]
     src = repr(PARTS[name][1:]) + ''.join(recipe(x, set()) for x in (field, surface, thin, untangle, made))
-    path = os.path.join(tempfile.gettempdir(), f'glidebeat-dancer-{name}-{hashlib.md5(src.encode()).hexdigest()}.npz')
+    # Blender empties its own temporary folder when it closes.
+    path = os.path.join(HERE, '__pycache__', f'{name}-{hashlib.md5(src.encode()).hexdigest()}.npz')
     if not os.path.exists(path):
         raw = surface(field, lo, hi, fine, both)
         with ONE:   # Blender itself works on one mesh at a time
@@ -206,16 +217,75 @@ def tint(v, base, patches):
 
 mirrored = lambda v, f: (v * [-1, 1, 1], np.asarray(f)[:, ::-1])
 
+# ---------------------------------------------------------------- Blender scene and export
+to_blender = lambda p: np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)
+
+
+def export(path, layers, bones):
+    """bones: the ones the file is there for. Those of others that its meshes hang on come along."""
+    W = np.concatenate([w for layer in layers.values() if layer.count for w in layer.w])
+    bones = [*bones, *(n for j, n in enumerate(rig.NAMES) if n not in bones and W[:, j].any())]
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    arm = bpy.data.armatures.new('Dancer')
+    rigob = bpy.data.objects.new('Dancer', arm)
+    bpy.context.collection.objects.link(rigob)
+    bpy.context.view_layer.objects.active = rigob
+    bpy.ops.object.mode_set(mode='EDIT')
+    for name in bones:
+        b = arm.edit_bones.new(name)
+        b.head = Vector(to_blender(np.asarray(rig.BONES[name])) * SCALE)
+        b.tail = b.head + Vector((0, 0, .03))
+    bpy.ops.object.mode_set(mode='OBJECT')
+    total = 0
+    for name, layer in layers.items():
+        if not layer.count:
+            continue
+        V, F, N, C, W, UV = layer.done()
+        total += len(F)
+        me = bpy.data.meshes.new(name)
+        me.from_pydata((to_blender(V) * SCALE).tolist(), [], F.tolist())
+        if me.validate(verbose=True):
+            log(name, 'had broken faces')
+        me.polygons.foreach_set('use_smooth', np.ones(len(F), bool))
+        if name in ('face', 'headskin'):
+            uv = me.uv_layers.new(name='UVMap')
+            uv.data.foreach_set('uv', UV[F.ravel()].astype(np.float32).ravel())
+        if name != 'face':
+            col = me.color_attributes.new('Col', 'BYTE_COLOR', 'POINT')
+            col.data.foreach_set('color', C.astype(np.float32).ravel())
+        me.normals_split_custom_set_from_vertices(to_blender(N).tolist())
+        me.materials.append(bpy.data.materials.new(name))
+        ob = bpy.data.objects.new(name, me)
+        bpy.context.collection.objects.link(ob)
+        for j, bone in enumerate(rig.NAMES):
+            idx = np.where(W[:, j] > 0)[0]
+            if len(idx):
+                g = ob.vertex_groups.new(name=bone)
+                for i in idx:
+                    g.add([int(i)], float(W[i, j]), 'REPLACE')
+        ob.modifiers.new('Armature', 'ARMATURE').object = rigob
+        ob.parent = rigob
+        log('  ', name, len(V), 'points', len(F), 'triangles')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_yup=True, export_skins=True, export_normals=True, export_animations=False, export_materials='EXPORT', export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_influence_nb=4, export_morph=False)
+    pack(path)
+    if '--save' in sys.argv:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, os.path.basename(path)[:-4] + '.blend'))
+    log(os.path.basename(path), total, 'triangles', os.path.getsize(path) // 1024, 'KB')
+
+
 # ---------------------------------------------------------------- build
 with ThreadPoolExecutor(4) as pool:
     R = dict(zip(PARTS, pool.map(made, PARTS)))
 log('surfaces', {k: len(x[1]) for k, x in R.items()})
 # What a piece of clothing hides is a mesh of its own, so the game can switch it off: the skin and marks of the upper body
 # (_top), the legs (_bottom) and the feet (_shoes), and the camisole and shorts she wears without other clothes.
-NAMES = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'headskin', 'cami', 'shorts', 'mane', 'locks', 'lines', 'lines_top', 'lines_bottom', 'lines_shoes',
+NAMES = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'headskin', 'cami', 'shorts', 'fringe', 'fringe_lines', 'lines', 'lines_top', 'lines_bottom', 'lines_shoes',
          'tee', 'tee_lines', 'pants', 'pants_lines', 'sneakers', 'sneakers_lines', 'soles', 'face')
 L = {name: Layer() for name in NAMES}
-skin, head, mane, locks, lines, face = (L[k] for k in ('skin', 'headskin', 'mane', 'locks', 'lines', 'face'))
+skin, head, lines, face = (L[k] for k in ('skin', 'headskin', 'lines', 'face'))
+# The fringe and the stray lock on top are part of her; the rest of the hair can be changed.
+STYLES = {name: {k: Layer() for k in ('mane', 'locks', 'lines', 'ties')} for name in ('long', *hairstyles.STYLES)}
 
 
 def split(v, f, parts, *rest, **more):
@@ -260,10 +330,9 @@ dark = smooth(.8, .97, -real[:, 1]) * smooth(424, 430, FLOOR - v[:, 1])
 ear = smooth(62, 66, np.abs(v[:, 0])) * smooth(.1, .6, real[:, 2]) * smooth(338, 346, FLOOR - v[:, 1]) * .8
 c = c * (1 - dark[:, None]) + rgb(COLOURS['skin']) * rgb('#e5cec9') * dark[:, None]
 c = c * (1 - ear[:, None]) + rgb('#e6b7a3') * ear[:, None]
-# Behind the ears the hair begins.
+# Behind the ears the hair begins. How far it covers the skin goes with the points, since its colour can change.
 scalp = smooth(18, 24, -v[:, 2]) * (1 - smooth(394, 400, FLOOR - v[:, 1])) * (np.abs(v[:, 0]) < 64)
-c = c * (1 - scalp[:, None]) + rgb(COLOURS['hair_under']) * scalp[:, None]
-head.add(v, f, c, rig.rigid(v, 'head'), n)
+head.add(v, f, c, rig.rigid(v, 'head'), n, np.c_[scalp, scalp * 0])
 f, uv = skull.face_patch(v, f)
 face.add(v, f, np.ones(3), rig.rigid(v, 'head'), n, uv)
 log('skin', skin.count)
@@ -281,8 +350,7 @@ L['shorts'].add(v, f, rgb(COLOURS['cloth']), rig.soften(rig.lower(v), f, rig.aro
 
 
 def ends(v):
-    k = smooth(560, 690, FLOOR - v[:, 1])[:, None] * .8
-    return rgb(COLOURS['hair']) * (1 - k) + rgb(COLOURS['hair_end']) * k
+    return smooth(560, 690, FLOOR - v[:, 1])[:, None] * .8 * END
 
 
 def crown(v):
@@ -293,66 +361,135 @@ def crown(v):
     return n / np.linalg.norm(n, axis=1)[:, None]
 
 
-v, f, tone, wave, line, hem = hair.body_shell()
-# Its lower edge curls in under the fringe; that is not meant to be seen as a crease.
-n, top = normals(v, tris(f)), (hem * smooth(0, 20, v[:, 2]))[:, None]
-n = n * (1 - top) + crown(v) * top
-low = (.6 * smooth(.1, .9, wave) * (1 - smooth(515, 552, FLOOR - v[:, 1])))[:, None]
-mane.add(v, f, np.where(tone[:, None] > 0, rgb(COLOURS['hair_under']), ends(v) * (1 - low) + rgb(COLOURS['hair_low']) * low), rig.long_hair(v), n / np.linalg.norm(n, axis=1)[:, None], ink=line)
-for name, v, f, edge in hair.locks():
-    n = normals(v, tris(f))
-    k = np.linalg.norm(edge, axis=1) > .5
-    i = np.arange(len(v)) // 7
-    if 'loop' in name:
-        # Flat strands: only their drawn edges get an outline, so they vanish into the hair from other sides.
-        fade = smooth(0, 3, i) * (smooth(0, 3, i.max() - i) if 'closed' in name else 1)
-        if 'back' in name:
-            n = n * .5 + [0, 0, -.85]
-        locks.add(v, f, ends(v), rig.hair(v, name), np.where(k[:, None], edge, n), ink=k * fade, solid='back' in name)
-    elif name == 'tip behind':
-        # Grows out of the shade under the hair.
-        g = smooth(.1, .55, i / i.max())
-        locks.add(v, f, rgb(COLOURS['hair_under']) * (1 - g[:, None]) + ends(v) * g[:, None], rig.hair(v, name), n, ink=smooth(.1, .4, i / i.max()), solid=False)
-    elif name == 'shoulder':
-        # Its outer edge lies on the hair behind it until the curl at its end.
-        outer = np.isin(np.arange(len(v)) % 7, (3, 4, 5))
-        locks.add(v, f, ends(v), rig.hair(v, name), n, ink=np.where(outer, smooth(.6, .75, i / i.max()), 1), solid=False)
-    elif name.startswith('fringe'):
-        # Thinner lines inside the drawing than round it; each edge starts where its line does on the sheet.
-        # The middle of a lock only gets a line in profile, all the way up.
-        left, right = hair.FRINGE[int(name[6:])][-1]
-        start = np.array([left, 274, 274, 274, right, right, left])[np.arange(len(v)) % 7]
-        locks.add(v, f, ends(v), rig.hair(v, name), n, ink=np.where(k | (name[6:] in '24'), .75, .2) * smooth(-4, 16, FLOOR - v[:, 1] - start))
-    elif name == 'temple':
-        locks.add(v, f, ends(v), rig.hair(v, name), crown(v), ink=0)
-    elif name == 'nape':
-        locks.add(v, f, rgb(COLOURS['hair_under']), rig.long_hair(v), np.tile([0, .6, .8], (len(v), 1)), ink=0, solid=False)
-    elif name == 'side0':
-        # Its root lies under the fringe and melts into the hair above.
-        g = smooth(.16, .34, i / i.max())
-        locks.add(v, f, ends(v), rig.hair(v, name), n * g[:, None] + crown(v) * (1 - g[:, None]), ink=g)
-    elif name == 'tip':
-        # Its root sinks through the hair; from inside that part belongs to the shade there.
-        g = (smooth(0, .3, n[:, 2]) * (1 - smooth(.3, .6, i / i.max())))[:, None]
-        locks.add(v, f, rgb(COLOURS['hair_under']) * g + ends(v) * (1 - g), rig.hair(v, name), n)
+def shell(mane, weights, tone=None, top=None, **shape):
+    """The hair on the head, down to its lower edge. tone: for hairstyles, what a point is by angle and row."""
+    v, f, inner, wave, line, hem, angle, row = hair.body_shell(**shape)
+    # Its lower edge curls in under the fringe; that is not meant to be seen as a crease.
+    n, crease = normals(v, tris(f)), (hem * smooth(0, 20, v[:, 2]))[:, None]
+    n = n * (1 - crease) + crown(v) * crease
+    if tone:
+        c = tone(angle, row)
     else:
-        locks.add(v, f, ends(v), rig.hair(v, name), n)
-log('hair', mane.count + locks.count)
+        low = (.6 * smooth(.1, .9, wave) * (1 - smooth(515, 552, FLOOR - v[:, 1])))[:, None]
+        c = ends(v) * (1 - low) + LOW * low
+    if top:
+        f = f[(row[f] > top).any(1)]   # another layer of hair hides the rest
+    mane.add(v, f, np.where(inner[:, None] > 0, UNDER, c), weights(v), n / np.linalg.norm(n, axis=1)[:, None], ink=line)
+
+
+def add_locks(locks, wanted, soften=1.0, closer=None):
+    """The locks of hair.py whose names start with one of those wanted. closer: as in hairstyles.Look."""
+    for name, v, f, edge in hair.locks():
+        if not name.startswith(wanted):
+            continue
+        if closer:
+            v = v.copy()
+            v[:, 0] -= np.sign(v[:, 0]) * np.minimum(np.abs(v[:, 0]) * .5, np.interp(FLOOR - v[:, 1], *np.array(closer, float).T))
+        n = normals(v, tris(f))
+        k = np.linalg.norm(edge, axis=1) > .5
+        i = np.arange(len(v)) // 7
+        if 'loop' in name:
+            # Flat strands: only their drawn edges get an outline, so they vanish into the hair from other sides.
+            fade = smooth(0, 3, i) * (smooth(0, 3, i.max() - i) if 'closed' in name else 1)
+            if 'back' in name:
+                n = n * .5 + [0, 0, -.85]
+            locks.add(v, f, ends(v), rig.hair(v, name), np.where(k[:, None], edge, n), ink=k * fade, solid='back' in name)
+        elif name == 'tip behind':
+            # Grows out of the shade under the hair.
+            g = smooth(.1, .55, i / i.max())
+            locks.add(v, f, UNDER * (1 - g[:, None]) + ends(v) * g[:, None], rig.hair(v, name), n, ink=smooth(.1, .4, i / i.max()), solid=False)
+        elif name == 'shoulder':
+            # Its outer edge lies on the hair behind it until the curl at its end.
+            outer = np.isin(np.arange(len(v)) % 7, (3, 4, 5))
+            locks.add(v, f, ends(v), rig.hair(v, name), n, ink=np.where(outer, smooth(.6, .75, i / i.max()), 1), solid=False)
+        elif name.startswith('fringe'):
+            # Thinner lines inside the drawing than round it; each edge starts where its line does on the sheet.
+            # The middle of a lock only gets a line in profile, all the way up.
+            left, right = hair.FRINGE[int(name[6:])][-1]
+            start = np.array([left, 274, 274, 274, right, right, left])[np.arange(len(v)) % 7]
+            locks.add(v, f, ends(v), rig.hair(v, name), n, ink=np.where(k | (name[6:] in '24'), .75, .2) * smooth(-4, 16, FLOOR - v[:, 1] - start))
+        elif name == 'temple':
+            locks.add(v, f, ends(v), rig.hair(v, name), crown(v), ink=0)
+        elif name == 'nape':
+            locks.add(v, f, UNDER, rig.long_hair(v), np.tile([0, .6, .8], (len(v), 1)), ink=0, solid=False)
+        elif name == 'side0':
+            # Its root lies under the fringe and melts into the hair above.
+            g = smooth(.16, .34, i / i.max())
+            locks.add(v, f, ends(v), rig.hair(v, name), n * g[:, None] + crown(v) * (1 - g[:, None]), ink=g)
+        elif name == 'tip':
+            # Its root sinks through the hair; from inside that part belongs to the shade there.
+            g = (smooth(0, .3, n[:, 2]) * (1 - smooth(.3, .6, i / i.max())))[:, None]
+            locks.add(v, f, UNDER * g + ends(v) * (1 - g), rig.hair(v, name), n)
+        else:
+            locks.add(v, f, ends(v), rig.hair(v, name), n)
+
+
+add_locks(L['fringe'], ('fringe', 'temple', 'ahoge'))
+shell(STYLES['long']['mane'], rig.long_hair)
+add_locks(STYLES['long']['locks'], ('side', 'nape', 'shoulder', 'loop', 'backloop', 'tip'))
+
+
+def dress(name):
+    """The shapes of a hairstyle. Its lines follow once all surfaces are there."""
+    look, own = hairstyles.look(name), STYLES[name]
+    for s in look.shells:
+        s = {'front': 11, **s}
+        bind = s.pop('bind')
+        shell(own['mane'], lambda v: rig.styled(v, bind), **s)
+    if look.locks:
+        add_locks(own['locks'], tuple(look.locks), closer=look.closer)
+    both = lambda v, f, mirror: [(v, f)] + ([mirrored(v, f)] if mirror else [])
+    for loft, bind, tone, mirror, root in look.lofts:
+        v, f, u, a = loft.mesh()
+        c = tone(u, a) if tone else np.tile(MAIN, (len(v), 1))
+        for v, f in both(v, f, mirror):
+            own['locks'].add(v, f, c, rig.styled(v, bind), ink=1 if not root else smooth(0, root, u))
+    for v, f, bind, tone, mirror, fade in look.ribbons:
+        i = np.arange(len(v)) // 7
+        u = i / i.max()
+        for v, f in both(v, f, mirror):
+            c = tone(np.arctan2(v[:, 0], v[:, 2] - hair.measures(FLOOR - v[:, 1])[3]), FLOOR - v[:, 1]) if callable(tone) else MAIN if tone is None else tone
+            n, g = normals(v, tris(f)), smooth(.16, .36, u)[:, None]
+            if bind == 'side':
+                n = n * g + crown(v) * (1 - g)   # melts into the hair above, like those of the long hair
+            own['locks'].add(v, f, c, rig.styled(v, bind), n, ink=smooth(fade * .4, fade + 1e-3, u) if fade else 1)
+    for loft, u, r, mirror, wide, bind in look.ties:
+        m, k = 18, 6
+        a, b = np.repeat(np.arange(m) / m, k) * 2 * np.pi, np.tile(np.arange(k) / k, m) * 2 * np.pi
+        p, n = loft.at(np.full(m * k, u), a)
+        t = np.array([np.interp(u * (loft.n - 1), np.arange(loft.n), x) for x in loft.t.T])
+        v = p + n * (.4 + 2.6 * np.cos(b))[:, None] + t * (wide * np.sin(b))[:, None]
+        g = np.array([(i * k + j, i * k + (j + 1) % k, (i + 1) % m * k + (j + 1) % k, (i + 1) % m * k + j) for i in range(m) for j in range(k)])
+        q = v[g]
+        if (np.cross(q[:, 2] - q[:, 0], q[:, 3] - q[:, 1]) * (q.mean(1) - np.repeat(v.reshape(m, k, 3).mean(1), k, 0))).sum() < 0:
+            g = g[:, ::-1]
+        dark = .74 + .26 * (np.cos(b) > -.2) * (np.abs(np.sin(b)) < .8)
+        for v, g in both(v, g, mirror):
+            own['ties'].add(v, g, rgb(COLOURS['band']) * dark[:, None], rig.styled(v, bind))
+
+
+for name in hairstyles.STYLES:
+    if not ONLY or name in ONLY:
+        dress(name)
+log('hair', {k: s['mane'].count + s['locks'].count for k, s in STYLES.items()})
 
 # ---------------------------------------------------------------- lines on the surface
 solid = {}
 
 
-def harden(*names):
+def harden(*names, layers=L):
     """From now on drawn lines can lie on these layers."""
     for name in names:
-        V, F, N, _, W, _ = L[name].done()
-        F = F[np.concatenate(L[name].solid)]
+        if not layers[name].count:
+            solid.pop(name, None)
+            continue
+        V, F, N, _, W, _ = layers[name].done()
+        F = F[np.concatenate(layers[name].solid)]
         solid[name] = (BVHTree.FromPolygons(V.tolist(), F.tolist()), F, N, W, V)
 
 
-BARE = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'headskin', 'cami', 'shorts', 'mane', 'locks')
-harden(*BARE)
+BARE = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'headskin', 'cami', 'shorts')
+harden(*BARE, 'fringe')
 # The layer for lines on each surface: they come off together.
 MARKS = dict.fromkeys(BARE, lines) | {'skin_top': L['lines_top'], 'cami': L['lines_top'], 'skin_bottom': L['lines_bottom'], 'shorts': L['lines_bottom'], 'skin_shoes': L['lines_shoes']}
 
@@ -361,6 +498,8 @@ def hit(p, d, on=BARE):
     """First surface met from p along d: position, normal, weights, the normal of the bare shape, and the layer's name."""
     best = None
     for name in on:
+        if name not in solid:
+            continue
         tree, F, N, W, V = solid[name]
         q, _, i, dist = tree.ray_cast(Vector(p), Vector(d))
         if q is not None and (best is None or dist < best[0]):
@@ -383,10 +522,10 @@ HEAD = ('headskin',)
 ink_of = lambda colour: rgb(colour) if isinstance(colour, str) else colour
 
 
-def along(points, width, colour, layer, start, direction, taper=.55, n=None, on=BARE, lift=.45):
+def along(points, width, colour, layer, start, direction, taper=.55, n=None, on=BARE, lift=.45, step=5):
     """A tapering line laid on the first surface met from each point. layer can be a choice by the surface's name."""
     pts = np.asarray(points, float)
-    n = n or max(5, int(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum() / 5))
+    n = n or max(5, int(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum() / step))
     P = spline(pts, n)
     hits = [hit(start(p), direction, on) for p in P]
     if any(h is None for h in hits):
@@ -479,30 +618,106 @@ VIEWS = {
 }
 lost = [('ear', pts[0]) for pts, c in ink.EAR_FILLS for start, d in VIEWS['side'] if not fill(pts, c, lines, start, d, HEAD)]
 lost += [('ear', pts[0]) for pts, w, c in ink.EAR_LINES for start, d in VIEWS['side'] if not along(pts, w, c, lines, start, d, on=HEAD)]
-lost += [(view, pts[0]) for view, pts, w, c in ink.STROKES for start, d in VIEWS[view] if not along(pts, w, c, MARKS, start, d)]
+TONES = {ink.HAIR_LINE: STRAND, ink.HAIR_SOFT: FAINT}
+lost += [(view, pts[0]) for view, pts, w, c in ink.STROKES if c not in TONES for start, d in VIEWS[view] if not along(pts, w, c, MARKS, start, d)]
 log('lines', lines.count, 'left out', lost)
-for view, pts, w in ink.WAVE_SHINE:
-    for q in ([pts, ink.flip(pts)] if view == 'front' else [pts]):
-        for start, d in VIEWS[view]:
-            along(q, w, COLOURS['shine'], lines, start, d, 1.3)
+HAIR = ('fringe', 'mane', 'locks')
 
-for x, top, bot in ink.shine():
+
+def comb(name):
+    """The lines and the shine on a hairstyle. Those on the fringe are the same for all and come with the long hair."""
+    own, look = STYLES[name], hairstyles.look(name) if name != 'long' else None
+    harden('mane', 'locks', layers=own)
+    marks = own['lines']
+    layer = {'mane': marks, 'locks': marks, 'fringe': L['fringe_lines'] if name == 'long' else Layer()}
+    lost = []
+    for view, pts, w, c in ink.STROKES:
+        # The front of the hair is common to all hairstyles, and so is the line in front of the ear.
+        if c in TONES and (name == 'long' or view == 'front' or pts[0] == (1266, 244) or name == 'halfup' and min(r for _, r in pts) > 520):
+            for start, d in VIEWS[view]:
+                if not along(pts, w, TONES[c], layer, start, d, on=HAIR):
+                    lost.append((view, pts[0]))
+    for view, pts, w in ink.WAVE_SHINE if name == 'long' else ():
+        for q in ([pts, ink.flip(pts)] if view == 'front' else [pts]):
+            for start, d in VIEWS[view]:
+                along(q, w, GLOSS, marks, start, d, 1.3, on=HAIR)
+    band(marks, look.shine if look else 180, HAIR, fine=not look)
+    if not look:
+        return lost
+    for view, pts, w, soft, both in look.strokes:
+        runs = [(pts, *way) for way in VIEWS[view]]
+        if view == 'side' and not both:
+            runs = runs[1:]
+        if view == 'back' and both:
+            runs += [(ink.flip(pts, ink.BACK), *way) for way in VIEWS[view]]
+        for q, start, d in runs:
+            if not along(q, w * 1.1, FAINT if soft else STRAND, marks, start, d, on=('mane',), step=7):
+                lost.append((view, q[0]))
+    binds = {id(x[0]): x[1] for x in look.lofts}
+    for loft, angle, u0, u1, w, soft, mirror, drift in look.veins:
+        u = np.linspace(u0, u1, max(6, int((u1 - u0) * loft.s[-1] / 7)))
+        p, n = loft.at(u, angle + drift * (u - u0) / (u1 - u0))
+        side = np.cross(np.gradient(p, axis=0), n)
+        side /= np.linalg.norm(side, axis=1)[:, None]
+        half = (w / 2 * np.sin(np.linspace(.12, np.pi - .12, len(u))) ** .55)[:, None]
+        p, m = p + n * .8, len(u)
+        v = np.r_[p - side * half, p + side * half]
+        f = np.array([(i, i + 1, m + i + 1, m + i) for i in range(m - 1)])
+        if np.cross(v[f[0][2]] - v[f[0][0]], v[f[0][3]] - v[f[0][1]]) @ n[0] < 0:
+            f = f[:, ::-1]
+        n = np.tile(n, (2, 1))
+        for v, f, n in [(v, f, n)] + ([(*mirrored(v, f), n * [-1, 1, 1])] if mirror else []):
+            marks.add(v, f, FAINT if soft else STRAND, rig.styled(v, binds[id(loft)]), n)
+    for points, bind, r in look.hems:
+        cord(points, lambda p: rig.styled(p, bind), r, layer=marks, colour=INK, ink=0)
+    for loft, u, a0, a1, teeth, deep, mirror in look.gleams:
+        m = 2 * teeth + 1
+        x, odd = np.linspace(0, 1, m), np.arange(m) % 2
+        wild = np.sin(np.arange(m) * 2.4) * .3 + .9
+        reach = deep * np.sin(np.pi * np.clip(x, .06, .94)) ** .5 * wild
+        rows = [loft.at(u + (k * reach * np.where(odd, 1, .3)), a0 + (a1 - a0) * x) for k in (-1, -.3, .4, 1.3)]
+        v, n = np.concatenate([p + q * .9 for p, q in rows]), np.concatenate([q for _, q in rows])
+        f = np.array([(j * m + i, j * m + i + 1, (j + 1) * m + i + 1, (j + 1) * m + i) for j in range(3) for i in range(m - 1)])
+        if np.cross(v[f[4][2]] - v[f[4][0]], v[f[4][3]] - v[f[4][1]]) @ n[f[4][0]] < 0:
+            f = f[:, ::-1]
+        for v, f, n in [(v, f, n)] + ([(*mirrored(v, f), n * [-1, 1, 1])] if mirror else []):
+            marks.add(v, f, GLOSS, rig.styled(v, binds[id(loft)]), n)
+    return lost
+
+
+def band(layer, reach, on, fine):
+    """The jagged band of light round the crown. reach: how far to the back it goes, in degrees."""
+    for x, top, bot in ink.shine():
+        if np.abs(x).max() <= reach:
+            gleam(x, top, bot, layer, on, fine)
+
+
+def gleam(x, top, bot, layer, on, fine):
     # Rows of points across the band, dropped onto the hair from outside.
-    steps, fine = 6, np.linspace(0, len(x) - 1, 2 * len(x) - 1)
-    x, top, bot = (np.interp(fine, np.arange(len(x)), y) for y in (x, top, bot))
+    steps = 6 if fine else 3
+    if fine:
+        x, top, bot = (np.interp(np.linspace(0, len(x) - 1, 2 * len(x) - 1), np.arange(len(x)), y) for y in (x, top, bot))
     a = np.radians(np.tile(x, steps))
     rows = np.concatenate([top + (bot - top) * i / (steps - 1) for i in range(steps)])
     base = hair.shell(a, rows, 40)
     axis = np.c_[np.zeros(len(a)), FLOOR - rows, np.full(len(a), SIDE - 1293.0)]
-    hits = [hit(p, tuple((o - p) / np.linalg.norm(o - p))) for p, o in zip(base, axis)]
+    hits = [hit(p, tuple((o - p) / np.linalg.norm(o - p)), on) for p, o in zip(base, axis)]
     if any(h is None for h in hits):
-        continue
+        return
     nr = np.array([h[1] for h in hits])
     v = np.array([h[0] for h in hits]) + nr * .7
     k = len(x)
     f = np.array([(j * k + i, (j + 1) * k + i, (j + 1) * k + i + 1, j * k + i + 1) for j in range(steps - 1) for i in range(k - 1)])
     fn = np.cross(v[f[3][2]] - v[f[3][0]], v[f[3][3]] - v[f[3][1]])
-    lines.add(v, f if fn @ nr[3] > 0 else f[:, ::-1], rgb(COLOURS['shine']), np.array([h[2] for h in hits]), np.array([h[3] for h in hits]))
+    layer.add(v, f if fn @ nr[3] > 0 else f[:, ::-1], GLOSS, np.array([h[2] for h in hits]), np.array([h[3] for h in hits]))
+
+
+log('combed, lines left out', {name: comb(name) for name in STYLES if name == 'long' or not ONLY or name in ONLY})
+for name, own in STYLES.items():
+    if not ONLY or name in ONLY:
+        export(os.path.join(OUT, 'hair', f'{name}.glb'), own, ['head', *rig.OWN[name]])
+if ONLY:
+    sys.exit()
 
 # ---------------------------------------------------------------- clothes
 
@@ -655,7 +870,7 @@ L['sneakers'].add(over[0], over[1], PLAIN, rig.shoe(over[0]), slope(field, over[
 soles, marks = L['soles'], L['sneakers_lines']
 soles.add(lid[0], lid[1], rgb(COLOURS['cap']), rig.shoe(lid[0]), slope(field, lid[0]))
 for p, ring in follow(v, f, clothes.toe_cap(v)):
-    cord(even(p, 5), rig.shoe, 1, layer=L['sneakers'], colour=EDGE, ink=0, solid=False)
+    cord(even(p, 5), rig.shoe, 1, layer=L['sneakers'], colour=EDGE, ink=0, k=3, solid=False)
 for p, ring in follow(v, f, clothes.shoe_opening(v, 7.5)):
     seam(p, 1.1, STITCH, marks, field, rig.shoe, (), ring)
 v, f, n = R['sole']
@@ -670,7 +885,7 @@ p = np.c_[p[:, 0], np.zeros(len(p)), p[:, 1]]
 p[:, 1] = FLOOR - clothes.sole_top(p) + .4
 for _ in range(4):
     p[:, [0, 2]] -= (slope(field, p) * field(p)[:, None])[:, [0, 2]]
-cord(p, rig.shoe, 1.05, closed=True, layer=L['sneakers'], colour=EDGE, ink=0, solid=False)
+cord(p, rig.shoe, 1.05, closed=True, layer=L['sneakers'], colour=EDGE, ink=0, k=3, solid=False)
 start, d = VIEWS['side'][0]
 stripe = [(1250, 1331.6), (1265, 1330.4), (1290, 1328), (1318, 1325.8), (1338, 1323.6)]
 along(stripe, 1.5, EDGE, marks, start, d, .2, on=('soles',))
@@ -685,9 +900,9 @@ def on_shoe(p, off):
 
 
 for i, path in enumerate(clothes.LACES):
-    cord(on_shoe(spline(path, 7), 1.5 + .5 * (i % 2)), rig.shoe, 1.35, layer=soles, colour=COLOURS['lace'], ink=.65)
+    cord(on_shoe(spline(path, 7), 1.5 + .5 * (i % 2)), rig.shoe, 1.35, layer=soles, colour=COLOURS['lace'], ink=.65, k=4)
 for path in clothes.BOW:
-    cord(on_shoe(spline(path, 14), 3 + .5 * np.sin(np.arange(14))), rig.shoe, 1.5, layer=soles, colour=COLOURS['lace'], ink=.65)
+    cord(on_shoe(spline(path, 12), 3 + .5 * np.sin(np.arange(12) * 13 / 11)), rig.shoe, 1.5, layer=soles, colour=COLOURS['lace'], ink=.65, k=4)
 knot = on_shoe([clothes.KNOT], 4)[0]
 cord(knot + np.array([(-2.6, 0, 0), (-1, .3, .6), (1, .3, .6), (2.6, 0, 0)]), rig.shoe, 2.5, layer=soles, colour=COLOURS['lace'], ink=.65)
 log('laces', soles.count)
@@ -709,51 +924,4 @@ for what, d, c in (('shirt', clothes.tee(q), np.maximum.reduce([clothes.neckline
     if near.any():
         log('skin comes through the', what, 'at', near.sum(), 'points, by up to', round(float(d[near].max()) + 1, 1), 'near row', round(float(FLOOR - V[near][d[near].argmax(), 1])))
 
-# ---------------------------------------------------------------- Blender scene and export
-to_blender = lambda p: np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)
-bpy.ops.wm.read_factory_settings(use_empty=True)
-arm = bpy.data.armatures.new('Dancer')
-rigob = bpy.data.objects.new('Dancer', arm)
-bpy.context.collection.objects.link(rigob)
-bpy.context.view_layer.objects.active = rigob
-bpy.ops.object.mode_set(mode='EDIT')
-for name, p in rig.BONES.items():
-    b = arm.edit_bones.new(name)
-    b.head = Vector(to_blender(np.asarray(p)) * SCALE)
-    b.tail = b.head + Vector((0, 0, .03))
-bpy.ops.object.mode_set(mode='OBJECT')
-
-total = 0
-for name, layer in L.items():
-    V, F, N, C, W, UV = layer.done()
-    total += len(F)
-    me = bpy.data.meshes.new(name)
-    me.from_pydata((to_blender(V) * SCALE).tolist(), [], F.tolist())
-    if me.validate(verbose=True):
-        log(name, 'had broken faces')
-    me.polygons.foreach_set('use_smooth', np.ones(len(F), bool))
-    if name == 'face':
-        uv = me.uv_layers.new(name='UVMap')
-        uv.data.foreach_set('uv', UV[F.ravel()].astype(np.float32).ravel())
-    else:
-        col = me.color_attributes.new('Col', 'BYTE_COLOR', 'POINT')
-        col.data.foreach_set('color', C.astype(np.float32).ravel())
-    me.normals_split_custom_set_from_vertices(to_blender(N).tolist())
-    me.materials.append(bpy.data.materials.new(name))
-    ob = bpy.data.objects.new(name, me)
-    bpy.context.collection.objects.link(ob)
-    for j, bone in enumerate(rig.NAMES):
-        idx = np.where(W[:, j] > 0)[0]
-        if len(idx):
-            g = ob.vertex_groups.new(name=bone)
-            for i in idx:
-                g.add([int(i)], float(W[i, j]), 'REPLACE')
-    ob.modifiers.new('Armature', 'ARMATURE').object = rigob
-    ob.parent = rigob
-    log(name, len(V), 'points', len(F), 'triangles')
-
-bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_yup=True, export_skins=True, export_normals=True, export_animations=False, export_materials='EXPORT', export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_influence_nb=4, export_morph=False)
-pack(OUT)
-if '--save' in sys.argv:
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, 'dancer.blend'))
-log(total, 'triangles', os.path.getsize(OUT) // 1024, 'KB')
+export(os.path.join(OUT, 'dancer.glb'), L, rig.BODY)

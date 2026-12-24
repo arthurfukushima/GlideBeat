@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { Judge } from '../game/scoring.ts';
 import type { Mood } from './face.ts';
+import { ALWAYS, type Chain, chainOf, HAIR_MOVES } from './hair.ts';
 import { look } from './materials.ts';
 import { type DancerFile, DancerModel } from './model.ts';
-import { type Outfit, worn } from './wardrobe.ts';
+import { type Hairstyle, HAIRSTYLES, type Outfit, worn } from './wardrobe.ts';
 import { MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
 import { type Ball, Strand } from './strand.ts';
@@ -72,6 +73,8 @@ function facing(dir: THREE.Vector3, front: THREE.Vector3, out: THREE.Quaternion)
 const FINGERS = ['thumb', 'index', 'middle', 'ring', 'little'] as const;
 /** The back as balls that hair rests on: x, y, z from the chest bone, and radius. */
 const BACK = [-0.09, 0, 0.12, 0.22].flatMap((y) => [-0.07, 0, 0.07].map((x) => [x, y, y > 0.2 ? 0.02 : 0, x ? 0.088 : 0.1]));
+/** Her chest and the slope beside her neck, for hair that falls to the front. */
+const FRONT = [[0.256, -0.01, 0.065], [0.206, 0.024, 0.065], [0.148, 0.047, 0.065], [0.083, 0.035, 0.065], [0.249, -0.029, 0.055]].flatMap(([y, z, r]) => [-1, 1].map((s) => [s * (r < 0.06 ? 0.079 : 0.042), y, z, r]));
 /** How far each finger is bent at the knuckle and at the middle joint, in radians. */
 const CURL: Record<HandShape, [number, number][]> = {
   open: [[0, 0], [0.02, 0.05], [0.05, 0.1], [0.08, 0.14], [0.1, 0.18]],
@@ -98,7 +101,13 @@ interface Leg {
   ball: THREE.Vector3; heel: THREE.Vector3;
 }
 /** A strand and the bones it moves. */
-interface Lock { strand: Strand; bones: THREE.Bone[]; root: THREE.Vector3 }
+interface Lock {
+  chain: Chain; strand: Strand; bones: THREE.Bone[];
+  /** Its root seen from the bone it grows on. */
+  root: THREE.Vector3; on: THREE.Bone;
+  /** Its points seen from the chest, if that carries it. */
+  onChest?: THREE.Vector3[]; carried?: THREE.Vector3[];
+}
 
 export interface TriggerOptions {
   judge?: Judge;
@@ -154,18 +163,20 @@ export class Dancer {
   readonly model: DancerModel;
   private readonly arms: [Arm, Arm];
   private readonly legs: [Leg, Leg];
-  private readonly locks: Lock[];
+  private locks: Lock[] = [];
+  private style = 'long';
   private readonly upper: number;
   private readonly fore: number;
   private readonly thigh: number;
   private readonly shin: number;
-  private readonly balls: Ball[] = [];
+  /** What hair at her back and hair at her front runs into. */
+  private readonly balls: Record<Chain['side'], Ball[]> = { back: [], front: [] };
   private readonly shadows: THREE.Mesh[] = [];
   /** Thickness of what she wears on her back. */
   private padding = 0;
 
-  constructor(file: DancerFile) {
-    const model = this.model = new DancerModel(file);
+  constructor(file: DancerFile, hair: DancerFile, style: Hairstyle = HAIRSTYLES[0]) {
+    const model = this.model = new DancerModel(file, hair, style.shadows);
     this.group = model.group;
     this.reflection = model.reflection;
     const at = (name: string) => model.rest.get(name)!;
@@ -203,17 +214,7 @@ export class Dancer {
       ball: between(`foot${s}`, `toe${s}`), heel: vec([0, -at(`foot${s}`).y, -0.03]),
     })) as [Leg, Leg];
 
-    const chain = (name: string, tip: number, o: ConstructorParameters<typeof Strand>[1]): Lock => {
-      const names = [...model.rest.keys()].filter((n) => n.startsWith(name));
-      const shape = names.map(at);
-      const [a, b] = shape.slice(-2);
-      return { strand: new Strand([...shape, b.clone().sub(a).multiplyScalar(tip).add(b)], o), bones: names.map((n) => model.bone(n)), root: shape[0].clone().sub(at('head')) };
-    };
-    this.locks = [
-      ...Array.from({ length: 7 }, (_, i) => chain(`hair${i}_`, 1.2, { pull: [260, 55], drag: 5.5, hang: 1, bend: 0.6 })),
-      ...['lockL', 'lockR'].map((n) => chain(n, 1, { pull: [700, 260], drag: 9, hang: 0.6, bend: 0.5 })),
-      chain('ahoge', 1, { pull: [700, 240], drag: 5, hang: 0, bend: 0.3 }),
-    ];
+    this.grow(style);
 
     // Soft contact shadows.
     const blob = new THREE.ShaderMaterial({
@@ -228,6 +229,33 @@ export class Dancer {
     }
     this.setPose('groove', 0, 0.01, 0);
     this.update(0, 0, 1 / 60, 0.3);
+  }
+
+  /** Gives her another hairstyle, which falls into place at once. */
+  setHair(hair: DancerFile, style: Hairstyle) {
+    this.model.setHair(hair, style.shadows);
+    this.grow(style);
+  }
+
+  /** The strands that swing her hairstyle. */
+  private grow(style: Hairstyle) {
+    this.style = style.id;
+    const { model } = this;
+    const at = (name: string) => model.rest.get(name)!;
+    const chest = at('chest');
+    this.placeBalls(at('head').clone().add(tmpA.set(0, HEAD_MIDDLE, 0.004)), chest, qIdent, (i) => [at(i ? 'armR' : 'armL'), at(i ? 'foreR' : 'foreL'), at(i ? 'handR' : 'handL')], unmoved, 0);
+    this.locks = [];
+    for (const chain of [...HAIR_MOVES[style.id], ...ALWAYS]) {
+      const { bones: names, shape } = chainOf(chain, model.rest);
+      // A chain on another one grows from the bone nearest to its root.
+      const on = chain.on === undefined ? 'head' : this.locks.find((l) => l.chain.name === chain.on)!.bones.map((o) => o.name).reduce((x, y) => (at(y).distanceTo(shape[0]) < at(x).distanceTo(shape[0]) ? y : x));
+      const strand = new Strand(shape, chain);
+      if (style.id !== 'long') strand.fit(shape, this.balls[chain.side]);
+      this.locks.push({
+        chain, strand, bones: names.map((n) => model.bone(n)), root: shape[0].clone().sub(at(on)), on: model.bone(on),
+        ...(chain.lies && chain.side === 'front' && { onChest: shape.map((p) => p.clone().sub(chest)), carried: shape.map((p) => p.clone()) }),
+      });
+    }
   }
 
   wear(outfit: Outfit) {
@@ -546,41 +574,74 @@ export class Dancer {
     });
   }
 
-  private swingHair(dt: number, skull: THREE.Vector3, headC: THREE.Vector3, chest: THREE.Vector3, qc: THREE.Quaternion) {
-    const { matrixWorld } = this.group;
-    // Head, back, shoulders and arms are in the way.
-    let used = 0;
-    const ball = (r: number, set: (at: THREE.Vector3) => THREE.Vector3, push?: THREE.Vector3) => {
-      const b = this.balls[used++] ??= { at: vec(), r };
-      set(b.at).applyMatrix4(matrixWorld);
-      b.r = r;
-      b.push = push;
-    };
-    ball(0.11, (at) => at.copy(headC));
-    for (const [x, y, z, r] of BACK) ball(r + this.padding, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest));
+  /** Puts head, chest, back, shoulders and arms in the way of her hair. `arm`: shoulder, elbow and wrist. */
+  private placeBalls(headC: THREE.Vector3, chest: THREE.Vector3, qc: THREE.Quaternion, arm: (i: 0 | 1) => THREE.Vector3[], matrixWorld: THREE.Matrix4, padding: number) {
     // Arms sweep it behind her: lifted from below, long hair would pile up on the shoulder. Bent over, it falls past them.
     const upright = tmpA.set(0, 1, 0).applyQuaternion(qc).y > 0.88;
     const behind = upright ? P.behind.set(0, 0, -1).applyQuaternion(qc).setY(0).transformDirection(matrixWorld) : undefined;
-    for (const i of [0, 1] as const) {
-      ball(0.07 + this.padding, (at) => at.copy(P.sh[i]), behind);
-      ball(0.052, (at) => at.lerpVectors(P.sh[i], P.el[i], 0.5), behind);
-      ball(0.05, (at) => at.copy(P.el[i]), behind);
+    const before = P.before.set(0, 0, 1).applyQuaternion(qc).transformDirection(matrixWorld);
+    // Bent over, hair hangs down through her back: the shortest way out could be through the chest.
+    const over = upright ? undefined : P.over.copy(before).negate();
+    for (const side of ['back', 'front'] as const) {
+      const balls = this.balls[side];
+      let used = 0;
+      const ball = (r: number, set: (at: THREE.Vector3) => THREE.Vector3, push?: THREE.Vector3) => {
+        const b = balls[used++] ??= { at: vec(), r };
+        set(b.at).applyMatrix4(matrixWorld);
+        b.r = r;
+        b.push = push;
+      };
+      const sweep = side === 'back' ? behind : before;
+      ball(0.11, (at) => at.copy(headC));
+      for (const [x, y, z, r] of side === 'back' ? BACK : FRONT) ball(r + padding, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest), side === 'back' ? over : before);
+      for (const i of [0, 1] as const) {
+        const [sh, el, wr] = arm(i);
+        ball(0.07 + padding, (at) => at.copy(sh), sweep);
+        ball(0.052, (at) => at.lerpVectors(sh, el, 0.5), sweep);
+        ball(0.05, (at) => at.copy(el), sweep);
+        if (this.style === 'long') continue;
+        ball(0.045, (at) => at.lerpVectors(el, wr, 0.5), sweep);
+        ball(0.045, (at) => at.copy(wr), sweep);
+      }
     }
+  }
+
+  private swingHair(dt: number, skull: THREE.Vector3, headC: THREE.Vector3, chest: THREE.Vector3, qc: THREE.Quaternion) {
+    const { matrixWorld } = this.group;
+    this.placeBalls(headC, chest, qc, (i) => [P.sh[i], P.el[i], P.wr[i]], matrixWorld, this.padding);
     const qGroup = P.qGroup.setFromRotationMatrix(matrixWorld);
     const qWorld = P.qWorld.copy(qGroup).multiply(qHead);
     tmpA.set(0, 0, 1).applyQuaternion(qWorld);
     const heading = P.heading.setFromAxisAngle(tmpB.set(0, 1, 0), Math.atan2(tmpA.x, tmpA.z));
     const toGroup = inv.copy(matrixWorld).invert();
-    for (const { strand, bones, root } of this.locks) {
-      strand.update(tmpA.copy(root).applyQuaternion(qHead).add(skull).applyMatrix4(matrixWorld), qWorld, heading, dt, this.balls);
-      const q = P.q.copy(qHead);
+    // Leaning far forward, long hair slides along her back; straight down it would hang through her.
+    const lean = Math.asin(Math.max(0, Math.min(1, -P.before.y))) / DEG;
+    const onBack = P.onBack.copy(heading).slerp(P.qOn.copy(qGroup).multiply(qc), smooth(clamp01((lean - 17) / 16)) * Math.min(1, 42 / Math.max(lean, 1)));
+    // Bent over, hair hangs off her chest instead of lying on it.
+    const lying = clamp01(tmpA.set(0, 1, 0).applyQuaternion(qc).y * 1.6 - 0.6);
+    /** Moves the bones to where the strand is now. */
+    const pose = ({ strand, bones, on }: Lock) => {
+      const q = P.q.copy(on.quaternion);
       bones.forEach((b, k) => {
         b.position.copy(strand.pts[k]).applyMatrix4(toGroup);
         tmpB.copy(strand.pts[k + 1]).applyMatrix4(toGroup).sub(b.position).normalize();
         q.premultiply(qTmp.setFromUnitVectors(tmpC.copy(strand.links[k]).normalize().applyQuaternion(q), tmpB));
         b.quaternion.copy(q);
       });
+    };
+    const together: Lock[] = [];
+    for (const lock of this.locks) {
+      const { chain, strand, root, on, onChest, carried } = lock;
+      tmpA.copy(root).applyQuaternion(on.quaternion).add(on.position).applyMatrix4(matrixWorld);
+      onChest?.forEach((p, i) => carried![i].copy(p).applyQuaternion(qc).add(chest).applyMatrix4(matrixWorld));
+      const turn = chain.on ? P.qOn.copy(qGroup).multiply(on.quaternion) : qWorld;
+      strand.update(tmpA, turn, chain.on ? P.level.copy(turn).slerp(heading, 0.5) : chain.lies && chain.side === 'back' ? onBack : heading, dt, this.balls[chain.side], carried && { to: carried, share: chain.lies! * lying });
+      if (chain.linked) together.push(lock);
+      else pose(lock);
     }
+    if (!together.length) return;
+    Strand.link(together.map((l) => l.strand), together[0].chain.linked!, dt);
+    together.forEach(pose);
   }
 
   setLook(a: THREE.Color, b: THREE.Color, rainbow: number) {
@@ -594,8 +655,8 @@ const qIdent = new THREE.Quaternion();
 const qHip = new THREE.Quaternion(), qChest = new THREE.Quaternion(), qNeck = new THREE.Quaternion(), qHead = new THREE.Quaternion(), qTmp = new THREE.Quaternion();
 const ankles: [THREE.Vector3, THREE.Vector3] = [vec(), vec()];
 const P = {
-  behind: vec(), pivot: vec(), chest: vec(), neck: vec(), skull: vec(), head: vec(), leg: vec(), knee: vec(), ankle: vec(), front: vec(), dir: vec(),
+  behind: vec(), before: vec(), over: vec(), pivot: vec(), chest: vec(), neck: vec(), skull: vec(), head: vec(), leg: vec(), knee: vec(), ankle: vec(), front: vec(), dir: vec(),
   sh: [vec(), vec()], el: [vec(), vec()], wr: [vec(), vec()],
-  q: new THREE.Quaternion(), qGroup: new THREE.Quaternion(), qWorld: new THREE.Quaternion(), heading: new THREE.Quaternion(),
+  q: new THREE.Quaternion(), qOn: new THREE.Quaternion(), level: new THREE.Quaternion(), onBack: new THREE.Quaternion(), qGroup: new THREE.Quaternion(), qWorld: new THREE.Quaternion(), heading: new THREE.Quaternion(),
 };
-const inv = new THREE.Matrix4();
+const inv = new THREE.Matrix4(), unmoved = new THREE.Matrix4();

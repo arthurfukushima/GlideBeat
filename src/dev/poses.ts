@@ -2,11 +2,14 @@
 //   ?only=point,kick  show some poses larger    ?yaw=40  turn the camera    ?zoom=2  closer to the head
 //   ?bone=handL  closer to that bone (with zoom)
 //   ?wear=tee:navy,pants,none  other clothes (wear.ts)
+//   ?hair=bob:pink           another hairstyle and hair colour
+//   ?dance=spinR             a move as a row of pictures (dance.ts)      ?dance  all hairstyles dancing side by side
 //   ?turnaround  the model sheet's own views (turnaround.ts)
 import * as THREE from 'three';
 import { Dancer } from '../dancer/dancer.ts';
-import { loadDancer } from '../dancer/model.ts';
+import { loadDancer, loadHair } from '../dancer/model.ts';
 import { POSES } from '../dancer/poses.ts';
+import { hairOf } from '../dancer/wardrobe.ts';
 import { wearFrom } from './wear.ts';
 
 const q = new URLSearchParams(location.search);
@@ -23,8 +26,9 @@ renderer.setSize(W, ch * rows);
 renderer.setScissorTest(true);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#1d1840');
-const d = new Dancer(await loadDancer());
-d.wear(wearFrom(q));
+const outfit = wearFrom(q), { style } = hairOf(outfit);
+const d = new Dancer(await loadDancer(), await loadHair(style.id), style);
+d.wear(outfit);
 scene.add(d.group, d.reflection, ...d.shadowMeshes);
 const floor = new THREE.Mesh(new THREE.CircleGeometry(0.9, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2c2766', transparent: true, opacity: 0.75 }));
 floor.position.y = -0.002;
