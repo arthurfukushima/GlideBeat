@@ -1,4 +1,4 @@
-// Draws the play area (notes, ribbons, hit effects) and the effects that fly up to the dancer.
+// Draws the play area (notes, ribbons, hit effects) and the effects that fly up to the fighter.
 
 import type { ChartNote } from '../charts/types.ts';
 import { handAt, type Layout, toPx } from './layout.ts';
@@ -54,7 +54,7 @@ export class Playfield {
   colors: [string, string] = [HUES.cyan, HUES.pink];
   fever = 0;
   calm = false;
-  /** Called when an energy orb reaches the dancer. */
+  /** Called when an energy orb reaches the fighter. */
   onOrb: (power: number) => void = () => {};
 
   constructor(el: HTMLCanvasElement) {

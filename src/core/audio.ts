@@ -3,14 +3,15 @@
 import { drum, fm, makeBus, SR, type Stereo, synth } from '../music/dsp.ts';
 import { save } from './store.ts';
 
-export type Sfx = 'tap' | 'flick' | 'slide' | 'end' | 'miss' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick';
+export type Sfx = 'tap' | 'punch' | 'light' | 'heavy' | 'hurt' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick';
 
 const SFX: Record<Sfx, (b: Stereo) => void> = {
   tap: (b) => { drum(b, 'clap', 0, 0.55); drum(b, 'rim', 0, 0.8); },
-  flick: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'open', 0, 1); fm(b, 0, 0.05, 88, 0.5, 0, { ratio: 2, index: 1.2, decay: 0.09, gain: 0.3 }); },
-  slide: (b) => fm(b, 0, 0.02, 91, 0.6, 0, { ratio: 2, index: 0.5, decay: 0.05, gain: 0.2 }),
-  end: (b) => { drum(b, 'rim', 0, 0.7); fm(b, 0, 0.05, 84, 0.6, 0, { ratio: 3.5, index: 0.8, decay: 0.12, gain: 0.25 }); },
-  miss: (b) => synth(b, 0, 0.09, 42, 0.8, 0, { wave: 'square', a: 0.002, d: 0.08, s: 0.2, r: 0.08, cutoff: 420, gain: 0.35 }),
+  // Blows keep the sharp click of a tap, so the rhythm stays easy to hear, with some weight under it.
+  punch: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'rim', 0, 0.75); drum(b, 'kick', 0, 0.4); },
+  light: (b) => { drum(b, 'rim', 0, 0.55); drum(b, 'clap', 0, 0.25); },
+  heavy: (b) => { drum(b, 'clap', 0, 0.6); drum(b, 'open', 0, 0.8); drum(b, 'kick', 0, 0.75); },
+  hurt: (b) => { drum(b, 'snare', 0, 0.5); synth(b, 0, 0.12, 38, 0.9, 0, { wave: 'square', a: 0.002, d: 0.1, s: 0.2, r: 0.08, cutoff: 480, gain: 0.4 }); },
   ui: (b) => fm(b, 0, 0.02, 81, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.07, gain: 0.3 }),
   back: (b) => fm(b, 0, 0.02, 72, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.08, gain: 0.3 }),
   count: (b) => fm(b, 0, 0.05, 76, 0.9, 0, { ratio: 1, index: 0.8, decay: 0.12, gain: 0.35 }),
@@ -128,7 +129,7 @@ class AudioEngine {
     this.source = null;
   }
 
-  /** Tape-stop effect for running out of energy. The song clock freezes at once. */
+  /** Tape-stop effect for running out of HP. The song clock freezes at once. */
   windDown(seconds = 0.9) {
     this.frozen = this.songTime();
     this.playing = false;

@@ -13,10 +13,13 @@ export class Hud {
     el.innerHTML = `
       <div class="hud-progress"><i data-k="progress"></i></div>
       <div class="hud-top">
-        <div class="hud-score"><b data-k="score">0</b><span data-k="acc">100.0%</span>
-          <div class="energy" data-k="energyBox">${ICON.heart}<div><i data-k="energy"></i></div></div></div>
+        <div class="hud-left">
+          <div class="hp" data-k="hpBox" role="img" aria-label="Health">${ICON.heart}<div><i class="lost" data-k="hpLost"></i><i data-k="hp"></i></div></div>
+          <div class="hud-score"><b data-k="score">0</b><span><em data-k="acc">100.0%</em><em class="kos" aria-label="Enemies beaten">${ICON.fist}<i data-k="kos">0</i></em></span></div>
+        </div>
         <button class="icon-btn" data-act="pause" aria-label="Pause">${ICON.pause}</button>
       </div>
+      <div class="hud-hurt" data-k="hurt"></div>
       <div class="hud-combo" data-k="comboBox"><small>COMBO</small><b data-k="combo">0x</b></div>
       <div class="hud-fever" data-k="feverBox"><i data-k="fever"></i><span>FEVER</span></div>
       <div class="hud-banner" data-k="banner" aria-live="polite"></div>
@@ -30,7 +33,7 @@ export class Hud {
     this.el.classList.toggle('tutorial', tutorial);
     this.shown = 0;
     this.last.clear();
-    for (const k of ['banner', 'caption', 'count']) this.q.get(k)!.className = `hud-${k}`;
+    for (const k of ['banner', 'caption', 'count', 'hurt']) this.q.get(k)!.className = `hud-${k}`;
   }
 
   /** Runs every overlay animation once, hidden by the loading screen, to avoid a stall mid-song. */
@@ -39,20 +42,21 @@ export class Hud {
     const box = this.q.get('comboBox')!;
     box.classList.toggle('on', frame % 12 < 9);
     box.classList.toggle('hot', frame % 8 > 3);
-    this.q.get('energyBox')!.classList.toggle('low', frame % 10 > 4);
+    this.q.get('hpBox')!.classList.toggle('low', frame % 10 > 4);
     this.q.get('feverBox')!.classList.toggle('on', frame % 6 > 2);
     this.q.get('score')!.textContent = (7 ** (frame % 8)).toLocaleString('en-US');
     this.q.get('acc')!.textContent = `${(100 - frame * 1.7).toFixed(1)}%`;
     this.q.get('combo')!.textContent = `${frame * 7}x`;
-    for (const k of ['progress', 'energy', 'fever']) this.q.get(k)!.style.transform = `scaleX(${Math.min(1, frame / 36).toFixed(3)})`;
+    for (const k of ['progress', 'hp', 'hpLost', 'fever']) this.q.get(k)!.style.transform = `scaleX(${Math.min(1, frame / 36).toFixed(3)})`;
     if (frame % 5 === 0) this.replay('combo', 'bump');
     if (frame === 2) this.banner('READY?');
+    if (frame === 6) this.hurt(false);
     if (frame === 12) this.banner('25 COMBO!');
     if (frame === 20) this.banner('FULL COMBO!', 'fever');
     if (frame === 32) this.count('3');
     if (frame === 44) {
       box.className = 'hud-combo';
-      this.q.get('energyBox')!.classList.remove('low');
+      this.q.get('hpBox')!.classList.remove('low');
       this.q.get('feverBox')!.classList.remove('on');
       this.show(false);
     }
@@ -95,10 +99,20 @@ export class Hud {
     this.flag('comboBox', 'on', b.combo >= 3);
     this.flag('comboBox', 'hot', feverOn || b.combo >= 50);
     this.bar('progress', progress);
-    this.bar('energy', b.energy);
-    this.flag('energyBox', 'low', b.energy < 0.3);
+    this.bar('hp', b.hp);
+    // The same length, but it follows late: the difference is the damage just taken.
+    this.bar('hpLost', b.hp);
+    this.flag('hpBox', 'low', b.hp < 0.3);
+    this.text('kos', String(b.kos));
     this.bar('fever', b.fever);
     this.flag('feverBox', 'on', feverOn);
+  }
+
+  /** Red flash at the edges of the stage when a blow gets through. */
+  hurt(calm: boolean) {
+    this.q.get('hurt')!.classList.toggle('calm', calm);
+    this.replay('hurt', 'go');
+    this.replay('hpBox', 'hit');
   }
 
   banner(text: string, kind = '') {

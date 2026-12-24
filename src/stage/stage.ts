@@ -6,21 +6,24 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { Quality } from '../core/store.ts';
 import { Dancer } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
+import type { Effects, Foe } from '../fight/brawl.ts';
+import { Shadows } from '../fight/shadows.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
-import { Confetti, Sparks } from './particles.ts';
+import { Confetti, Impacts, Sparks } from './particles.ts';
 import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shaders.ts';
 
 type Level = 'high' | 'medium' | 'low';
-/** How the dancer is framed: top half while playing, or full height behind menus. */
+/** How the character is framed: top half while playing, or full height behind menus. */
 export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHead';
 
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
 
 const cA = new THREE.Color(), cB = new THREE.Color(), cL = new THREE.Color(), cG = new THREE.Color();
 const v = new THREE.Vector3();
+const HIT = ['#4fe6ff', '#ff5fc4', '#ffc44d'];
 
-export class Stage {
+export class Stage implements Effects {
   readonly dancer = new Dancer();
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -31,6 +34,10 @@ export class Stage {
   private readonly ring: THREE.Mesh;
   private readonly confettiFx = new Confetti();
   private readonly sparks = new Sparks();
+  private readonly impacts = new Impacts();
+  private readonly shadows = new Shadows();
+  /** Enemies to draw. */
+  foes: readonly (Foe | null)[] = [];
   private readonly target = { a: new THREE.Color('#58e6ff'), b: new THREE.Color('#ff7ccd'), light: new THREE.Color('#8f9bff'), bg: new THREE.Color('#0b1440'), energy: 0.3 };
   private kind: SectionKind = 'intro';
   private width = 1;
@@ -93,7 +100,7 @@ export class Stage {
     this.ring.position.set(0, 2.5, -0.9);
     this.ring.rotation.x = Math.PI / 2 - 0.12;
 
-    // Spotlights: four from the ceiling, four from the floor behind the dancer.
+    // Spotlights: four from the ceiling, four from the floor behind the fighter.
     const cone = new THREE.CylinderGeometry(0.035, 0.52, 4.2, 28, 1, true).translate(0, -2.1, 0);
     const flareGeo = new THREE.PlaneGeometry(0.75, 0.75);
     const spots: [number, number, number, number, number, number][] = [
@@ -112,8 +119,9 @@ export class Stage {
       this.beams.push({ pivot, flare, phase: i * 1.7, base: new THREE.Vector2(rx, rz), amp: i < 4 ? 0.2 : 0.16 });
     });
 
-    scene.add(this.dancer.group, this.dancer.reflection, ...this.dancer.shadowMeshes, this.confettiFx.mesh, this.sparks.points);
+    scene.add(this.dancer.group, this.dancer.reflection, ...this.dancer.shadowMeshes, this.confettiFx.mesh, this.sparks.points, this.shadows.group, this.impacts.points);
     this.sparks.points.renderOrder = 6;
+    this.impacts.points.renderOrder = 7;
   }
 
   setQuality(q: Quality) {
@@ -144,6 +152,7 @@ export class Stage {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
     this.sparks.scale.value = this.height * dpr * 1.6;
+    this.impacts.scale.value = this.height * dpr * 1.87;
     this.composer?.dispose();
     this.bloom?.dispose();
     this.composer = null;
@@ -182,6 +191,17 @@ export class Stage {
     this.punch = Math.max(this.punch, strength);
   }
 
+  /** A blow lands on an enemy. */
+  impact(x: number, y: number, z: number, power: number, tint: 0 | 1 | 2) {
+    this.impacts.burst(x, y, z, power, HIT[tint], this.calm);
+  }
+
+  /** An enemy's blow lands on the hero. */
+  hurt(x: number, y: number, z: number) {
+    this.impacts.burst(x, y, z, 1, '#ff2b4e', this.calm);
+    this.punch = Math.max(this.punch, 0.7);
+  }
+
   setFever(on: boolean) {
     this.fever = on;
     if (on) {
@@ -193,6 +213,8 @@ export class Stage {
 
   warm() {
     this.confettiFx.warm();
+    this.impacts.burst(0, 1, 0, 1, HIT[0]);
+    this.foes = Shadows.sample();
     this.renderer.compile(this.scene, this.camera);
   }
 
@@ -204,7 +226,7 @@ export class Stage {
     this.sparks.fire(seconds);
   }
 
-  /** Dancer's chest in CSS pixels, relative to the stage canvas. */
+  /** The fighter's chest in CSS pixels, relative to the stage canvas. */
   heartOnScreen(): [number, number] {
     v.copy(this.dancer.heart).project(this.camera);
     return [(v.x * 0.5 + 0.5) * this.width, (-v.y * 0.5 + 0.5) * this.height];
@@ -251,6 +273,8 @@ export class Stage {
     look.uKey.value.set('#ffffff').lerp(cL, 0.16);
     look.uAmbient.value.copy(cL).lerp(cG, 0.25).multiplyScalar(0.72).addScalar(0.16);
     this.dancer.update(t, beat, dt, energy);
+    this.shadows.draw(this.foes, dt);
+    this.impacts.update(dt);
     this.confettiFx.update(dt);
     this.sparks.color.value.copy(cL).lerp(cB, 0.3);
     this.sparks.update(dt, lights.uTime.value);
@@ -271,8 +295,8 @@ export class Stage {
     this.punch *= Math.exp(-dt * 7);
     const cam = this.camera;
     const aspect = this.width / this.height;
-    // Metres that must stay visible, and where the dancer sits in the frame (0 = bottom, 1 = top).
-    const F = { play: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 }, style: { w: 1.35, h: 3.1, y: 0.4 }, styleHead: { w: 0.62, h: 1.16, y: 1.2 } }[this.shot];
+    // Metres that must stay visible, and where the fighter sits in the frame (0 = bottom, 1 = top).
+    const F = { play: { w: 2.62, h: 2.4, y: 0.95 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 }, style: { w: 1.35, h: 3.1, y: 0.4 }, styleHead: { w: 0.62, h: 1.16, y: 1.2 } }[this.shot];
     const tan = Math.tan((cam.fov * Math.PI) / 360);
     const move = this.glide ? 1 - Math.exp(-dt * 7) : 1;
     this.view.dist += (Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) - this.view.dist) * move;
@@ -281,7 +305,7 @@ export class Stage {
     const dist = this.view.dist * (1 - this.punch * (this.calm ? 0.015 : 0.045));
     const yaw = this.camYaw + Math.sin(beat * 0.098) * 0.07;
     const pitch = this.camPitch + Math.sin(beat * 0.061) * 0.02;
-    // Follow the dancer sideways so slides and lunges stay in frame.
+    // Follow the fighter sideways so lunges stay in frame.
     this.camX += (this.dancer.heart.x * 0.55 - this.camX) * (1 - Math.exp(-dt * 5));
     cam.aspect = aspect;
     cam.position.set(this.camX + Math.sin(yaw) * Math.cos(pitch) * dist, y + Math.sin(pitch) * dist + 0.08, Math.cos(yaw) * Math.cos(pitch) * dist);

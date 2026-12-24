@@ -30,7 +30,7 @@ interface Save {
   lastSong: number;
   lastDifficulty: Difficulty;
   hands: Hands;
-  /** What the dancer wears. */
+  /** What the fighter wears. */
   style: DancerStyle;
 }
 

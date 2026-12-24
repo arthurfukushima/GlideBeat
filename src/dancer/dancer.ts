@@ -10,12 +10,9 @@ import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './pose
 import { type Cloth, type DancerStyle, DEFAULT_STYLE, type Profile, type Tail, worn } from './wardrobe.ts';
 
 const DEG = Math.PI / 180;
-const HIP_Y = 0.85;
-const ANKLE = 0.085;
-const THIGH = 0.378;
-const SHIN = 0.373;
-const UPPER = 0.225;
-const FORE = 0.215;
+/** Body proportions in metres, shared with the enemies. */
+export const BONES = { hipY: 0.85, ankle: 0.085, thigh: 0.378, shin: 0.373, upper: 0.225, fore: 0.215 };
+const { hipY: HIP_Y, ankle: ANKLE, thigh: THIGH, shin: SHIN, upper: UPPER, fore: FORE } = BONES;
 const ARM = UPPER + FORE;
 /** The head is modelled at 1 and worn slightly smaller. */
 const HEAD_S = 0.92;
@@ -114,7 +111,7 @@ const eul = new THREE.Euler(0, 0, 0, 'YXZ');
 const quat = (v: THREE.Vector3, out: THREE.Quaternion) => out.setFromEuler(eul.set(v.x * DEG, v.y * DEG, v.z * DEG));
 
 /** Two-bone inverse kinematics: writes the middle joint and the reachable end point. */
-function solve(from: THREE.Vector3, to: THREE.Vector3, a: number, b: number, pole: THREE.Vector3, mid: THREE.Vector3, end: THREE.Vector3) {
+export function solve(from: THREE.Vector3, to: THREE.Vector3, a: number, b: number, pole: THREE.Vector3, mid: THREE.Vector3, end: THREE.Vector3) {
   tmpA.subVectors(to, from);
   const d = Math.min((a + b) * 0.998, Math.max(Math.abs(a - b) + 0.02, tmpA.length()));
   tmpA.normalize();
@@ -274,6 +271,9 @@ export class Dancer {
   private travelX = 0;
   private travelEnd = -9;
   private rootX = 0;
+  private rootZ = 0;
+  /** Where the character stands, in metres from the middle of the stage. */
+  private readonly place = { x: 0, z: 0 };
   private grooveBeat = -1;
   private mood: Mood = 'smile';
   private moodUntil = -9;
@@ -282,6 +282,8 @@ export class Dancer {
   baseMood: Mood = 'smile';
   /** When set, the dancer stays in this pose instead of grooving (results, fail). */
   holdPose: string | null = null;
+  /** What the character does between moves: dance on the spot, or keep the fists up. */
+  stance: 'groove' | 'guard' = 'groove';
 
   private readonly torso = {} as { loft: Loft };
   private readonly neck = new Loft(4, 12);
@@ -300,7 +302,7 @@ export class Dancer {
   private readonly shadows: THREE.Mesh[] = [];
   private readonly parts = new Map<string, Part>();
   private pieces: Part['pieces'] = [];
-  /** Turns the whole dancer, in radians. Used on the style screen. */
+  /** Turns the whole dancer, in radians: by hand on the style screen, towards enemies in a fight. */
   turn = 0;
   private turned = 0;
 
@@ -538,11 +540,15 @@ export class Dancer {
     this.moveIdx = 0;
     this.moveBeats = move.step ?? 1;
     this.moveEnd = o.t + (move.loop ? Math.max(o.hold ?? 0, o.spb * 0.5) : (move.poses.length > 1 ? (move.poses.length - 1) * this.moveBeats + 0.9 : 1.6) * o.spb);
-    this.setPose(move.poses[0], o.t, perfect ? 0.13 : good ? 0.24 : 0.17, perfect ? 1.9 : good ? 0 : 0.9, good ? 0.8 : 1);
+    if (move.blow) {
+      // A blow has to land the moment the player taps.
+      if (!move.loop) this.moveEnd = o.t + Math.min(0.46, Math.max(0.3, o.spb * 0.85));
+      this.setPose(move.poses[0], o.t, 0.075, 0.8);
+    } else this.setPose(move.poses[0], o.t, perfect ? 0.13 : good ? 0.24 : 0.17, perfect ? 1.9 : good ? 0 : 0.9, good ? 0.8 : 1);
     const beats = (move.beats ?? 1) * o.spb;
     const len = Math.min(0.62, Math.max(0.36, beats));
     if (move.jump) { this.airT = o.t; this.airDur = len; this.airH = move.jump * (good ? 0.6 : 0.85 + tier * 0.08); }
-    else if (o.accent && tier >= 2 && !move.loop && !move.spin) { this.airT = o.t; this.airDur = 0.34; this.airH = 0.1 + tier * 0.03; }
+    else if (o.accent && tier >= 2 && !move.loop && !move.spin && !move.blow) { this.airT = o.t; this.airDur = 0.34; this.airH = 0.1 + tier * 0.03; }
     if (move.spin) { this.spinT = o.t; this.spinDur = len; this.spinTurns = move.spin * (tier >= 3 && perfect ? 2 : 1); }
     if (move.travel) { this.travelX = move.travel; this.travelEnd = o.t + beats; }
     const m = POSES[move.poses[move.poses.length - 1]].mood ?? 'smile';
@@ -588,6 +594,23 @@ export class Dancer {
     this.turned = Math.atan2(Math.sin(this.turned), Math.cos(this.turned));
   }
 
+  /** Turns towards an angle the short way round (0 = the camera, positive = screen right). */
+  faceTo(yaw: number) {
+    this.turned = Math.atan2(Math.sin(this.turned), Math.cos(this.turned));
+    const off = yaw - this.turned;
+    this.turn = this.turned + Math.atan2(Math.sin(off), Math.cos(off));
+  }
+
+  /** Steps to a place on the stage. */
+  goTo(x: number, z: number) {
+    this.place.x = x;
+    this.place.z = z;
+  }
+
+  get position(): { x: number; z: number } {
+    return { x: this.rootX, z: this.rootZ };
+  }
+
   pulse(v: number) {
     this.flash = Math.max(this.flash, v);
   }
@@ -611,6 +634,10 @@ export class Dancer {
     const b = Math.floor(beat);
     if (b !== this.grooveBeat) {
       this.grooveBeat = b;
+      if (this.stance === 'guard') {
+        this.setPose(b % 2 ? 'guardLow' : 'guard', t, Math.min(0.3, this.spb * 0.7), 0.25);
+        return;
+      }
       const bar = Math.floor(b / 4);
       const flair = energy > 0.35 && bar % 4 === 3;
       const name = flair ? ['armWaveA', 'armWaveAR', 'headphones', 'headphones'][((b % 4) + 4) % 4] : b % 2 ? 'grooveR' : 'groove';
@@ -650,10 +677,12 @@ export class Dancer {
     const air = clamp01((t - this.airT) / this.airDur);
     const airY = air > 0 && air < 1 ? 4 * air * (1 - air) * this.airH : 0;
     const spin = clamp01((t - this.spinT) / this.spinDur);
-    this.turned += (this.turn - this.turned) * (1 - Math.exp(-dt * 14));
+    this.turned += (this.turn - this.turned) * (1 - Math.exp(-dt * (this.stance === 'guard' ? 30 : 14)));
     group.rotation.y = this.turned + (spin > 0 && spin < 1 ? smooth(spin) * Math.PI * 2 * this.spinTurns : 0);
-    this.rootX += ((t < this.travelEnd ? this.travelX : 0) - this.rootX) * (1 - Math.exp(-dt * (t < this.travelEnd ? 9 : 4)));
-    group.position.set(this.rootX, airY, 0);
+    const pace = this.stance === 'guard' ? 18 : t < this.travelEnd ? 9 : 4;
+    this.rootX += (this.place.x + (t < this.travelEnd ? this.travelX : 0) - this.rootX) * (1 - Math.exp(-dt * pace));
+    this.rootZ += (this.place.z - this.rootZ) * (1 - Math.exp(-dt * pace));
+    group.position.set(this.rootX, airY, this.rootZ);
 
     // Always-on groove: sink on the beat, breathe between.
     const ph = beat - Math.floor(beat);
@@ -761,7 +790,7 @@ export class Dancer {
       const p2 = i < 2 ? ankles[i] : hip;
       const size = i < 2 ? 0.34 : 0.95;
       const r = group.rotation.y;
-      m.position.set(this.rootX + p2.x * Math.cos(r) + p2.z * Math.sin(r), 0.004 + i * 0.001, p2.z * Math.cos(r) - p2.x * Math.sin(r) + 0.02);
+      m.position.set(this.rootX + p2.x * Math.cos(r) + p2.z * Math.sin(r), 0.004 + i * 0.001, this.rootZ + p2.z * Math.cos(r) - p2.x * Math.sin(r) + 0.02);
       m.scale.set(size, 1, size * 0.62);
       (m.material as THREE.ShaderMaterial).uniforms.uA.value = (i < 2 ? 0.7 : 0.45) * lift;
     }

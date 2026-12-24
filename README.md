@@ -1,6 +1,6 @@
 # GlideBeat
 
-A dance rhythm game for the browser, played with one thumb or two. The dancer performs at the top of the screen, you play below, and every note you hit is a dance move.
+A rhythm fighting game for the browser, played with one thumb or two. Shadow fighters keep coming at the top of the screen until the song ends. You play below: every note is an enemy, and every note you hit is a blow.
 
 **[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
 
@@ -19,16 +19,18 @@ npm run dev
 
 ## How to play
 
-| Note | What to do |
-|---|---|
-| Blue or pink circle | Tap it when the ring closes |
-| Ribbon | Press the circle, then keep your thumb on the ball |
-| Gold arrow | Press, then swipe the way it points |
+| Note | What to do | In the fight |
+|---|---|---|
+| Blue or pink circle | Tap it when the ring closes | One blow sends the enemy flying |
+| Ribbon | Press the circle, then keep your thumb on the ball | A flurry of blows, then a finisher |
+| Gold arrow | Press, then swipe the way it points | A heavy kick at a bigger enemy |
 
+- The enemy attacks from the side its circle is on. A sideways arrow kicks it the way you swipe.
+- **Every note you miss is a hit you take.** A miss costs 11% HP on Normal and 12% on Hard. Perfect wins back 3% and Great 1.8%.
+- With no HP left you are knocked out and the song ends. That can't happen on Easy, and Settings has a no-fail option.
 - Timing: Perfect within 55 ms, Great within 100 ms, Good within 150 ms.
 - Swiping a gold note the wrong way, or not at all, still counts as Good.
 - Accurate hits fill the Fever bar. Fever lasts 10 seconds and doubles the score.
-- Running out of energy ends the song on Normal and Hard. Easy never fails.
 - On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
 
 ### Two hands
@@ -36,7 +38,7 @@ npm run dev
 Pick **2 hands** above the difficulty. The play area grows to 60% of the screen and splits down the middle: the left thumb plays the blue notes, the right thumb the pink ones.
 
 - A thumb only counts in the half where it touched down. If it strays over the line it lets go of its ribbon until it comes back.
-- Linked circles are a pair: tap both at once.
+- Linked circles are a pair: tap both at once to strike both sides with one blow.
 - Easy mostly alternates between hands. Normal adds pairs, and taps for one hand while the other holds a ribbon. Hard adds ribbons for both hands.
 - Best scores are kept apart from one-thumb scores.
 - On a computer, Z plays the left half and X the right. They aim by themselves; hold the key to follow a ribbon.
@@ -63,7 +65,7 @@ Gold Shoes, Last Bell and Corner Store Moon were AI-generated with Google Flow M
 
 Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo.
 
-The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `dance` list in that file sets which move the dancer does on which beat. Run `npm run songs -- menu` to render it again after a change.
+The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `routine` list in that file sets which blow the fighter throws on which beat. Run `npm run songs -- menu` to render it again after a change.
 
 ### Change or add a song
 
@@ -73,21 +75,27 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 `npm run charts` rebuilds only the beat maps, which is quick when tuning difficulty. The limits that keep maps playable with one thumb are in `RULES` in `src/charts/types.ts`. For two hands, tune `STYLES` in `src/charts/duo.ts` and `DUO_RULES` in `src/charts/types.ts`.
 
-## Change the dancer
+## Change the fight
 
-**Style your dancer** on the title screen changes hair, face, clothes, shoes and accessories. The choice is saved on the device.
+- HP lost and won back: `HURT` and `HEAL` in `src/game/scoring.ts`.
+- Which blow answers which note: `src/fight/strikes.ts`.
+- Where enemies come from, where they stand and how they fly off: `Sides` in `src/fight/brawl.ts`.
+- How enemies look: `src/fight/shadows.ts`.
+
+## Change the fighter
+
+**Style your fighter** on the title screen changes hair, face, clothes, shoes and accessories. The choice is saved on the device.
 
 - Items and colours: `src/dancer/wardrobe.ts`. Add a line to a list and it appears on the style screen. Clothes, hairstyles and colours are pure data; new headwear and glasses also need a shape in `wear()` in `src/dancer/dancer.ts`.
 - Every item is unlocked. To lock some, change `isUnlocked` in the same file: locked items can't be picked, and a saved look that uses one goes back to the default.
 - Poses: `src/dancer/poses.ts`. Write the left version; the right one is mirrored for you.
 - Moves (pose sequences, jumps, spins): `src/dancer/moves.ts`.
-- Which notes trigger which moves: `src/charts/moveNames.ts`, then `npm run charts`.
-- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=point,kick` enlarges some of them, `?style=hair:bob,top:hoodie` dresses the dancer, and `?each=hair` shows every item of one kind.
+- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=jab,roundhouse` enlarges some of them, `?style=hair:bob,top:hoodie` dresses the fighter, and `?each=hair` shows every item of one kind.
 
 ## Tests
 
 ```
-npm test                         # rules, every map, audio alignment, song importer (under a minute)
+npm test                         # rules, every map, the fight, audio alignment, song importer (under a minute)
 npm run build && npm run e2e     # plays every map in Microsoft Edge (about 5 minutes)
 ```
 
@@ -105,5 +113,6 @@ To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`
 | `scripts` | Song renderer, recorded-song importer, browser tests |
 | `music` | Source files of recorded songs, not part of the built game |
 | `src/game` | Rules, scoring, playfield drawing, play session |
-| `src/dancer`, `src/stage` | Character, set, lights, camera |
+| `src/fight` | Enemies: where they stand, what they do, how they look |
+| `src/dancer`, `src/stage` | The player's fighter, set, lights, camera |
 | `src/ui` | Menus and overlay |

@@ -187,12 +187,12 @@ it('gets harder from Easy to Hard', () => {
   }
 });
 
-it('has a menu dance that fits its loop', () => {
-  const beats = MENU.dance.map(([beat]) => beat);
+it('has a menu routine that fits its loop', () => {
+  const beats = MENU.routine.map(([beat]) => beat);
   expect(beats).toEqual([...new Set(beats)].sort((a, b) => a - b));
   expect(beats[0]).toBe(0);
   expect(beats.at(-1)).toBeLessThan(MENU.bars * 4);
-  for (const [, move] of MENU.dance) expect(MOVES).toHaveProperty(move);
+  for (const [, move] of MENU.routine) expect(MOVES[move]?.blow, move).toBe(true);
 });
 
 it('has a tutorial that can be cleared perfectly', () => {

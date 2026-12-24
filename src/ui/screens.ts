@@ -16,10 +16,10 @@ export const splashScreen = () => `
 export const titleScreen = (hands: Hands) => `
   <section class="screen title">
     <h1 class="logo" aria-label="GlideBeat"><span>GLIDE</span><span>BEAT</span></h1>
-    <p class="tag">${hands === 2 ? 'Two thumbs' : 'One thumb'}. Every beat is a move.</p>
+    <p class="tag">${hands === 2 ? 'Two thumbs' : 'One thumb'}. Every beat is a blow.</p>
     <div class="stack">
       <button class="btn main" data-act="play-menu">Play</button>
-      <button class="btn" data-act="style">${ICON.style} Style your dancer</button>
+      <button class="btn" data-act="style">${ICON.style} Style your fighter</button>
       <div class="row">
         <button class="btn" data-act="tutorial">${ICON.help} How to play</button>
         <button class="btn" data-act="settings">${ICON.settings} Settings</button>
@@ -67,7 +67,7 @@ export const firstTimeScreen = () => `
   <section class="screen center dim">
     <div class="card">
       <h2>First time here?</h2>
-      <p>A 40-second warm-up shows you taps, slides and flicks.</p>
+      <p>A 40-second warm-up shows you how to punch, chain blows and kick.</p>
       <button class="btn main" data-act="tutorial">Start warm-up</button>
       <button class="btn ghost" data-act="skip-tutorial">Skip to songs</button>
     </div>
@@ -91,7 +91,7 @@ export function selectScreen(index: number, diff: Difficulty, hands: Hands) {
       <div class="songs">${rows}</div>
       <div class="tabs hands" role="group" aria-label="Hands">${modes}</div>
       <div class="tabs" role="group" aria-label="Difficulty">${tabs}</div>
-      <button class="btn main" data-act="start">${ICON.play} Dance</button>
+      <button class="btn main" data-act="start">${ICON.play} Fight</button>
     </div>
   </section>`;
 }
@@ -111,14 +111,14 @@ export const pauseScreen = (tutorial: boolean) => `
     </div>
   </section>`;
 
-export const failScreen = (percent: number) => `
+export const failScreen = (percent: number, kos: number) => `
   <section class="screen center dim">
     <div class="card">
-      <h2 class="bad">Out of energy</h2>
-      <p>You made it through ${percent}% of the song.</p>
+      <h2 class="bad">Knocked out</h2>
+      <p>You beat ${kos} ${kos === 1 ? 'enemy' : 'enemies'} and lasted ${percent}% of the song.</p>
       <button class="btn main" data-act="retry">${ICON.retry} Try again</button>
       <button class="btn ghost" data-act="quit">Choose another song</button>
-      <small>Easy never fails, and Settings has a no-fail option.</small>
+      <small>You can't be knocked out on Easy, and Settings has a no-fail option.</small>
     </div>
   </section>`;
 
@@ -132,7 +132,7 @@ export const readyScreen = () => `
     </div>
   </section>`;
 
-const CHEER: Record<string, string> = { SS: 'ULTIMATE', S: 'SENSATIONAL', A: 'GREAT SHOW', B: 'NICE MOVES', C: 'KEEP DANCING', D: 'WARMING UP' };
+const CHEER: Record<string, string> = { SS: 'UNTOUCHABLE', S: 'UNSTOPPABLE', A: 'GREAT FIGHT', B: 'STRONG FORM', C: 'STILL STANDING', D: 'BATTERED' };
 
 export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, b: ScoreBoard, isBest: boolean) {
   const lines: [string, string, string] = b.fullCombo ? [CHEER[b.rank], 'FULL COMBO', `${b.rank} RANK`] : ['STAGE CLEAR', CHEER[b.rank], `${b.rank} RANK`];
@@ -143,7 +143,7 @@ export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, b: ScoreBo
       ${badge(lines, b.stars)}
       <p class="song-line">${s.title} · ${NAMES[d]}${hands === 2 ? ' · 2 hands' : ''}</p>
       <div class="big-score"><b id="final-score">0</b>${isBest ? '<em>New best</em>' : ''}</div>
-      <div class="facts"><span>${(b.accuracy * 100).toFixed(1)}% accuracy</span><span>${b.maxCombo}x max combo</span></div>
+      <div class="facts"><span>${(b.accuracy * 100).toFixed(1)}% accuracy</span><span>${b.maxCombo}x max combo</span><span>${b.kos} enemies beaten</span><span>${Math.round(b.hp * 100)}% HP left</span></div>
       <div class="cells">${cell('Perfect', b.counts.perfect, 'c-p')}${cell('Great', b.counts.great, 'c-g')}${cell('Good', b.counts.good, 'c-o')}${cell('Miss', b.counts.miss, 'c-m')}</div>
       <div class="row"><button class="btn" data-act="retry">${ICON.retry} Again</button><button class="btn main" data-act="to-select">Next song</button></div>
     </div>

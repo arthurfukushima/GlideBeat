@@ -8,6 +8,7 @@ import { GameLogic } from './game/logic.ts';
 import { Playfield } from './game/playfield.ts';
 import { Session } from './game/session.ts';
 import { hasItem, isUnlocked, type Slot } from './dancer/wardrobe.ts';
+import { planStrikes } from './fight/strikes.ts';
 import type { Section } from './music/score.ts';
 import { MENU, SONGS, type SongDef, TUTORIAL } from './songs/index.ts';
 import { type Shot, Stage } from './stage/stage.ts';
@@ -17,7 +18,7 @@ import * as ui from './ui/screens.ts';
 type ScreenName = 'splash' | 'title' | 'first' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate' | 'style';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
-const IDLE_MOVES = ['pointL', 'hipPopR', 'waveL', 'headphones', 'reachR', 'heart', 'shoulderL', 'vHands', 'peace', 'archerR', 'elbowL', 'spinR'];
+const IDLE_MOVES = ['jabL', 'crossL', 'roundhouseR', 'hookL', 'uppercutL', 'frontKickR', 'jabR', 'elbowStrikeL', 'spinKickR', 'kneeL', 'crossR', 'risingBlowL'];
 
 export class App {
   readonly stage: Stage;
@@ -39,7 +40,7 @@ export class App {
   private last = performance.now();
   private idleT = 0;
   private idleBeat = -1;
-  private preview: { song: SongDef; file: SongFile; from: number; to: number; next: number; buffer: AudioBuffer } | null = null;
+  private preview: { song: SongDef; file: SongFile; blows: string[]; from: number; to: number; next: number; buffer: AudioBuffer } | null = null;
   private previewJob = 0;
   /** Set while the menu theme is the current music. */
   private menu: AudioBuffer | null = null;
@@ -127,7 +128,7 @@ export class App {
     const html: Partial<Record<ScreenName, () => string>> = {
       splash: ui.splashScreen, title: () => ui.titleScreen(this.hands), first: ui.firstTimeScreen, select: () => ui.selectScreen(this.song, this.diff, this.hands), settings: ui.settingsScreen,
       calibrate: ui.calibrateScreen, style: () => ui.styleScreen(this.styleTab), ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
-      fail: () => ui.failScreen(Math.round((this.session?.progress ?? 0) * 100)),
+      fail: () => ui.failScreen(Math.round((this.session?.progress ?? 0) * 100), this.session?.logic.board.kos ?? 0),
     };
     const scroll = this.screens.querySelector('.songs')?.scrollTop ?? 0;
     this.screens.innerHTML = html[name]?.() ?? '';
@@ -137,6 +138,8 @@ export class App {
       list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
     }
     this.fieldEl.classList.toggle('live', name === 'play');
+    // On the style screen the fists come down, so the clothes stay easy to see.
+    this.stage.dancer.stance = name === 'style' ? 'groove' : 'guard';
     if (name === 'splash' || name === 'title' || name === 'first') this.setShot('title');
     if (name === 'select') this.setShot('select');
     if (name === 'style') this.showStyleTab(this.styleTab);
@@ -214,7 +217,7 @@ export class App {
       if (job !== this.previewJob) return;
       const bar = 240 / song.bpm;
       const from = song.previewBar * bar;
-      this.preview = { song, file, buffer, from, to: from + 8 * bar, next: 0 };
+      this.preview = { song, file, blows: planStrikes(file.charts.normal!.notes), buffer, from, to: from + 8 * bar, next: 0 };
       this.stage.dancer.relax(from);
       audio.play(buffer, from, 0.05, { gain: 0.75, fadeIn: 0.5 });
     } catch (e) {
@@ -299,7 +302,7 @@ export class App {
   }
 
   private failed() {
-    this.stage.dancer.freeze('slump', this.dancerTime, 0.5);
+    this.stage.dancer.freeze('down', this.dancerTime, 0.3);
     this.show('fail');
   }
 
@@ -423,7 +426,7 @@ export class App {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
       if (b) void audio.unlock().then(() => this.act(b.dataset.act!, b));
     });
-    // On the style screen, dragging the dancer turns them around.
+    // On the style screen, dragging the fighter turns them around.
     let grip: { id: number; x: number } | null = null;
     this.screens.addEventListener('pointerdown', (e) => {
       if (this.screen === 'style' && !grip && (e.target as HTMLElement).matches('.style')) grip = { id: e.pointerId, x: e.clientX };
@@ -554,7 +557,7 @@ export class App {
 
   // ---------------------------------------------------------------- main loop
 
-  /** Clock used by the dancer outside of songs. */
+  /** Clock used by the fighter outside of songs. */
   private get dancerTime() {
     return this.idleT;
   }
@@ -587,13 +590,13 @@ export class App {
       t = audio.songTime();
       beat = (t * MENU.bpm) / 60;
       this.idleT = t;
-      this.danceMenu(t, beat);
+      this.boxMenu(t, beat);
     } else if (this.preview && audio.playing) {
       t = audio.songTime();
       beat = (t * this.preview.song.bpm) / 60;
       this.idleT = t;
-      this.dancePreview(t);
-    } else if (!s) this.danceIdle(beat);
+      this.boxPreview(t);
+    } else if (!s) this.boxIdle(beat);
     this.stage.render(t, beat, playing || !s || s.state === 'over' || s.state === 'failing' ? dt : 0.0001, audio.analyser);
     if (this.cal) this.pulseCalibration();
   };
@@ -612,21 +615,29 @@ export class App {
     this.field.warm(this.warmGame, frame);
     this.hud.warm(frame);
     if (this.warmFrames > 0) return;
+    this.stage.foes = [];
     this.warmGame = null;
     this.field.reset();
     this.field.draw(null, 0, 0, 0.001, 1);
     this.screens.firstElementChild?.classList.remove('cover-all');
   }
 
-  private danceIdle(beat: number) {
+  /** One blow at thin air, thrown at an angle that shows it well. */
+  private shadowBox(move: string, t: number, spb: number, hold = 0) {
+    const { dancer } = this.stage;
+    dancer.faceTo(/(L|Kick)$/.test(move) ? -0.55 : 0.55);
+    dancer.trigger(move, { t, spb, hold, tier: 1 });
+  }
+
+  private boxIdle(beat: number) {
     const b = Math.floor(beat);
     if (b === this.idleBeat || (this.screen !== 'splash' && this.screen !== 'title' && this.screen !== 'first')) return;
     this.idleBeat = b;
-    if (b % 4 === 0) this.stage.dancer.trigger(IDLE_MOVES[(b / 4) % IDLE_MOVES.length], { t: this.idleT, spb: 60 / 112, tier: 1 });
+    if (b % 4 === 0) this.shadowBox(IDLE_MOVES[(b / 4) % IDLE_MOVES.length], this.idleT, 60 / 112);
   }
 
-  /** Follows the menu theme's choreography and section colours, repeat after repeat. */
-  private danceMenu(t: number, beat: number) {
+  /** Follows the menu theme's routine and section colours, repeat after repeat. */
+  private boxMenu(t: number, beat: number) {
     if (beat < 0) return;
     const length = MENU.bars * 4;
     const repeat = Math.floor(beat / length);
@@ -636,25 +647,25 @@ export class App {
       this.menuSection = section;
       this.stage.setPalette(MENU.palettes[section.palette], section.kind, section.energy);
     }
-    const i = MENU.dance.findLastIndex(([start]) => at >= start);
-    const step = repeat * MENU.dance.length + i;
+    const i = MENU.routine.findLastIndex(([start]) => at >= start);
+    const step = repeat * MENU.routine.length + i;
     if (i < 0 || step === this.menuStep) return;
     this.menuStep = step;
-    const [start, move, hold = 1] = MENU.dance[i];
+    const [start, move, hold = 1] = MENU.routine[i];
     const spb = 60 / MENU.bpm;
     // A move that is long overdue (after a slow frame) is skipped rather than played late.
-    // On the style screen they only groove, so the clothes stay easy to see.
-    if ((at - start) * spb < 0.2 && this.screen !== 'style') this.stage.dancer.trigger(move, { t, spb, hold: hold * spb, tier: 1 });
+    if ((at - start) * spb < 0.2 && this.screen !== 'style') this.shadowBox(move, t, spb, hold * spb);
   }
 
-  /** In the song list the dancer performs the song's real choreography. */
-  private dancePreview(t: number) {
+  /** In the song list the fighter shadow-boxes to the song's own beat map. */
+  private boxPreview(t: number) {
     const p = this.preview!;
     const { notes } = p.file.charts.normal!;
     if (p.next === 0) p.next = notes.findIndex((n) => n.t >= p.from - 0.01);
     while (p.next < notes.length && notes[p.next].t <= t) {
-      const n = notes[p.next++];
-      if (t - n.t < 0.2 && n.t < p.to) this.stage.dancer.trigger(n.move, { t, spb: 60 / p.song.bpm, hold: n.end - n.t, tier: 1, accent: n.accent });
+      const n = notes[p.next];
+      const blow = p.blows[p.next++];
+      if (t - n.t < 0.2 && n.t < p.to) this.shadowBox(blow, t, 60 / p.song.bpm, n.end - n.t);
     }
     if (t > p.to) {
       p.next = 0;

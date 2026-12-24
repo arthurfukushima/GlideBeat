@@ -12,7 +12,8 @@ export const judgeTiming = (err: number): Judge => {
 
 const VALUE: Record<Judge, number> = { perfect: 300, great: 200, good: 80, miss: 0 };
 const ACC: Record<Judge, number> = { perfect: 1, great: 0.75, good: 0.35, miss: 0 };
-const HEAL: Record<Judge, number> = { perfect: 0.03, great: 0.018, good: 0.004, miss: 0 };
+/** Share of the HP bar won back by a hit, and lost to a mistake. */
+const HEAL: Record<Judge, number> = { perfect: 0.03, great: 0.018, good: 0, miss: 0 };
 const HURT: Record<Difficulty, number> = { easy: 0.05, normal: 0.11, hard: 0.12 };
 const FEVER_GAIN: Record<Judge, number> = { perfect: 1 / 34, great: 1 / 60, good: 0, miss: -0.2 };
 export const FEVER_SECONDS = 10;
@@ -22,7 +23,10 @@ export class ScoreBoard {
   combo = 0;
   maxCombo = 0;
   counts: Record<Judge, number> = { perfect: 0, great: 0, good: 0, miss: 0 };
-  energy = 0.8;
+  /** Health, 0 to 1. */
+  hp = 1;
+  /** Enemies beaten: one per note, except the ones that got through. */
+  kos = 0;
   /** 0 to 1. Fills with accurate hits, then drains while Fever is active. */
   fever = 0;
   feverUntil = -1;
@@ -41,16 +45,16 @@ export class ScoreBoard {
     return (Object.keys(ACC) as Judge[]).reduce((s, j) => s + this.counts[j] * ACC[j], 0) / this.judged;
   }
 
-  /** Adds one judgement. `quiet` misses break the combo but cost no extra energy. */
+  /** Adds one judgement. `quiet` misses break the combo but cost no extra HP. */
   add(j: Judge, t: number, quiet = false) {
     this.counts[j]++;
     if (j === 'miss') {
       this.combo = 0;
-      if (!quiet) this.energy = Math.max(this.difficulty === 'easy' ? 0.08 : 0, this.energy - HURT[this.difficulty]);
+      if (!quiet) this.hp = Math.max(this.difficulty === 'easy' ? 0.08 : 0, this.hp - HURT[this.difficulty]);
     } else {
       this.combo++;
       this.maxCombo = Math.max(this.maxCombo, this.combo);
-      this.energy = Math.min(1, this.energy + HEAL[j]);
+      this.hp = Math.min(1, this.hp + HEAL[j]);
     }
     const active = t < this.feverUntil;
     const gain = Math.round(VALUE[j] * (1 + Math.min(1, this.combo / 60)) * (active ? 2 : 1));

@@ -3,6 +3,7 @@
 import type { Chart, SongFile } from '../charts/types.ts';
 import { audio } from '../core/audio.ts';
 import { save } from '../core/store.ts';
+import { Brawl, Sides } from '../fight/brawl.ts';
 import type { SongDef } from '../songs/index.ts';
 import type { Stage } from '../stage/stage.ts';
 import type { Hud } from '../ui/hud.ts';
@@ -13,10 +14,10 @@ import type { Playfield } from './playfield.ts';
 
 const LEAD_IN = 2.4;
 const TIPS: [number, number, string, string][] = [
-  [0, 16, 'Tap on the beat', 'Touch each circle as its ring closes in.'],
-  [17, 28, 'Follow the ribbon', 'Press the circle, then keep your thumb on the ball.'],
-  [29, 40, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
-  [41, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
+  [0, 16, 'Tap on the beat', 'Touch each circle as its ring closes to knock an enemy out.'],
+  [17, 28, 'Follow the ribbon', 'Press the circle, then keep your thumb on the ball for a flurry.'],
+  [29, 40, 'Flick the gold ones', 'Press, then swipe the way the arrow points for a heavy kick.'],
+  [41, 64, 'Put it together', 'Every note you miss is a hit you take.'],
 ];
 const DUO_TIPS: typeof TIPS = [
   [0, 15, 'A thumb for each side', 'Left thumb plays the left half, right thumb the right half.'],
@@ -24,7 +25,7 @@ const DUO_TIPS: typeof TIPS = [
   [22, 32, 'Follow the ribbon', 'Keep your thumb on the ball, on its own side of the line.'],
   [33, 41, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
   [42, 53, 'One holds, one taps', 'Keep the ribbon while the other thumb taps.'],
-  [54, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
+  [54, 64, 'Put it together', 'Every note you miss is a hit you take.'],
 ];
 
 export interface SessionHooks {
@@ -37,6 +38,7 @@ export class Session {
   readonly chart: Chart;
   readonly logic: GameLogic;
   readonly bots: Bot[];
+  readonly brawl: Brawl;
   state: 'play' | 'paused' | 'resuming' | 'failing' | 'ending' | 'over' = 'play';
   private readonly file: SongFile;
   private readonly buffer: AudioBuffer;
@@ -53,8 +55,6 @@ export class Session {
   private counted = 0;
   private lastMilestone = 0;
   private lastT = -LEAD_IN;
-  /** Beat time of the last dance move: the second tap of a pair must not start it again. */
-  private danced = -1;
   /** Hands whose key is held down, in two-handed play. */
   private readonly keys = new Set<0 | 1>();
   /** Difference in ms between each hit and the beat, for tests and tuning. */
@@ -73,6 +73,7 @@ export class Session {
     this.hooks = o.hooks;
     this.spb = 60 / o.song.bpm;
     this.logic = new GameLogic(o.chart, o.field.layout, (e) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial });
+    this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Sides(this.logic.notes, o.field.layout.mirror));
     this.from = o.from ?? 0;
     if (this.from) this.logic.skipTo(this.from + 0.5);
     const { bot } = o;
@@ -104,8 +105,9 @@ export class Session {
   start() {
     this.field.reset();
     this.stage.setFever(false);
-    this.stage.dancer.baseMood = 'smile';
+    this.stage.dancer.baseMood = 'cool';
     this.stage.dancer.relax(this.from - LEAD_IN);
+    this.stage.foes = this.brawl.foes;
     this.hud.show(true, this.song.tutorial);
     audio.play(this.buffer, this.from, LEAD_IN);
     // On a timer, not per frame: real touches also arrive while a frame is being drawn.
@@ -204,6 +206,9 @@ export class Session {
     audio.stop(0.12);
     this.hud.show(false);
     this.stage.setFever(false);
+    this.stage.foes = [];
+    this.stage.dancer.baseMood = 'smile';
+    this.stage.dancer.goTo(0, 0);
     this.field.fever = 0;
   }
 
@@ -218,6 +223,7 @@ export class Session {
     const { stage, field } = this;
     const t = this.logic.time;
     const pan = 'x' in e ? (e.x / field.layout.width - 0.5) * 0.7 : 0;
+    this.brawl.on(e, { t, spb: this.spb, tier: this.tier() });
     switch (e.k) {
       case 'arm':
         audio.sfx('tap', { gain: 0.6, pan });
@@ -231,7 +237,7 @@ export class Session {
       case 'tick':
         field.tick(e.x, e.y, e.ok, e.note);
         if (e.ok) {
-          audio.sfx('slide', { gain: 0.7, pan });
+          audio.sfx('light', { gain: 0.7, pan });
           stage.dancer.pulse(0.3);
         }
         break;
@@ -240,18 +246,16 @@ export class Session {
         field.hit(e.note, e.judge, e.x, e.y, { target, part: e.part });
         const { n } = e.note;
         if (e.judge === 'miss') {
-          audio.sfx('miss', { gain: 0.6 });
-          stage.dancer.stumble(t, this.spb);
+          audio.sfx('hurt', { gain: 0.8 });
+          this.hud.hurt(field.calm);
           this.lastMilestone = 0;
           break;
         }
         if (e.part !== 'tail') this.errors.push((t - n.t) * 1000);
         const gain = e.judge === 'perfect' ? 1 : e.judge === 'great' ? 0.85 : 0.6;
-        audio.sfx(e.part === 'flick' ? 'flick' : e.part === 'tail' ? 'end' : 'tap', { gain, pan });
-        if (e.part === 'tail' || (this.duo && n.t === this.danced)) stage.dancer.pulse(0.5);
-        else stage.dancer.trigger(n.move, { judge: e.judge, t, spb: this.spb, hold: n.end - t, tier: this.tier(), accent: n.accent });
-        if (e.part !== 'tail') this.danced = n.t;
-        stage.hit(e.part === 'flick' ? 0.9 : n.accent ? 0.6 : 0.28);
+        const heavy = e.part === 'flick' || e.part === 'tail';
+        audio.sfx(heavy ? 'heavy' : 'punch', { gain, pan });
+        stage.hit(heavy ? 0.9 : n.accent ? 0.6 : 0.28);
         const c = this.logic.board.combo;
         const step = c >= 100 ? 50 : 25;
         if (c > 0 && c % step === 0 && c !== this.lastMilestone && !this.song.tutorial) {
@@ -293,6 +297,7 @@ export class Session {
       if (this.keys.size) this.steerKeys(t);
       logic.update(t);
       this.follow(t);
+      this.brawl.update(t, dt);
       if (this.state === 'play' && logic.finished && t > this.lastEnd + 0.45) this.finish();
     } else if (this.state === 'resuming') {
       this.wait -= dt;
@@ -311,8 +316,10 @@ export class Session {
         this.state = 'play';
       }
     } else if (this.state === 'failing' || this.state === 'ending') {
+      const before = this.wait;
       this.wait -= dt;
-      if (this.state === 'failing' && this.wait < 1.25) stage.dancer.stumble(this.lastT + (1.5 - this.wait), this.spb);
+      this.brawl.update(this.lastT, dt);
+      if (this.state === 'failing' && before >= 1.2 && this.wait < 1.2) stage.dancer.freeze('down', this.lastT + 0.3, 0.4);
       if (this.wait <= 0) {
         const failed = this.state === 'failing';
         this.state = 'over';
@@ -361,6 +368,8 @@ export class Session {
     const { board } = this.logic;
     this.stage.setFever(false);
     this.field.fever = 0;
+    this.stage.dancer.goTo(0, 0);
+    this.stage.dancer.faceTo(0);
     this.stage.dancer.trigger('victory', { t: this.time, spb: this.spb, tier: 1 });
     this.stage.confetti(130);
     this.stage.fireworks(1.6);

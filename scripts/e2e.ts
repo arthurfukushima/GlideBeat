@@ -1,7 +1,7 @@
 // Plays the production build in a real browser.   npm run build && npm run e2e
 //   - every song and difficulty from start to finish with a scripted thumb (real pointer events)
 //   - two-handed maps of a few songs with two scripted thumbs, and genuine touches with two fingers
-//   - a run without input, which has to fail
+//   - a run without input, which has to end with the fighter knocked out
 //   - the menus, style screen, pause/resume, settings, calibration and a genuine touch
 // Add words to run only the checks with one of them in the name:   npm run e2e -- duo menus
 // Set E2E_PORT to run it next to another copy of the project.
@@ -46,7 +46,7 @@ const report = (p: Page) => p.evaluate(() => {
   const b = s.logic.board;
   const f = [...app.frameTimes].sort((a, c) => a - c);
   const e = [...s.errors].sort((a, c) => a - c);
-  return { ...b.counts, combo: b.maxCombo, total: s.logic.totalJudgements, acc: b.accuracy, rank: b.rank, score: b.score, frame: f[f.length >> 1], worst: s.worstFrame, late: e[e.length >> 1] };
+  return { ...b.counts, combo: b.maxCombo, total: s.logic.totalJudgements, acc: b.accuracy, rank: b.rank, score: b.score, kos: b.kos, enemies: s.logic.notes.length, hp: b.hp, crowded: s.brawl.crowded, frame: f[f.length >> 1], worst: s.worstFrame, late: e[e.length >> 1] };
 });
 
 async function fullRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1) {
@@ -56,6 +56,7 @@ async function fullRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1)
   await p.waitForSelector('.results', { timeout: ((def.bars * 240) / def.bpm + 45) * 1000 });
   const r = await report(p);
   console.log(`${name.padEnd(22)} ${r.rank}  ${r.combo}/${r.total} combo  ${r.perfect}/${r.great}/${r.good}/${r.miss}  ${(r.acc * 100).toFixed(1)}%  ${r.score} pts  hit +${r.late.toFixed(1)} ms  frame ${r.frame.toFixed(1)} ms, worst ${r.worst.toFixed(0)}`);
+  check(r.kos === r.enemies && r.hp === 1 && r.crowded === 0, `${name}: beat ${r.kos} of ${r.enemies} enemies, HP ${r.hp}, ${r.crowded} without a body`);
   check(r.miss === 0 && r.combo === r.total, `${name}: scripted player dropped ${r.miss} judgements (worst frame ${r.worst.toFixed(0)} ms)`);
   await p.context().close();
 }
@@ -63,7 +64,7 @@ async function fullRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1)
 async function failRun(b: Browser) {
   const p = await open(b, 'no input', '?auto=none&song=neon-skyline&diff=normal');
   await p.waitForSelector('[data-act=retry]', { timeout: 60_000 });
-  check((await p.textContent('h2')) === 'Out of energy', 'no input: fail screen missing');
+  check((await p.textContent('h2')) === 'Knocked out', 'no input: fail screen missing');
   await p.click('[data-act=quit]');
   await p.waitForSelector('.select');
   console.log('no input               fails and returns to song select');
@@ -85,7 +86,7 @@ async function twoFingers(b: Browser) {
     const { app } = window.__gb;
     const s = app.session!;
     const a = s.logic.notes.find((l) => l.twin && l.n.type === 'tap' && l.n.t > 1)!;
-    // Notes before the pair would drain the energy, as nobody plays them.
+    // Notes before the pair would knock the fighter out, as nobody plays them.
     s.logic.skipTo(a.n.t - 0.001);
     const l = app.field.layout;
     return { i: a.index, t: a.n.t, points: [a, a.twin!].map(({ n }, id) => ({ x: l.ox + n.x * l.w, y: l.oy + n.y * l.h, id })) };

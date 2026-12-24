@@ -146,8 +146,9 @@ export class GameLogic {
 
   private score(l: LiveNote, part: 'tap' | 'head' | 'tail' | 'flick', judge: Judge, x: number, y: number, t: number, o: { quiet?: boolean; wrongWay?: boolean } = {}) {
     this.board.add(judge, t, o.quiet);
+    if (part !== 'head' && judge !== 'miss') this.board.kos++;
     if (!o.quiet) this.emit({ k: 'hit', note: l, part, judge, x, y, t, wrongWay: o.wrongWay });
-    if (this.board.energy <= 0 && !this.noFail && !this.failed) {
+    if (this.board.hp <= 0 && !this.noFail && !this.failed) {
       this.failed = true;
       this.emit({ k: 'failed' });
     }

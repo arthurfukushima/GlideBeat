@@ -8,6 +8,7 @@ export const ICON = {
   settings: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>'),
   help: svg('<circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.6a2.4 2.4 0 1 1 3.4 2.2c-.8.4-1.1.9-1.1 1.7"/><path d="M12 16.6v.01"/>'),
   style: svg('<path d="M12 9.5c0-1.6 2.3-1.7 2.3-3.6a2.3 2.3 0 0 0-4.6 0"/><path d="M12 9.5l8.6 6.4c1 .8.5 2.3-.8 2.3H4.2c-1.3 0-1.8-1.5-.8-2.3z"/>'),
+  fist: svg('<path d="M6 11V8.2a1.7 1.7 0 0 1 3.4 0V7a1.7 1.7 0 0 1 3.4 0v.4a1.7 1.7 0 0 1 3.4 0v1a1.6 1.6 0 0 1 3.1.6V14a5.6 5.6 0 0 1-5.6 5.6h-2.3A5.5 5.5 0 0 1 6 14.200z" fill="currentColor" stroke="none"/><path d="M6 12h6.500a1.900 1.900 0 0 1 0 3.800H10" stroke="#0a0d2a" stroke-width="1.7"/>'),
   heart: svg('<path d="M12 19.5S4.5 15 4.5 9.6A3.9 3.9 0 0 1 12 8a3.9 3.9 0 0 1 7.5 1.6C19.5 15 12 19.5 12 19.5z" fill="currentColor" stroke="none"/>'),
 };
 
