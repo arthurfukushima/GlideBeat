@@ -6,7 +6,7 @@
 import type { TriggerOptions } from '../dancer/dancer.ts';
 import type { GameEvent, GameLogic, LiveNote } from '../game/logic.ts';
 import type { Judge } from '../game/scoring.ts';
-import { blowOf, chance, FINISHERS, planStrikes } from './strikes.ts';
+import { blowOf, chance, FINISHERS, FLURRIES, planStrikes, strikeFor } from './strikes.ts';
 
 /** Most enemies that can be on stage at once. */
 export const BODIES = 18;
@@ -16,8 +16,15 @@ const LEAD = 1.5;
 const FLIGHT = 0.72;
 const ESCAPE = 0.6;
 const GRAVITY = 9.5;
-/** A blow needs this long to connect. */
-const CONTACT = 0.045;
+/** A blow at arm's length needs this long to connect. From further away it lands when she arrives. */
+const CONTACT = 0.05;
+/** Seconds an enemy that was missed takes to reach her. */
+const DASH = 0.1;
+/** Seconds without a note that a somersault needs, and how long she stays in a blow before the next thing. */
+const STUNT = 0.5;
+/** Seconds before its beat that she minds an enemy. */
+const SOON = 0.9;
+const POSED = 0.07;
 
 /** Where something stands, in metres: +x is screen right, +z towards the camera. */
 export interface Spot { x: number; z: number }
@@ -51,6 +58,10 @@ export interface Foe {
   vz: number;
   spin: number;
   impact: { height: number; power: number } | null;
+  /** Where it started its dash at the hero, after its note was missed. */
+  dash: Spot | null;
+  /** Song time when the first blow at the enemy of a ribbon, or at a gold one, lands. 0 once it has. */
+  due: number;
 }
 
 /** The part of the player's character that the fight controls. */
@@ -59,6 +70,8 @@ export interface Hero {
   trigger(move: string, o: TriggerOptions): void;
   faceTo(yaw: number): void;
   goTo(x: number, z: number): void;
+  /** Crosses to a place, from song time `t`, in a number of seconds. */
+  leap(x: number, z: number, t: number, seconds: number): void;
   pulse(v: number): void;
 }
 
@@ -81,10 +94,11 @@ export interface Ground {
   spot(l: LiveNote, t: number): Spot;
   /** Where it comes from. */
   entry(l: LiveNote): Spot;
-  /** Where the hero stands to strike an enemy from `gap` metres away. */
+  /** Where the hero lands to strike an enemy from `gap` metres away. */
   post(l: LiveNote, spot: Spot, gap: number, hero: Spot): Spot;
-  /** Where the hero waits when no enemy is close. Null: wherever she is. */
-  readonly home: Spot | null;
+
+  /** The closest place that is on screen. */
+  inside(spot: Spot): Spot;
   /** Speed of a beaten enemy, in metres per second. */
   fling(l: LiveNote, foe: Spot, hero: Spot): { x: number; y: number; z: number };
 }
@@ -93,6 +107,7 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (x: number) => x * x * (3 - 2 * x);
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const angle = (from: Spot, to: Spot) => Math.atan2(to.x - from.x, to.z - from.z);
+const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export interface BlowContext { t: number; spb: number; tier: number }
 
@@ -106,12 +121,20 @@ export class Brawl {
   private readonly ground: Ground;
   private readonly strikes: string[];
   private next = 0;
-  /** Song time of the hero's last order, and of the last blow with both arms. */
+  /** Song time of the hero's last order, of the last pair, and when the blow at that pair lands. */
   private busyAt = -99;
   private splitAt = -99;
+  private splitLands = -99;
+  /** Her last blow, and the way she faces. */
+  private last = '';
+  private facing = 0;
+  private stunt: { at: number; move: string; to: Spot; seconds: number; c: BlowContext } | null = null;
+  /** The enemy of a ribbon that gets a flurry, once the leap at it is over. */
+  private combo: { at: number; foe: Foe; c: BlowContext } | null = null;
   /** The enemy she is working on, and the distance her blows need. */
   private target: Foe | null = null;
   private gap = 0.6;
+  private landing: Spot = { x: 0, z: 0 };
 
   constructor(logic: GameLogic, hero: Hero, fx: Effects, ground: Ground) {
     this.logic = logic;
@@ -128,9 +151,11 @@ export class Brawl {
       for (const f of this.foes) if (f?.state === 'coming' || f?.state === 'held') this.watch(f);
       return;
     }
-    if (e.k !== 'hit' && e.k !== 'tick') return;
+    if (e.k !== 'hit' && e.k !== 'tick' && e.k !== 'arm') return;
     const foe = this.foes.find((f) => f?.note === e.note) ?? this.enter(e.note, c.t);
-    if (e.k === 'tick') this.tick(foe, e.ok, c);
+    // A gold enemy is touched first and swiped after: she is on her way from the touch.
+    if (e.k === 'arm') foe.due = c.t + this.strike(foe, this.strikes[e.note.index], undefined, c, !!e.note.n.accent);
+    else if (e.k === 'tick') this.tick(foe, e.ok, c);
     else if (e.judge === 'miss') this.missed(foe, e.part, c);
     else if (e.part === 'head') this.grab(foe, e.judge, c);
     else this.beat(foe, e.judge, e.part, c);
@@ -138,15 +163,48 @@ export class Brawl {
 
   private beat(foe: Foe, judge: Judge, part: string, c: BlowContext) {
     const { index, n } = foe.note;
+    const from = { ...this.hero.position };
     const move = part === 'tail' ? FINISHERS[Math.floor(chance(index, 5) * FINISHERS.length)] + (index % 2 ? 'R' : 'L') : this.strikes[index];
-    const used = part !== 'tail' && this.both(foe.note, judge, c) ? 'split' : this.strike(foe, move, judge, c, !!n.accent);
-    const power = (judge === 'perfect' ? 1 : judge === 'great' ? 0.8 : 0.55) * (n.type === 'flick' ? 1.35 : part === 'tail' ? 1.2 : 1);
-    const v = this.ground.fling(foe.note, foe, this.hero.position);
+    const pair = part !== 'tail' && this.both(foe.note, judge, c);
+    let seconds: number;
+    if (pair) seconds = Math.max(0.03, this.splitLands - c.t);
+    else if (n.type === 'flick' && this.target === foe && c.t - this.busyAt < 0.2) seconds = Math.max(0.03, foe.due - c.t);
+    else seconds = this.strike(foe, move, judge, c, !!n.accent);
+    const fever = c.tier >= 3;
+    const power = (judge === 'perfect' ? 1 : judge === 'great' ? 0.8 : 0.55) * (n.type === 'flick' ? 1.35 : part === 'tail' ? 1.2 : 1) * (fever ? 1.3 : 1);
+    const v = this.ground.fling(foe.note, foe, from);
+    const hard = fever ? 1.45 : 1;
     foe.state = 'flying';
-    foe.age = -CONTACT;
-    foe.impact = { height: blowOf(used).height, power };
-    [foe.vx, foe.vy, foe.vz] = [v.x, v.y, v.z];
-    foe.spin = 5 + chance(index, 6) * 5;
+    foe.age = -seconds;
+    foe.impact = { height: blowOf(pair ? 'split' : this.last).height, power };
+    [foe.vx, foe.vy, foe.vz] = [v.x * hard, v.y * (fever ? 1.15 : 1), v.z * hard];
+    foe.spin = (5 + chance(index, 6) * 5) * hard;
+    if (!pair && judge !== 'good') this.plan(foe, c, seconds);
+  }
+
+  /** With time to spare before the next enemy, she somersaults over the beaten one, or off its chest. */
+  private plan(foe: Foe, c: BlowContext, seconds: number) {
+    const { notes } = this.logic;
+    if (notes.some((l) => l.state === 'active' && l.holding)) return;
+    const next = notes.find((l) => l.state === 'idle' && l !== foe.note);
+    const at = c.t + seconds + POSED;
+    const free = next ? next.n.t - c.t - seconds : 9;
+    if (free < STUNT || chance(foe.note.index, 8) > (c.tier >= 3 ? 0.8 : 0.5)) return;
+    const { x, z } = this.landing;
+    const [dx, dz] = [foe.x - x, foe.z - z];
+    const places = [{ move: 'flipOver', k: 1.9 }, { move: 'flipBack', k: -1.25 }].map(({ move, k }) => ({ move, to: this.ground.inside({ x: x + dx * k, z: z + dz * k }) }));
+    if (chance(foe.note.index, 9) > 0.5) places.reverse();
+    // Never down on the next enemy, nor next to it: she still has to leap at that one.
+    const spot = next && this.ground.spot(next, next.n.t);
+    const found = places.find((p) => apart(p.to, { x, z }) > 0.5 && (!spot || apart(p.to, spot) > 1.15));
+    if (!found) return;
+    this.stunt = { at, ...found, seconds: Math.min(0.5, free - POSED - 0.05), c };
+    if (found.move === 'flipOver' && foe.note.n.type !== 'flick') {
+      // It drops where it stands and she sails over it.
+      foe.vx *= 0.3;
+      foe.vy = 1.4;
+      foe.vz *= 0.3;
+    }
   }
 
   /** A pair is beaten with one blow to both sides. True if that blow covers this note. */
@@ -155,42 +213,73 @@ export class Brawl {
     if (this.splitAt !== l.n.t) {
       this.splitAt = l.n.t;
       this.busyAt = c.t;
+      this.stunt = null;
       const mates = this.foes.filter((f) => f && (f.note === l || f.note === l.twin)) as Foe[];
       const mid = { x: mates.reduce((s, f) => s + f.x, 0) / mates.length, z: mates.reduce((s, f) => s + f.z, 0) / mates.length };
       this.target = null;
-      this.hero.faceTo(0);
-      this.hero.goTo(mid.x, mid.z - 0.02);
+      this.last = 'split';
+      this.turn(0);
+      this.splitLands = c.t + this.leap({ x: mid.x, z: mid.z - 0.02 }, c.t);
       // Too far apart for her arms: the blow leaves her fists and flies the rest of the way.
-      for (const f of mates) if (Math.hypot(f.x - mid.x, f.z - mid.z) > 0.8) this.fx.streak(mid, f, f.tint);
+      for (const f of mates) if (apart(f, mid) > 0.8) this.fx.streak(mid, f, f.tint);
       this.hero.trigger(l.n.accent || c.tier >= 2 ? 'splitKick' : 'split', { ...c, judge });
     } else this.hero.pulse(0.5);
     return true;
   }
 
-  private strike(foe: Foe, move: string, judge: Judge | undefined, c: BlowContext, accent = false, hold = 0) {
-    this.target = foe;
-    this.gap = blowOf(move).reach + 0.1;
+  /** She leaves for the enemy at once, already in the blow. Returns the seconds until it lands. */
+  private strike(foe: Foe, planned: string, judge: Judge | undefined, c: BlowContext, accent = false, hold = 0) {
     const p = this.hero.position;
+    const away = apart(p, foe);
+    // An enemy right after the last one, on her other side: there is no time to turn round first.
+    const behind = away > 0.5 && c.t - this.busyAt < 0.4 && Math.cos(angle(p, foe) - this.facing) < -0.5;
+    // Swipes already say how the enemy has to fly.
+    const move = foe.note.n.type === 'flick' ? planned : strikeFor(planned, foe.note.index, this.last, { away, behind, fever: c.tier >= 3 && !hold });
+    this.stunt = null;
+    this.target = foe;
+    this.last = move.slice(0, -1);
+    this.gap = blowOf(move).reach + 0.1;
     const at = this.ground.post(foe.note, foe, this.gap, p);
-    // With two thumbs the next enemy can be at the other end of the stage: the blow gets there before she does.
-    if (Math.hypot(at.x - p.x, at.z - p.z) > 0.9) this.fx.streak(p, foe, foe.tint);
-    this.hero.goTo(at.x, at.z);
-    this.hero.faceTo(angle(at, foe));
+    this.turn(angle(at, foe));
+    const seconds = this.leap(at, c.t);
     this.hero.trigger(move, { ...c, judge, accent, hold });
     this.busyAt = c.t;
-    return move;
+    return seconds;
+  }
+
+  private turn(yaw: number) {
+    this.facing = yaw;
+    this.hero.faceTo(yaw);
+  }
+
+  private leap(at: Spot, t: number) {
+    // With two thumbs, a tap can call her away before she gets to the last enemy: that blow flies there without her.
+    for (const f of this.foes) {
+      if (f?.state !== 'flying' || f.age >= 0 || apart(f, this.hero.position) < 0.9) continue;
+      this.fx.streak(this.hero.position, f, f.tint);
+      f.age = -0.01;
+    }
+    const far = apart(at, this.hero.position);
+    this.landing = at;
+    if (far < 0.25) {
+      this.hero.goTo(at.x, at.z);
+      return CONTACT;
+    }
+    const seconds = Math.min(0.14, 0.07 + 0.03 * far);
+    this.hero.leap(at.x, at.z, t, seconds);
+    return seconds;
   }
 
   private grab(foe: Foe, judge: Judge, c: BlowContext) {
     foe.state = 'held';
-    foe.flash = 1;
-    this.set(foe, 'hurt', 0.07);
-    if (!this.both(foe.note, judge, c)) this.strike(foe, this.strikes[foe.note.index], judge, c, false, foe.note.n.end - c.t);
-    this.fx.impact(foe.x, 1.2, foe.z, 0.6, foe.tint);
+    foe.age = 0;
+    if (this.both(foe.note, judge, c)) foe.due = this.splitLands;
+    else foe.due = c.t + this.strike(foe, this.strikes[foe.note.index], judge, c, false, foe.note.n.end - c.t);
+    this.combo = { at: foe.due + POSED, foe, c };
   }
 
   private tick(foe: Foe, ok: boolean, c: BlowContext) {
-    if (foe.state !== 'held') return;
+    if (foe.state !== 'held' || foe.due) return;
     if (!ok) {
       this.set(foe, 'guard', 0.12);
       return;
@@ -206,13 +295,18 @@ export class Brawl {
       const mid = { x: (foe.x + mate.x) / 2, z: (foe.z + mate.z) / 2 };
       this.target = null;
       this.hero.goTo(mid.x, mid.z);
-      this.hero.faceTo(angle(mid, foe));
+      this.turn(angle(mid, foe));
       this.fx.streak(mid, foe, foe.tint);
       if (c.t - this.busyAt > 0.2) this.hero.trigger(foe.poses % 2 ? 'jabR' : 'jabL', { ...c, judge: undefined });
       this.busyAt = c.t;
       return;
     }
-    if (c.t - this.busyAt > 0.2 && n.end - c.t > 0.15) this.strike(foe, this.strikes[index], undefined, c, false, n.end - c.t);
+    if (c.t - this.busyAt > 0.2 && n.end - c.t > 0.15 && !this.pounding(foe)) this.strike(foe, this.strikes[index], undefined, c, false, n.end - c.t);
+  }
+
+  /** A flurry goes on by itself until the ribbon ends, unless something called her away. */
+  private pounding(foe: Foe) {
+    return this.target === foe && FLURRIES.includes(this.last);
   }
 
   private missed(foe: Foe, part: string, c: BlowContext) {
@@ -220,12 +314,24 @@ export class Brawl {
     foe.state = late ? 'held' : 'leaving';
     foe.age = 0;
     this.set(foe, foe.note.index % 2 ? 'crossR' : 'cross', 0.06);
-    this.hero.faceTo(angle(this.hero.position, foe));
+    const p = this.hero.position;
+    this.stunt = null;
+    this.turn(angle(p, foe));
     this.hero.trigger(foe.note.index % 2 ? 'hurtR' : 'hurtL', { t: c.t, spb: c.spb, judge: 'great', tier: 0 });
     this.busyAt = c.t;
+    if (!late && apart(p, foe) > 0.6) {
+      foe.dash = { x: foe.x, z: foe.z };
+      return;
+    }
+    // The enemy of a ribbon stays with it, so its blow has to fly.
+    if (apart(p, foe) > 0.8) this.fx.streak(foe, p, 'hurt');
+    this.wound(foe);
+  }
+
+  /** The enemy's blow lands on her. */
+  private wound(foe: Foe) {
     const p = this.hero.position;
-    const near = Math.min(0.3, 0.25 / (Math.hypot(p.x - foe.x, p.z - foe.z) || 1));
-    if (near < 0.25) this.fx.streak(foe, p, 'hurt');
+    const near = Math.min(0.3, 0.25 / (apart(p, foe) || 1));
     this.fx.hurt(mix(p.x, foe.x, near), 1.2, mix(p.z, foe.z, near) + 0.1);
   }
 
@@ -246,10 +352,22 @@ export class Brawl {
       else if (f.state === 'leaving') this.leave(f, dt);
       if (f.solid <= 0 && (f.state === 'flying' || f.state === 'leaving')) this.foes[i] = null;
     });
-    if (t - this.busyAt > 0.24) this.wait(t);
+    const { stunt, combo } = this;
+    if (combo && t >= combo.at) {
+      const { foe, c } = combo;
+      const { holding, n, index } = foe.note;
+      this.combo = null;
+      if (foe.state === 'held' && holding && this.target === foe && !this.pounding(foe) && n.end - t > 0.12) this.strike(foe, this.strikes[index], undefined, { ...c, t }, false, n.end - t);
+    }
+    if (stunt && t >= stunt.at) {
+      this.stunt = null;
+      this.hero.leap(stunt.to.x, stunt.to.z, t, stunt.seconds);
+      this.hero.trigger(stunt.move, { ...stunt.c, t, seconds: stunt.seconds });
+      this.busyAt = t + stunt.seconds - 0.2;
+    } else if (!stunt && t - this.busyAt > 0.24) this.wait(t);
   }
 
-  /** Between blows the hero turns to the next enemy in line. */
+  /** Between blows she stays where she is and turns to the next enemy in line. Only a tap makes her go there. */
   private wait(t: number) {
     let next: Foe | null = null;
     for (const f of this.foes) {
@@ -257,16 +375,28 @@ export class Brawl {
       if (f.state === 'held' && f.note.holding) return;
       if (!next || f.note.n.t < next.note.n.t) next = f;
     }
-    const { hero, ground } = this;
-    if (next && next.note.n.t - t < (ground.home ? 0.62 : 0.9)) {
-      const spot = ground.spot(next.note, t);
-      const at = ground.home ?? ground.post(next.note, spot, 0.75, hero.position);
-      hero.goTo(at.x, at.z);
-      hero.faceTo(angle(at, spot));
-      return;
+    if (next && next.note.n.t - t < SOON) this.turn(angle(this.room(t), this.ground.spot(next.note, t)));
+    else if (!next || next.note.n.t - t > 1.1) this.turn(0);
+  }
+
+  /** Steps out of the way when an enemy is about to stand on her toes. Returns where she stands. */
+  private room(t: number): Spot {
+    const { ground, hero: { position } } = this;
+    const spots = this.foes.filter((f) => f?.state === 'coming' && f.note.n.t - t < SOON).map((f) => ground.spot(f!.note, t));
+    const clear = (at: Spot) => Math.min(...spots.map((s) => apart(at, s)));
+    const taken = spots.find((s) => apart(position, s) < 0.6);
+    if (!taken) return position;
+    let best: Spot = position;
+    let least = Infinity;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const at = ground.inside({ x: taken.x + Math.sin(a) * 0.85, z: taken.z + Math.cos(a) * 0.85 });
+      // As few steps as possible, but not onto somebody else's toes, and rather behind an enemy than in front.
+      const cost = apart(at, position) + Math.max(0, 0.75 - clear(at)) * 9 + (at.z > taken.z ? 0.25 : 0);
+      if (cost < least) [best, least] = [at, cost];
     }
-    if (ground.home) hero.goTo(ground.home.x, ground.home.z);
-    if (!next || next.note.n.t - t > 1.1) hero.faceTo(0);
+    this.hero.goTo(best.x, best.z);
+    return best;
   }
 
   private enter(l: LiveNote, t: number): Foe {
@@ -276,7 +406,7 @@ export class Brawl {
       note: l, state: 'coming', ...at, y: 0, yaw: 0, tilt: 0,
       size: n.type === 'flick' ? 1.05 : n.type === 'slider' ? 0.96 : 0.87,
       tint: n.type === 'flick' ? 2 : n.color,
-      pose: 'guard', blend: 0.01, poses: 0, solid: 0, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null,
+      pose: 'guard', blend: 0.01, poses: 0, solid: 0, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null, dash: null, due: 0,
     };
     let i = this.foes.indexOf(null);
     if (i < 0) {
@@ -335,11 +465,17 @@ export class Brawl {
   private hold(f: Foe, t: number, dt: number) {
     const spot = this.ground.spot(f.note, t);
     const k = 1 - Math.exp(-dt * 40);
+    if (f.due && t >= f.due) {
+      f.due = 0;
+      f.flash = 1;
+      this.set(f, 'hurt', 0.07);
+      this.fx.impact(f.x, 1.2, f.z, 0.7, f.tint);
+    }
     // She keeps up with an enemy that is dragged along.
     if (this.target === f && f.note.holding) {
       const at = this.ground.post(f.note, spot, this.gap, this.hero.position);
       this.hero.goTo(at.x, at.z);
-      this.hero.faceTo(angle(at, spot));
+      this.turn(angle(at, spot));
     }
     const p = this.hero.position;
     const d = Math.hypot(spot.x - p.x, spot.z - p.z) || 1;
@@ -386,15 +522,25 @@ export class Brawl {
   private leave(f: Foe, dt: number) {
     f.age += dt;
     f.heat = 0;
-    if (f.age > 0.16) {
+    if (f.dash) {
+      const p = this.hero.position;
+      const u = clamp01(f.age / DASH);
+      const near = Math.min(1, 0.5 / (apart(f.dash, p) || 1));
+      f.x = mix(f.dash.x, mix(p.x, f.dash.x, near), u);
+      f.z = mix(f.dash.z, mix(p.z, f.dash.z, near), u);
+      if (u < 1) return;
+      f.dash = null;
+      this.wound(f);
+    }
+    if (f.age > 0.16 + DASH) {
       this.set(f, 'guard', 0.16);
       const p = this.hero.position;
       const d = Math.hypot(f.x - p.x, f.z - p.z) || 1;
       f.x += ((f.x - p.x) / d) * 1.7 * dt;
       f.z += ((f.z - p.z) / d) * 1.7 * dt - 0.9 * dt;
-      f.y = 0.16 * Math.max(0, Math.sin(clamp01((f.age - 0.16) / 0.3) * Math.PI));
+      f.y = 0.16 * Math.max(0, Math.sin(clamp01((f.age - 0.16 - DASH) / 0.3) * Math.PI));
     }
-    f.solid = 1 - clamp01((f.age - 0.22) / (ESCAPE - 0.22));
+    f.solid = 1 - clamp01((f.age - 0.3) / (ESCAPE - 0.3));
   }
 
   /** The hero is down: whoever is left stops to gloat. */

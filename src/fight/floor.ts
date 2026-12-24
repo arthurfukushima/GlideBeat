@@ -1,5 +1,5 @@
 // Where the fight takes place when the enemies themselves are the targets: each one stands exactly
-// under its note, and the hero runs from one to the next.
+// under its note, and the hero leaps from one to the next.
 
 import { toPx } from '../game/layout.ts';
 import type { GameLogic, LiveNote } from '../game/logic.ts';
@@ -8,7 +8,7 @@ import { type Overhead, overhead } from './overhead.ts';
 import { chance } from './strikes.ts';
 
 export class Floor implements Ground {
-  readonly home = null;
+
   // Enemies are in place early, so there is time to aim at them.
   readonly ready = 0.5;
   readonly short = 0.12;
@@ -63,16 +63,32 @@ export class Floor implements Ground {
     return { x: Math.cos(dir) * (this.logic.layout.mirror ? -1 : 1), z: Math.sin(dir) };
   }
 
-  /** Beside the enemy and a little behind it, so she never hides it. */
+  private stand(spot: Spot, gap: number, side: number, depth: number): Spot {
+    if (Math.abs(spot.x + side * gap) > this.edge(spot.z)) side = -side;
+    return { x: spot.x + side * gap * Math.sqrt(1 - depth * depth), z: spot.z + gap * depth };
+  }
+
+  /** On the side she comes from, but never in front of the enemy, so she doesn't hide it. */
+  private beside(spot: Spot, gap: number, hero: Spot): Spot {
+    const [dx, dz] = [hero.x - spot.x, hero.z - spot.z];
+    return this.stand(spot, gap, dx <= 0 ? -1 : 1, Math.max(-0.5, Math.min(-0.15, dz / (Math.hypot(dx, dz) || 1))));
+  }
+
   post(l: LiveNote, spot: Spot, gap: number, hero: Spot): Spot {
     const swipe = this.swipe(l);
-    const edge = this.edge(spot.z);
-    // Kicks come from the far side of a swipe, other blows from the side she is already on.
-    let side = swipe && Math.abs(swipe.x) > 0.5 ? -Math.sign(swipe.x) : hero.x <= spot.x ? -1 : 1;
-    if (Math.abs(spot.x + side * gap) > edge) side = -side;
-    // To kick an enemy away from the camera she has to stand a little in front of it.
-    const depth = swipe && swipe.z < -0.5 ? 0.35 : swipe && swipe.z > 0.5 ? -0.55 : -0.3;
-    return { x: spot.x + side * gap * Math.sqrt(1 - depth * depth), z: spot.z + gap * depth };
+    if (!swipe) return this.beside(spot, gap, hero);
+    // Kicks come from the far side of a swipe. To kick an enemy away from the camera she has to stand a
+    // little in front of it.
+    const side = Math.abs(swipe.x) > 0.5 ? -Math.sign(swipe.x) : hero.x <= spot.x ? -1 : 1;
+    return this.stand(spot, gap, side, swipe.z < -0.5 ? 0.35 : swipe.z > 0.5 ? -0.55 : -0.3);
+  }
+
+  inside({ x, z }: Spot): Spot {
+    const { camera, logic: { layout } } = this;
+    const near = camera.spot(0, layout.top + layout.height - 40).z;
+    const at = Math.max(-2, Math.min(near, z));
+    const edge = this.edge(at);
+    return { x: Math.max(-edge, Math.min(edge, x)), z: at };
   }
 
   fling(l: LiveNote, foe: Spot, hero: Spot) {

@@ -12,8 +12,12 @@ export interface Move {
   spin?: number;
   /** Sideways slide in metres. */
   travel?: number;
-  /** Length of jump, spin or travel in beats. */
+  /** Somersaults, positive over the head. */
+  flip?: number;
+  /** Length of jump, spin, flip or travel in beats. */
   beats?: number;
+  /** Pose to come down in, once a jump is nearly over. */
+  land?: string;
   /** A blow: snaps into place at once and drops straight back into the guard. */
   blow?: boolean;
 }
@@ -52,10 +56,22 @@ for (const [side, sign] of [['L', -1], ['R', 1]] as const) {
   MOVES[`spinKick${side}`] = { poses: [`roundhouse${s}`], spin: sign, beats: 0.7, ...blow };
   MOVES[`risingBlow${side}`] = { poses: [`uppercut${s}`], jump: 0.34, beats: 0.9, ...blow };
   MOVES[`hammer${side}`] = { poses: ['hammer'], ...blow };
+  // Blows that carry her across the stage.
+  MOVES[`lungeKick${side}`] = { poses: [`frontKick${s}`], jump: 0.1, beats: 0.7, ...blow };
+  MOVES[`flyingKnee${side}`] = { poses: [`flyingKnee${s}`], jump: 0.2, beats: 0.8, land: `guard${s}`, ...blow };
+  MOVES[`flyingPunch${side}`] = { poses: [`flyingPunch${s}`], jump: 0.22, beats: 0.8, land: `landing${o}`, ...blow };
+  MOVES[`flyingKick${side}`] = { poses: [`flyingKick${s}`], jump: 0.3, beats: 0.9, land: `landing${s}`, ...blow };
+  MOVES[`divePunch${side}`] = { poses: [`divePunch${s}`], jump: 0.34, beats: 0.9, land: `landing${o}`, ...blow };
+  MOVES[`slideKick${side}`] = { poses: [`slideKick${s}`], ...blow };
+  MOVES[`backKick${side}`] = { poses: [`backKick${s}`], ...blow };
+  MOVES[`whirlKick${side}`] = { poses: [`flyingKick${s}`], jump: 0.32, spin: sign, beats: 0.9, land: `landing${s}`, ...blow };
   MOVES[`flurry${side}`] = { poses: [`jab${s}`, `cross${s}`], step: 0.25, loop: true, ...blow };
   MOVES[`combo${side}`] = { poses: [`jab${s}`, `cross${s}`, `hook${s}`, `uppercut${s}`], step: 0.25, loop: true, ...blow };
   MOVES[`kicks${side}`] = { poses: [`frontKick${s}`, `cross${o}`, `knee${s}`, `jab${o}`], step: 0.5, loop: true, ...blow };
 }
+// Somersaults to show off after a blow: over the enemy, or back off its chest.
+MOVES.flipOver = { poses: ['tuck'], jump: 0.62, flip: 1, land: 'landing' };
+MOVES.flipBack = { poses: ['tuck'], jump: 0.5, flip: -1, land: 'landingR' };
 MOVES.split = { poses: ['split'], blow: true };
 MOVES.splitKick = { poses: ['splitKick'], jump: 0.26, beats: 0.8, blow: true };
 for (const name of ['vHands', 'clapUp', 'heart', 'headphones', 'squat', 'kneeKnock', 'powerFists', 'stumble', 'slump', 'peace']) MOVES[name] = { poses: [name] };

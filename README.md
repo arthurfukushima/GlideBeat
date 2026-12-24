@@ -1,6 +1,6 @@
 # GlideBeat
 
-A rhythm fighting game for the browser, played with one thumb or two. Shadow fighters keep coming until the song ends. You fight them directly: touch each one on its beat and she strikes it down.
+A rhythm fighting game for the browser, played with one thumb or two. Shadow fighters keep coming until the song ends. You fight them directly: touch one on its beat and she leaps across the stage at it, already in the blow.
 
 **[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
 
@@ -27,10 +27,11 @@ npm run dev
 
 - You touch the lower 60% of the screen. The number on an enemy is its turn.
 - **Every enemy you miss is a hit you take.** A miss costs 11% HP on Normal and 12% on Hard. Perfect wins back 3% and Great 1.8%.
+- She never walks up to an enemy by herself: the touch launches her. Near ones get punches, far ones flying kicks, slides and dives. With time to spare she adds a somersault.
 - With no HP left you are knocked out and the song ends. That can't happen on Easy, and Settings has a no-fail option.
 - Timing: Perfect within 55 ms, Great within 100 ms, Good within 150 ms.
 - Swiping a gold enemy the wrong way, or not at all, still counts as Good.
-- Accurate hits fill the Fever bar. Fever lasts 10 seconds and doubles the score.
+- Accurate hits fill the Fever bar. Fever lasts 10 seconds, doubles the score and makes every blow a flying one.
 - On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
 
 ### Two hands
@@ -78,8 +79,10 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 ## Change the fight
 
 - HP lost and won back: `HURT` and `HEAL` in `src/game/scoring.ts`.
-- Which blow answers which note: `src/fight/strikes.ts`.
-- Where enemies come from, where she stands and how they fly off: `src/fight/floor.ts`.
+- Which blow answers which note, by distance (`NEAR` and `LONG`, in metres): `src/fight/strikes.ts`.
+- How fast she crosses the stage (`leap`) and when she somersaults (`plan`): `src/fight/brawl.ts`.
+- Where enemies come from, where she lands and how they fly off: `src/fight/floor.ts`.
+- Trails of light behind her: `src/stage/trail.ts`.
 - The camera: `src/fight/overhead.ts`. The stage and the rules share it, so an enemy is always exactly where it is touched. The touched part of the screen is set in `src/game/layout.ts`.
 - How enemies look: `src/fight/shadows.ts`. They stay dark until their turn is near (`heat` in `src/fight/brawl.ts`).
 - How targets look: `src/game/playfield.ts`. During play the stage turns down its light and colour (`quiet` in `src/stage/shaders.ts`), so that only targets are bright.

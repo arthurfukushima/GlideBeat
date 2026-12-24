@@ -10,7 +10,7 @@ import { BODIES, Brawl, type Foe, type Hero, type Spot } from '../src/fight/braw
 import { figure } from '../src/fight/figure.ts';
 import { Floor } from '../src/fight/floor.ts';
 import { FOV, LOOK, overhead, TOUCH_Y } from '../src/fight/overhead.ts';
-import { blowOf, FINISHERS, planStrikes } from '../src/fight/strikes.ts';
+import { blowOf, FINISHERS, planStrikes, strikeFor } from '../src/fight/strikes.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
 import { makeLayout, toPx } from '../src/game/layout.ts';
 import { type GameEvent, GameLogic } from '../src/game/logic.ts';
@@ -20,29 +20,61 @@ import { ALL_SONGS } from '../src/songs/index.ts';
 const note = (o: Partial<ChartNote> = {}): ChartNote => ({ type: 'tap', t: 2, end: 2, x: 0.5, y: 0.5, num: 1, color: 0, move: '', ...o });
 const chart = (notes: ChartNote[], hands: Hands = 1): Chart => ({ song: 'test', difficulty: 'normal', bpm: 120, approach: 1, notes, ...(hands === 2 ? { hands } : {}) });
 
-/** A fight without a screen. The hero goes where she is told at once. */
+const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
+
+/** A fight without a screen. The hero moves the way the real one does. */
 function arena(c: Chart, { mirror = false, hands = 1 as Hands } = {}) {
   const layout = makeLayout(360, 640, mirror, 0, hands);
   const events: GameEvent[] = [];
   const at: Spot = { x: 0, z: 0 };
+  const place: Spot = { x: 0, z: 0 };
+  const leaps: { from: Spot; to: Spot; t: number; seconds: number }[] = [];
   const blows: string[] = [];
-  const seen = { impacts: 0, hurts: 0, foes: new Set<Foe>(), most: 0, flung: 0 };
+  const seen = { impacts: 0, hurts: 0, foes: new Set<Foe>(), most: 0, reach: [] as number[], stunts: [] as { t: number; seconds: number; to: Spot }[] };
   const hero: Hero = {
     position: at,
-    trigger: (m) => void blows.push(m),
+    trigger: (m, o) => {
+      blows.push(m);
+      if (m.startsWith('flip')) seen.stunts.push({ t: o.t, seconds: o.seconds!, to: { ...place } });
+    },
     faceTo: () => {},
-    goTo: (x, z) => void Object.assign(at, { x, z }),
+    goTo: (x, z) => void Object.assign(place, { x, z }),
+    leap: (x, z, t, seconds) => {
+      Object.assign(place, { x, z });
+      leaps.push({ from: { ...at }, to: { x, z }, t, seconds });
+    },
     pulse: () => {},
+  };
+  const walk = (t: number, dt: number) => {
+    const l = leaps.at(-1);
+    const u = l ? (t - l.t) / l.seconds : 1;
+    const k = u < 1 ? 1 - (1 - u) ** 1.35 : 1 - Math.exp(-dt * 18);
+    const from = u < 1 ? l!.from : { ...at };
+    at.x = from.x + (place.x - from.x) * k;
+    at.z = from.z + (place.z - from.z) * k;
   };
   const g: GameLogic = new GameLogic(c, layout, (e) => {
     events.push(e);
     brawl.on(e, { t: g.time, spb: 60 / c.bpm, tier: 0 });
   });
   const floor = new Floor(g);
-  const brawl: Brawl = new Brawl(g, hero, { impact: () => void seen.impacts++, hurt: () => void seen.hurts++, streak: () => {} }, floor);
+  const impact = (x: number, _y: number, z: number) => {
+    seen.impacts++;
+    seen.reach.push(apart(at, { x, z }));
+  };
+  const brawl: Brawl = new Brawl(g, hero, { impact, hurt: () => void seen.hurts++, streak: () => {} }, floor);
+  /** Places she was sent to without a tap: metres to the closest enemy on its way, before and after. */
+  const sent: { from: number; to: number }[] = [];
   const step = (t: number, dt = 1 / 60) => {
     g.update(t);
+    walk(t, dt);
+    const before = { ...place };
+    const stunts = seen.stunts.length;
     brawl.update(t, dt);
+    if (apart(place, before) > 0.02 && stunts === seen.stunts.length && !g.notes.some((l) => l.state === 'active' || l.state === 'armed')) {
+      const near = (p: Spot) => Math.min(...g.notes.filter((l) => l.state === 'idle' && l.n.t - t < 0.9).map((l) => apart(p, floor.spot(l, t))));
+      sent.push({ from: near(at), to: near(place) });
+    }
     const here = brawl.foes.filter((f) => f) as Foe[];
     here.forEach((f) => seen.foes.add(f));
     seen.most = Math.max(seen.most, here.length);
@@ -51,7 +83,7 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands } = {}) {
     for (let t = from; t < to; t += 1 / 60) step(t);
   };
   const foe = (i = 0) => brawl.foes.find((f) => f?.note.index === i) ?? null;
-  return { g, brawl, floor, layout, events, blows, seen, hero, step, run, foe, px: (n: ChartNote) => toPx(layout, n.x, n.y) };
+  return { g, brawl, floor, layout, events, blows, leaps, sent, seen, hero, step, run, foe, px: (n: ChartNote) => toPx(layout, n.x, n.y) };
 }
 
 function play(c: Chart, mode: BotMode, hands: Hands) {
@@ -120,14 +152,18 @@ describe('one enemy', () => {
     expect(a.foe()).toBeNull();
     expect(a.g.board.hp).toBe(1);
   });
-  it('hits the hero when its note is missed, then slips away', () => {
-    const a = arena(chart([note()]));
-    a.run(0, 2.2);
+  it('runs up to the hero and hits her when its note is missed, then slips away', () => {
+    const a = arena(chart([note({ y: 1 })]));
+    a.run(0, 2);
+    expect(apart(a.foe()!, a.hero.position)).toBeGreaterThan(1);
+    a.run(2, 2.4);
     expect(a.foe()!.state).toBe('leaving');
+    expect(apart(a.foe()!, a.hero.position)).toBeLessThan(0.7);
+    expect(a.hero.position).toEqual({ x: 0, z: 0 });
     expect(a.blows).toEqual(['hurtL']);
     expect([a.seen.hurts, a.seen.impacts, a.g.board.kos]).toEqual([1, 0, 0]);
     expect(a.g.board.hp).toBeCloseTo(0.89);
-    a.run(2.2, 3.2);
+    a.run(2.4, 3.2);
     expect(a.foe()).toBeNull();
   });
   it('takes a flurry on a ribbon, then a finisher', () => {
@@ -152,7 +188,7 @@ describe('one enemy', () => {
     a.run(0, 2);
     a.g.down(1, 2, ...a.px(n));
     a.g.up(1, 2.1);
-    a.run(2.1, 4.1);
+    a.run(2.1, 4.3);
     expect(a.foe()!.state).toBe('leaving');
     expect([a.seen.hurts, a.g.board.kos]).toEqual([1, 0]);
   });
@@ -212,6 +248,78 @@ describe('the hero', () => {
     const at = a.floor.post(l, spot, 0.7, { x: 0, z: 0 });
     return { spot, at, fling: a.floor.fling(l, spot, at) };
   };
+  it('waits for the tap, then leaps at the enemy already in the blow', () => {
+    for (const [x, y] of [[0, 0], [1, 0.2], [0.1, 1], [1, 1]]) {
+      const n = note({ x, y });
+      const a = arena(chart([n]));
+      a.run(0, 2);
+      expect(a.hero.position).toEqual({ x: 0, z: 0 });
+      expect(a.blows).toEqual([]);
+      a.g.down(1, 2, ...a.px(n));
+      expect(a.blows).toHaveLength(1);
+      expect(a.leaps).toHaveLength(1);
+      const { seconds } = a.leaps[0];
+      expect(seconds).toBeLessThan(0.15);
+      // The enemy is struck when she gets there, not before.
+      a.run(2 + 1 / 60, 2 + seconds - 0.02);
+      expect(a.seen.impacts).toBe(0);
+      a.run(2 + seconds - 0.02, 2 + seconds + 0.03);
+      expect(a.seen.impacts).toBe(1);
+      expect(a.seen.reach[0]).toBeLessThan(1);
+    }
+  });
+  it('leaves for a gold enemy at the touch, before the swipe', () => {
+    const n = note({ type: 'flick', dir: 0, x: 1, y: 1 });
+    const a = arena(chart([n]));
+    a.run(0, 2);
+    const [x, y] = a.px(n);
+    a.g.down(1, 2, x, y);
+    expect(a.blows).toEqual(['spinKickL']);
+    expect(a.leaps).toHaveLength(1);
+    a.run(2 + 1 / 60, 2.05);
+    a.g.move(1, 2.05, x + a.layout.noteR * 2, y);
+    expect(a.foe()!.state).toBe('flying');
+    // One leap for both, and one blow.
+    expect(a.leaps).toHaveLength(1);
+    expect(a.blows).toEqual(['spinKickL']);
+    a.run(2.05, 2.2);
+    expect(a.seen.impacts).toBe(1);
+    expect(a.seen.reach[0]).toBeLessThan(1);
+  });
+  it('picks a blow that fits the distance', () => {
+    const blow = (away: number, o = {}) => strikeFor('jabL', 3, '', { away, behind: false, fever: false, ...o });
+    expect(blow(0.7)).toBe('jabL');
+    expect(['lungeKick', 'flyingKnee', 'flyingPunch']).toContain(blow(1.4).slice(0, -1));
+    expect(['flyingKick', 'slideKick', 'divePunch']).toContain(blow(2.4).slice(0, -1));
+    expect(['backKick', 'spinKick']).toContain(blow(1.4, { behind: true }).slice(0, -1));
+    expect(blow(0.7, { fever: true })).not.toBe('jabL');
+    for (let i = 0; i < 40; i++) {
+      for (const away of [0.7, 1.4, 2.4]) {
+        const m = strikeFor('crossR', i, 'cross', { away, behind: false, fever: false });
+        expect(m.slice(0, -1)).not.toBe('cross');
+        expect(MOVES[m]?.blow, m).toBe(true);
+        expect(blowOf(m), m).toBeDefined();
+      }
+    }
+  });
+  it('makes room for an enemy that comes up where she stands', () => {
+    const n = [note({ t: 2, end: 2 }), note({ t: 3, end: 3 })];
+    const a = arena(chart(n));
+    const spot = a.floor.spot(a.g.notes[0], 2);
+    a.hero.goTo(spot.x, spot.z);
+    a.run(0, 1.9);
+    expect(apart(a.hero.position, spot)).toBeGreaterThan(0.6);
+    expect(apart(a.hero.position, spot)).toBeLessThan(1);
+  });
+  it('only somersaults when there is time before the next enemy', () => {
+    const stunts = (gap: number) => {
+      const notes = Array.from({ length: 30 }, (_, i) => note({ t: 2 + i * gap, end: 2 + i * gap, x: i % 2, y: (i % 3) / 2 }));
+      return play(chart(notes), 'perfect', 1).seen.stunts;
+    };
+    expect(stunts(0.5)).toHaveLength(0);
+    expect(stunts(1).length).toBeGreaterThan(5);
+    for (const s of stunts(1)) expect((s.t + s.seconds - 2) % 1).toBeLessThan(1);
+  });
   it('stands beside the enemy, not in front of it', () => {
     for (const x of [0, 0.3, 0.7, 1]) {
       const a = arena(chart([note({ x })]));
@@ -303,6 +411,20 @@ describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c) => {
     // Nobody is left behind, and every one of them took a visible blow.
     expect(a.brawl.foes.every((f) => f === null)).toBe(true);
     expect(a.seen.impacts).toBeGreaterThanOrEqual(c.notes.length);
+    // She never walks up to an enemy before the tap. The only thing that moves her is one on her toes.
+    for (const s of a.sent) {
+      expect(s.from).toBeLessThan(0.65);
+      expect(s.to).toBeGreaterThan(0.5);
+      expect(s.to).toBeGreaterThan(s.from);
+    }
+    // Every leap is quick, and with one thumb every blow connects.
+    for (const l of a.leaps) expect(l.seconds).toBeLessThanOrEqual(0.5);
+    if (hands === 1) expect(Math.max(...a.seen.reach)).toBeLessThan(1.05);
+    // Somersaults are over before the next beat.
+    for (const s of a.seen.stunts) {
+      const next = c.notes.find((n) => n.t > s.t);
+      if (next) expect(s.t + s.seconds).toBeLessThan(next.t);
+    }
   });
 });
 

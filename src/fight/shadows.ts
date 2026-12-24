@@ -181,7 +181,7 @@ export class Shadows {
   static sample(): Foe[] {
     return ['guard', 'runA', 'runAR', 'windup', 'windupR', 'cross', 'crossR', 'hurt', 'hurtR', 'flung', 'powerFists'].map((pose, i) => ({
       note: null!, state: 'watching', x: (i - 5) * 0.2, y: 0, z: 0, yaw: 0, tilt: 0, size: 1, tint: 0, pose, blend: 0.1, poses: 0,
-      solid: 1, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null,
+      solid: 1, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null, dash: null, due: 0,
     }));
   }
 

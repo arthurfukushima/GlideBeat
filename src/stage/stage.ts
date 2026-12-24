@@ -13,6 +13,7 @@ import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
 import { Confetti, Impacts, Sparks } from './particles.ts';
 import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shaders.ts';
+import { Trails } from './trail.ts';
 
 type Level = 'high' | 'medium' | 'low';
 /** How the character is framed: from above while playing, or full height behind menus. */
@@ -21,6 +22,7 @@ export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHea
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
 
 const cA = new THREE.Color(), cB = new THREE.Color(), cL = new THREE.Color(), cG = new THREE.Color();
+const cF = new THREE.Color(), cT = new THREE.Color();
 const v = new THREE.Vector3();
 const HIT = ['#4fe6ff', '#ff5fc4', '#ffc44d'];
 
@@ -39,6 +41,7 @@ export class Stage implements Effects {
   private readonly sparks = new Sparks();
   private readonly impacts = new Impacts();
   private readonly shadows = new Shadows();
+  private readonly trails = new Trails();
   /** Enemies to draw. */
   foes: readonly (Foe | null)[] = [];
   private readonly target = { a: new THREE.Color('#58e6ff'), b: new THREE.Color('#ff7ccd'), light: new THREE.Color('#8f9bff'), bg: new THREE.Color('#0b1440'), energy: 0.3 };
@@ -122,7 +125,8 @@ export class Stage implements Effects {
       this.beams.push({ pivot, flare, phase: i * 1.7, base: new THREE.Vector2(rx, rz), amp: i < 4 ? 0.2 : 0.16 });
     });
 
-    scene.add(this.dancer.group, this.dancer.reflection, ...this.dancer.shadowMeshes, this.confettiFx.mesh, this.sparks.points, this.shadows.group, this.impacts.points);
+    scene.add(this.dancer.group, this.dancer.reflection, ...this.dancer.shadowMeshes, this.confettiFx.mesh, this.sparks.points, this.shadows.group, this.impacts.points, this.trails.mesh);
+    this.trails.mesh.renderOrder = 6;
     this.sparks.points.renderOrder = 6;
     this.impacts.points.renderOrder = 7;
   }
@@ -198,6 +202,8 @@ export class Stage implements Effects {
   /** A blow lands on an enemy. */
   impact(x: number, y: number, z: number, power: number, tint: 0 | 1 | 2) {
     this.impacts.burst(x, y, z, power, HIT[tint], this.calm);
+    // Fever: more scraps, in the next colour of the rainbow. No second flash, which would drown the targets.
+    if (this.fever) this.impacts.burst(x, y, z, Math.min(1.7, power * 1.4), cF.setHSL((lights.uTime.value * 0.6) % 1, 1, 0.6), this.calm, false);
   }
 
   /** An enemy's blow lands on the hero. */
@@ -223,6 +229,7 @@ export class Stage implements Effects {
   warm() {
     this.confettiFx.warm();
     this.impacts.burst(0, 1, 0, 1, HIT[0]);
+    this.trails.warm();
     this.foes = Shadows.sample();
     this.renderer.compile(this.scene, this.camera);
   }
@@ -283,6 +290,8 @@ export class Stage implements Effects {
     look.uKey.value.set('#ffffff').lerp(cL, 0.16);
     look.uAmbient.value.copy(cL).lerp(cG, 0.25).multiplyScalar(0.72).addScalar(0.16);
     this.dancer.update(t, beat, dt, energy);
+    if (this.shot === 'play') this.trails.update(dt, lights.uTime.value, this.dancer.body, cT.copy(cL).lerp(cA, 0.5), this.rainbow);
+    else this.trails.mesh.visible = false;
     this.shadows.draw(this.foes, dt);
     this.impacts.update(dt);
     this.confettiFx.update(dt);

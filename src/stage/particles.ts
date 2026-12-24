@@ -198,10 +198,10 @@ export class Impacts {
     this.speed[i] = 1 / seconds;
   }
 
-  burst(x: number, y: number, z: number, power: number, color: THREE.ColorRepresentation, calm = false) {
+  burst(x: number, y: number, z: number, power: number, color: THREE.ColorRepresentation, calm = false, star = true) {
     this.c.set(color);
     const at: [number, number, number] = [x, y, z];
-    this.put(1, at, [0, 0, 0], (calm ? 0.5 : 0.72) * power, 0.16);
+    if (star) this.put(1, at, [0, 0, 0], (calm ? 0.5 : 0.72) * Math.min(1.35, power), 0.16);
     for (let i = 0; i < (calm ? 4 : 11) * power; i++) {
       const a = Math.random() * Math.PI * 2;
       const s = 1.2 + Math.random() * 3.2 * power;
