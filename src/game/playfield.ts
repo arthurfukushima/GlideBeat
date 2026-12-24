@@ -10,6 +10,8 @@ const HUES = { cyan: '#4fe6ff', pink: '#ff5fc4', gold: '#ffc44d', red: '#ff3352'
 /** Behind and around everything that has to be read. */
 const INK = '#05061a';
 type Hue = keyof typeof HUES;
+/** Which of the two main colours a note has: from the map, or in a boss battle by whose turn it is. */
+const shade = (l: LiveNote) => l.hue ?? l.n.color;
 const RAINBOW = ['#ff5f7e', '#ffb14d', '#f7ff6a', '#5dffa0', '#4fd8ff', '#a978ff', '#ff6fd0'];
 export const JUDGE_TEXT: Record<Judge, string> = { perfect: 'PERFECT!', great: 'GREAT!', good: 'GOOD', miss: 'MISS' };
 
@@ -205,7 +207,7 @@ export class Playfield {
 
   private hueOf(l: LiveNote): string {
     if (this.fever > 0.5) return RAINBOW[(l.index + Math.floor(this.time * 4)) % RAINBOW.length];
-    return l.n.type === 'flick' ? HUES.gold : l.n.color ? HUES.pink : HUES.cyan;
+    return l.n.type === 'flick' ? HUES.gold : shade(l) ? HUES.pink : HUES.cyan;
   }
 
   popup(j: Judge, x: number, y: number) {
@@ -408,7 +410,7 @@ export class Playfield {
     const missed = l.state === 'active' && !l.touched;
     const R = this.layout.noteR;
     alpha *= 0.7 + 0.3 * this.turnOf(l, t);
-    let stroke: string | CanvasGradient = l.n.color ? HUES.pink : HUES.cyan;
+    let stroke: string | CanvasGradient = shade(l) ? HUES.pink : HUES.cyan;
     if (missed || (l.state === 'active' && !l.holding)) stroke = HUES.red;
     else if (this.fever > 0.5) {
       const a = toPx(this.layout, l.n.x, l.n.y);
@@ -458,7 +460,7 @@ export class Playfield {
     // Red as soon as nobody holds it: it can still be caught.
     const s = R * 4 * (l.holding ? 0.9 : 1 + Math.sin(this.time * 16) * 0.06);
     g.globalAlpha = 1;
-    g.drawImage(this.notes.get(l.holding ? (l.n.color ? 'pink' : 'cyan') : 'red')!, x - s / 2, y - s / 2, s, s);
+    g.drawImage(this.notes.get(l.holding ? (shade(l) ? 'pink' : 'cyan') : 'red')!, x - s / 2, y - s / 2, s, s);
     // Wide enough to show around a thumb.
     this.halo(x, y, this.layout.hitR * (l.holding ? 1.22 + Math.sin(this.time * 18) * 0.03 : 1), l.holding ? '#fff' : HUES.red, 3, 1);
   }
@@ -510,7 +512,7 @@ export class Playfield {
     // The next one stands out; the ones after it are smaller and wait in the shade.
     scale *= 0.8 + 0.3 * turn;
     alpha *= 0.74 + 0.26 * turn;
-    const hue: Hue = l.judge === 'miss' ? 'red' : n.type === 'flick' ? 'gold' : n.color ? 'pink' : 'cyan';
+    const hue: Hue = l.judge === 'miss' ? 'red' : n.type === 'flick' ? 'gold' : shade(l) ? 'pink' : 'cyan';
     const dist = n.t - t;
     // Gentle bounce on the beat right before it should be hit.
     if (l.state === 'idle' && dist < 0.12 && dist > -0.05) scale *= 1.05;

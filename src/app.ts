@@ -1,7 +1,7 @@
 import type { Difficulty, DuoFile, Hands, SongFile } from './charts/types.ts';
 import { DIFFICULTIES } from './charts/types.ts';
 import { audio } from './core/audio.ts';
-import { persist, recordBest, save, type Settings } from './core/store.ts';
+import { type Mode, persist, recordBest, save, type Settings } from './core/store.ts';
 import type { BotMode } from './game/bot.ts';
 import { makeLayout } from './game/layout.ts';
 import { GameLogic } from './game/logic.ts';
@@ -34,6 +34,9 @@ export class App {
   private song = Math.min(SONGS.length - 1, save.lastSong);
   private diff: Difficulty = save.lastDifficulty;
   private hands: Hands = save.hands;
+  private mode: Mode = save.mode;
+  /** Where the current song is fought: the warm-up is always on the street. */
+  private arena: Mode = save.mode;
   private readonly files = new Map<string, Promise<unknown>>();
   private before: ScreenName = 'title';
   private styleTab = ui.STYLE_TABS[0].id;
@@ -63,12 +66,14 @@ export class App {
     const auto = q.get('auto');
     this.bot = auto === 'perfect' || auto === 'sloppy' || auto === 'none' ? auto : null;
     if (q.has('hands')) this.hands = q.get('hands') === '2' ? 2 : 1;
+    const mode = q.get('mode');
+    if (mode === 'street' || mode === 'boss') this.mode = this.arena = mode;
     this.stage = new Stage(this.stageEl);
     this.stage.dancer.wear(save.style);
     this.field = new Playfield(this.fieldEl);
     this.hud = new Hud($('#hud'));
     this.field.onOrb = (p) => {
-      this.stage.dancer.pulse(0.5 + p * 0.5);
+      if (!this.session?.duel) this.stage.dancer.pulse(0.5 + p * 0.5);
       this.stage.hit(0.2 * p);
     };
     this.applySettings();
@@ -89,7 +94,8 @@ export class App {
     const r = this.frameEl.getBoundingClientRect();
     this.box = { left: r.left, top: r.top };
     const safe = parseFloat(getComputedStyle(this.frameEl).getPropertyValue('--sab')) || 0;
-    const layout = makeLayout(r.width, r.height, save.settings.leftHanded, safe, this.hands);
+    const layout = makeLayout(r.width, r.height, save.settings.leftHanded, safe, this.hands, this.arena);
+    this.stage.split = layout.top / r.height;
     this.frameEl.style.setProperty('--split', `${(layout.top / r.height) * 100}%`);
     this.field.resize(r.width, r.height, layout);
     if (this.session) this.session.logic.layout = layout;
@@ -124,9 +130,9 @@ export class App {
   private show(name: ScreenName) {
     this.screen = name;
     const html: Partial<Record<ScreenName, () => string>> = {
-      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands), first: ui.firstTimeScreen, select: () => ui.selectScreen(this.song, this.diff, this.hands), settings: ui.settingsScreen,
+      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands), first: ui.firstTimeScreen, select: () => ui.selectScreen(this.song, this.diff, this.hands, this.mode), settings: ui.settingsScreen,
       calibrate: ui.calibrateScreen, style: () => ui.styleScreen(this.styleTab), ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
-      fail: () => ui.failScreen(Math.round((this.session?.progress ?? 0) * 100), this.session?.logic.board.kos ?? 0),
+      fail: () => ui.failScreen(Math.round((this.session?.progress ?? 0) * 100), this.session?.logic.board.kos ?? 0, this.session?.duel?.hp),
     };
     const scroll = this.screens.querySelector('.songs')?.scrollTop ?? 0;
     this.screens.innerHTML = html[name]?.() ?? '';
@@ -264,9 +270,12 @@ export class App {
     this.session?.dispose();
     this.session = null;
     this.hud.show(false);
+    this.arena = song.tutorial ? 'street' : this.mode;
+    this.resize();
     this.show('loading');
-    this.screens.innerHTML = ui.loadingScreen(song, song.tutorial ? 'Warm-up' : `${diff[0].toUpperCase() + diff.slice(1)}${this.hands === 2 ? ' · 2 hands' : ''} · ${Math.round(song.bpm)} BPM`);
-    if (this.warmFrames > 0) this.screens.firstElementChild!.classList.add('cover-all');
+    this.screens.innerHTML = ui.loadingScreen(song, song.tutorial ? 'Warm-up' : `${diff[0].toUpperCase() + diff.slice(1)}${this.hands === 2 ? ' · 2 hands' : ''}${this.arena === 'boss' ? ' · Boss' : ''} · ${Math.round(song.bpm)} BPM`);
+    // A boss battle has its own camera, which is not there before the fighters are.
+    if (this.warmFrames > 0 || this.arena === 'boss') this.screens.firstElementChild!.classList.add('cover-all');
     const shown = performance.now();
     try {
       const [file, { charts }, buffer] = await Promise.all([this.file(song.id), this.maps(song.id), audio.load(song.id)]);
@@ -276,7 +285,7 @@ export class App {
       const chart = charts[diff]!;
       this.show('play');
       this.session = new Session({
-        song, file, chart, buffer, stage: this.stage, field: this.field, hud: this.hud, bot: this.bot, from,
+        song, file, chart, buffer, stage: this.stage, field: this.field, hud: this.hud, mode: this.arena, bot: this.bot, from,
         hooks: { onEnd: (s) => this.finished(s), onFail: () => this.failed() },
       });
       this.session.start();
@@ -301,7 +310,8 @@ export class App {
   }
 
   private failed() {
-    this.stage.dancer.freeze('down', this.dancerTime, 0.3);
+    // In a boss battle they both stay where the last blow left them.
+    if (!this.session?.duel) this.stage.dancer.freeze('down', this.dancerTime, 0.3);
     this.show('fail');
   }
 
@@ -314,12 +324,14 @@ export class App {
       return;
     }
     const b = s.logic.board;
-    const best = this.bot ? false : recordBest(s.song.id, s.chart.difficulty, this.hands, { score: b.score, accuracy: b.accuracy, rank: b.rank, fullCombo: b.fullCombo });
+    const boss = s.duel?.hp;
+    const best = this.bot || !s.won ? false : recordBest(s.song.id, s.chart.difficulty, this.hands, s.mode, { score: b.score, accuracy: b.accuracy, rank: b.rank, fullCombo: b.fullCombo });
     this.screen = 'results';
     this.fieldEl.classList.remove('live');
+    this.stage.face(null);
     this.setShot('results');
-    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, b, best);
-    this.stage.dancer.freeze(b.stars >= 1 ? 'victory' : 'peace', this.dancerTime, 0.3);
+    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, b, best, boss);
+    this.stage.dancer.freeze(!s.won ? 'slump' : b.stars >= 1 ? 'victory' : 'peace', this.dancerTime, 0.3);
     if (b.stars >= 2) this.stage.confetti(140, true);
     for (let i = 0; i < b.stars; i++) setTimeout(() => this.screen === 'results' && audio.sfx('star', { rate: 1 + i * 0.12 }), 480 + i * 170);
     const el = $('#final-score');
@@ -512,6 +524,13 @@ export class App {
         this.resize();
         this.show('select');
         break;
+      case 'mode':
+        this.mode = this.arena = el.dataset.m === 'street' ? 'street' : 'boss';
+        save.mode = this.mode;
+        persist();
+        this.resize();
+        this.show('select');
+        break;
       case 'start':
         void this.play(SONGS[this.song], this.diff);
         break;
@@ -574,6 +593,8 @@ export class App {
     if (s && s.state !== 'over') s.frame(dt);
     else if (this.screen === 'loading' && this.warmFrames > 0) this.warmUp();
     else this.field.draw(null, 0, 0, dt, 1);
+    // Behind the fail screen the boss is still there.
+    if (s?.duel && s.state === 'over' && this.screen === 'fail') s.duel.update(0, dt);
 
     let t = this.idleT;
     let beat = (this.idleT * 112) / 60;
@@ -614,7 +635,7 @@ export class App {
     this.field.warm(this.warmGame, frame);
     this.hud.warm(frame);
     if (this.warmFrames > 0) return;
-    this.stage.foes = [];
+    this.stage.warmed();
     this.warmGame = null;
     this.field.reset();
     this.field.draw(null, 0, 0, 0.001, 1);

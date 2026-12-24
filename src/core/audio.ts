@@ -3,7 +3,7 @@
 import { drum, fm, makeBus, SR, type Stereo, synth } from '../music/dsp.ts';
 import { save } from './store.ts';
 
-export type Sfx = 'tap' | 'punch' | 'light' | 'heavy' | 'hurt' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick';
+export type Sfx = 'tap' | 'punch' | 'light' | 'heavy' | 'block' | 'dodge' | 'hurt' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick';
 
 const SFX: Record<Sfx, (b: Stereo) => void> = {
   tap: (b) => { drum(b, 'clap', 0, 0.55); drum(b, 'rim', 0, 0.8); },
@@ -11,6 +11,9 @@ const SFX: Record<Sfx, (b: Stereo) => void> = {
   punch: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'rim', 0, 0.75); drum(b, 'kick', 0, 0.4); },
   light: (b) => { drum(b, 'rim', 0, 0.55); drum(b, 'clap', 0, 0.25); },
   heavy: (b) => { drum(b, 'clap', 0, 0.6); drum(b, 'open', 0, 0.8); drum(b, 'kick', 0, 0.75); },
+  // Forearm against fist: duller than a punch that lands. A dodge is mostly air. Both keep the click.
+  block: (b) => { drum(b, 'rim', 0, 0.85); drum(b, 'tom', 0, 0.5, 45); fm(b, 0, 0.02, 50, 0.7, 0, { ratio: 2.7, index: 1.6, decay: 0.07, gain: 0.3 }); },
+  dodge: (b) => { drum(b, 'rim', 0, 1); drum(b, 'clap', 0, 0.4); drum(b, 'shaker', 0, 1); drum(b, 'open', 0.012, 0.8); },
   hurt: (b) => { drum(b, 'snare', 0, 0.5); synth(b, 0, 0.12, 38, 0.9, 0, { wave: 'square', a: 0.002, d: 0.1, s: 0.2, r: 0.08, cutoff: 480, gain: 0.4 }); },
   ui: (b) => fm(b, 0, 0.02, 81, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.07, gain: 0.3 }),
   back: (b) => fm(b, 0, 0.02, 72, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.08, gain: 0.3 }),

@@ -7,7 +7,7 @@ import { look } from '../dancer/materials.ts';
 import { BODIES, type Foe } from './brawl.ts';
 import { figure, J, JOINTS } from './figure.ts';
 
-const TINTS = ['#4fe6ff', '#ff5fc4', '#ffc44d'].map((c) => new THREE.Color(c));
+export const TINTS = ['#4fe6ff', '#ff5fc4', '#ffc44d'].map((c) => new THREE.Color(c));
 
 const VERT = /* glsl */ `
   attribute vec3 fx;
@@ -26,6 +26,7 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   uniform vec3 uKey;
+  uniform float uHurt;
   varying vec3 vN, vP, vO, vTint, vFx;
   void main() {
     // Enemies form out of, and fall apart into, scraps of shadow.
@@ -44,6 +45,13 @@ const FRAG = /* glsl */ `
       // The closer to the camera, the dimmer the flash of a blow: up there it covers a lot of the screen.
       col = mix(col, mix(vTint, vec3(1.0), 0.25), vFx.y * vFx.y * mix(0.3, 0.75, smoothstep(2.4, 6.0, distance(cameraPosition, vP))));
       col += vTint * 0.45 * step(vFx.x, 0.99) * smoothstep(0.16, 0.0, vFx.x - n);
+      #ifdef CRACKS
+        // Every blow opens him up a little further: thin bright lines that spread from a few places.
+        float web = abs(sin(vO.x * 13.0 + 2.1 * sin(vO.y * 9.0 + 1.0)) + sin(vO.y * 15.0 + 1.9 * sin(vO.z * 11.0 + vO.x * 5.0)));
+        float spread = 0.5 + 0.25 * sin(vO.x * 7.0 + 0.6) * sin(vO.y * 5.0 + 1.3) + 0.25 * sin(vO.z * 6.0 + vO.y * 8.0);
+        float open = smoothstep(0.0, 0.25, uHurt * 1.25 - spread);
+        col += vec3(1.0, 0.62, 0.26) * open * (smoothstep(0.05 + 0.13 * uHurt, 0.0, web) * 1.5 + smoothstep(0.75, 0.0, web) * 0.14);
+      #endif
     #endif
     // Below the floor it is a reflection.
     if (vP.y < 0.0) {
@@ -54,20 +62,25 @@ const FRAG = /* glsl */ `
     #include <colorspace_fragment>
   }`;
 
-const material = (glows = false) => new THREE.ShaderMaterial({
-  vertexShader: VERT, fragmentShader: FRAG, defines: glows ? { GLOW: '' } : {}, uniforms: { uKey: look.uKey },
+/** How badly the boss is hurt, from 0 to 1. */
+export const uHurt = { value: 0 };
+export const material = (kind?: 'GLOW' | 'CRACKS') => new THREE.ShaderMaterial({
+  vertexShader: VERT, fragmentShader: FRAG, defines: kind ? { [kind]: '' } : {}, uniforms: { uKey: look.uKey, uHurt },
   // Reflections are turned inside out, so both sides have to be drawn.
   side: THREE.DoubleSide,
 });
 
+/** What a body part needs to know about whoever it belongs to. */
+export type Lit = Pick<Foe, 'solid' | 'flash' | 'heat' | 'tint'>;
+
 /** One kind of body part, drawn for every enemy at once. */
-class Batch {
+export class Batch {
   readonly mesh: THREE.InstancedMesh;
   private readonly fx: THREE.InstancedBufferAttribute;
   private n = 0;
-  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, perBody: number) {
+  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, perBody: number, bodies = BODIES) {
     // Twice: once for the body and once for its reflection.
-    const max = perBody * BODIES * 2;
+    const max = perBody * bodies * 2;
     this.fx = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3).setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('fx', this.fx);
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
@@ -80,7 +93,7 @@ class Batch {
   begin() {
     this.n = 0;
   }
-  add(m: THREE.Matrix4, f: Foe) {
+  add(m: THREE.Matrix4, f: Lit) {
     for (const mirrored of [false, true]) {
       this.mesh.setMatrixAt(this.n, mirrored ? flat.multiplyMatrices(MIRROR, m) : m);
       this.mesh.setColorAt(this.n, TINTS[f.tint]);
@@ -98,7 +111,7 @@ class Batch {
 }
 
 /** A round bar from y = 0 to 1, given as [height, radius] pairs. */
-const bar = (list: [number, number][], segs = 12) => new THREE.LatheGeometry(list.map(([y, r]) => new THREE.Vector2(r, y)), segs);
+export const bar = (list: [number, number][], segs = 12) => new THREE.LatheGeometry(list.map(([y, r]) => new THREE.Vector2(r, y)), segs);
 
 function headGeometry() {
   // A hooded head with swept-back spikes, so it never looks like the player from behind.
@@ -163,7 +176,7 @@ export class Shadows {
     this.torsos = new Batch(bar([[-0.3, 0], [-0.27, 0.6], [-0.12, 0.84], [0.06, 0.72], [0.2, 0.7], [0.5, 0.9], [0.78, 1.04], [0.92, 0.86], [1, 0.4], [1.12, 0.32], [1.16, 0]], 18), dark, 1);
     this.balls = new Batch(new THREE.SphereGeometry(1, 12, 9), dark, 6);
     this.heads = new Batch(headGeometry(), dark, 1);
-    this.eyes = new Batch(eyesGeometry(), material(true), 1);
+    this.eyes = new Batch(eyesGeometry(), material('GLOW'), 1);
     this.batches = [this.limbs, this.torsos, this.balls, this.heads, this.eyes];
     this.blobs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,

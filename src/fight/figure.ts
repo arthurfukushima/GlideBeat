@@ -2,12 +2,10 @@
 // rebuilding a body like the player's every frame.
 
 import * as THREE from 'three';
-import { BONES, solve } from '../dancer/dancer.ts';
+import { BONES, J, JOINTS, solve } from '../dancer/dancer.ts';
 import { type FootPose, type HandPose, POSES, type V3 } from '../dancer/poses.ts';
 
-/** Where each joint is in a figure. Pairs are left, then right. */
-export const J = { hip: 0, waist: 1, neck: 2, head: 3, face: 4, crown: 5, shoulder: 6, elbow: 8, wrist: 10, leg: 12, knee: 14, ankle: 16, toe: 18 } as const;
-export const JOINTS = 20;
+export { J, JOINTS };
 
 const DEG = Math.PI / 180;
 const ARM = BONES.upper + BONES.fore;

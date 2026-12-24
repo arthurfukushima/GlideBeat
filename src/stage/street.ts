@@ -16,13 +16,17 @@ const LAMP = 6.8;
 /** Half the width of a street that crosses this one. */
 const SIDE = 2.3;
 /** The stretch of road in view: from behind the camera to where it is lost in the haze. */
-const NEAR = 4;
 const LENGTH = 92;
+/** Metres of road behind the middle of the scene: as far as the camera ever is, and a bit. */
+const BEHIND = { play: 4, boss: 14 };
 
 const f = (x: number) => x.toFixed(4);
 
 const COMMON = /* glsl */ `
   uniform float uTravel, uAside;
+  /** The camera: height, distance, sine and cosine of the way it looks down. Then its lens, and where the targets begin. */
+  uniform vec4 uEye;
+  uniform vec2 uLens;
   uniform vec2 uCross;
   uniform sampler2D uNoise;
   /** Smooth random spots, about one per unit. */
@@ -34,9 +38,9 @@ const COMMON = /* glsl */ `
   float edge(float a, float v) { float w = fwidth(v) * 0.7 + 0.0005; return smoothstep(a - w, a + w, v); }
   /** Colour comes alive above the highest target. Below that line the targets have it to themselves. */
   float far() {
-    float dy = vW.y - ${f(HIGH)}, dz = vW.z - ${f(BACK)};
-    float up = (dy * ${f(Math.cos(PITCH))} - dz * ${f(Math.sin(PITCH))}) / max(0.1, -dy * ${f(Math.sin(PITCH))} - dz * ${f(Math.cos(PITCH))});
-    return smoothstep(0.45, 0.37, 0.5 - up / ${f(2 * Math.tan((FOV * Math.PI) / 360))});
+    float dy = vW.y - uEye.x, dz = vW.z - uEye.y;
+    float up = (dy * uEye.w - dz * uEye.z) / max(0.1, -dy * uEye.z - dz * uEye.w);
+    return smoothstep(uLens.y, uLens.y - 0.08, 0.5 - up / uLens.x);
   }
   /** 1 where another street crosses. */
   float crossing(float z) {
@@ -51,7 +55,7 @@ const COMMON = /* glsl */ `
   }
   /** Night air, lit by the city. */
   vec3 haze(vec3 c, float reach) {
-    float d = ${f(BACK)} - vW.z;
+    float d = uEye.y - vW.z;
     vec3 air = uBg * 0.75 + mix(uA, uB, 0.5 + 0.5 * sin(vW.x * 0.2)) * 0.05 + uLight * 0.07;
     return mix(c, air, (1.0 - exp(-max(0.0, d - 9.0) / reach)) * 0.92);
   }
@@ -74,7 +78,7 @@ const ROAD = /* glsl */ `
     float x = vW.x - uAside;
     float ax = abs(x);
     float side = sign(x);
-    float d = ${f(BACK)} - vW.z;
+    float d = uEye.y - vW.z;
     float close = smoothstep(26.0, 8.0, d);
     float open = crossing(z);
     float walk = edge(${f(KERB)}, ax) * (1.0 - open);
@@ -206,7 +210,7 @@ const SIGN = /* glsl */ `
     float on = mix(0.72 + 0.28 * step(fract(uBeat * 0.5 + vId * 0.5), 0.5), 0.9, uCalm);
     vec3 col = uBg * 0.16 + tint * (frame * 0.9 + glyph) * on * (0.8 + 0.4 * uEnergy);
     // Dimmer when it comes by close to the camera, behind the score.
-    float near = smoothstep(17.0, 8.5, ${f(BACK)} - vW.z);
+    float near = smoothstep(17.0, 8.5, uEye.y - vW.z);
     gl_FragColor = vec4(quiet(haze(col, 40.0), (0.5 + 0.5 * far()) * (1.0 - 0.72 * near), 1.0 - 0.45 * near), 1.0);
   }`;
 
@@ -261,19 +265,23 @@ const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 export class Street {
   readonly group = new THREE.Group();
-  private readonly u = { uTravel: { value: 0 }, uAside: { value: 0 }, uCross: { value: new THREE.Vector2(1e4, 1e4) }, uNoise: { value: noiseTexture() } };
+  private readonly u = {
+    uTravel: { value: 0 }, uAside: { value: 0 }, uEye: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector2() },
+    uCross: { value: new THREE.Vector2(1e4, 1e4) }, uNoise: { value: noiseTexture() },
+  };
   private readonly posts: THREE.InstancedMesh;
   private readonly halos: THREE.InstancedMesh;
   private readonly signs: THREE.InstancedMesh;
   private readonly signId: THREE.InstancedBufferAttribute;
   private readonly corners: THREE.InstancedMesh;
   private readonly sky: THREE.Mesh;
+  private readonly long: THREE.Mesh[] = [];
+  private near = BEHIND.play;
   private readonly m = new THREE.Matrix4();
   /** Metres along the road where other streets cross. */
   crossings: readonly number[] = [];
 
   constructor() {
-    const middle = NEAR - LENGTH / 2;
     const add = <T extends THREE.Object3D>(o: T, order = 0) => {
       o.renderOrder = order;
       o.frustumCulled = false;
@@ -281,13 +289,14 @@ export class Street {
       return o;
     };
     this.sky = add(new THREE.Mesh(new THREE.PlaneGeometry(130, 70), glow(SKY, { uniforms: this.u })));
-    this.sky.position.set(0, 24, NEAR - LENGTH);
+    this.sky.position.y = 24;
     const road = add(new THREE.Mesh(new THREE.PlaneGeometry(16, LENGTH).rotateX(-Math.PI / 2), glow(ROAD, { transparent: true, uniforms: this.u })), 1);
-    road.position.z = middle;
+    this.long.push(road);
     for (const s of [-1, 1]) {
       const wall = add(new THREE.Mesh(new THREE.PlaneGeometry(LENGTH, TALL), glow(FACADE, { uniforms: this.u })));
       wall.rotation.y = (-s * Math.PI) / 2;
-      wall.position.set(s * FRONT, TALL / 2, middle);
+      wall.position.set(s * FRONT, TALL / 2, 0);
+      this.long.push(wall);
     }
     const side = new THREE.PlaneGeometry(9, 11).translate(0, 5.5, 0);
     side.setAttribute('aId', new THREE.InstancedBufferAttribute(new Float32Array([0, 1, 2, 3]), 1));
@@ -301,7 +310,22 @@ export class Street {
     this.signId = new THREE.InstancedBufferAttribute(new Float32Array(signs), 1);
     plate.setAttribute('aId', this.signId);
     this.signs = add(new THREE.InstancedMesh(plate, glow(SIGN, { uniforms: this.u }), signs));
+    this.suit('play');
+    this.look(HIGH, BACK, PITCH, FOV, 0.45);
     this.update(0, 0);
+  }
+
+  /** Lays the road out for the camera of a mode. */
+  suit(mode: keyof typeof BEHIND) {
+    this.near = BEHIND[mode];
+    this.sky.position.z = this.near - LENGTH;
+    for (const o of this.long) o.position.z = this.near - LENGTH / 2;
+  }
+
+  /** Tells the paint where the camera is, and how far down the screen (0 to 1) the colour has to end. */
+  look(high: number, back: number, pitch: number, fov: number, line: number) {
+    this.u.uEye.value.set(high, back, Math.sin(pitch), Math.cos(pitch));
+    this.u.uLens.value.set(2 * Math.tan((fov * Math.PI) / 360), line);
   }
 
   /** How far down the street the camera is, in metres, and how far the street has moved to the right of it. */
@@ -310,7 +334,7 @@ export class Street {
     this.u.uAside.value = aside;
     this.group.position.x = aside;
     this.sky.position.x = -aside * 0.9;
-    const near = this.crossings.filter((c) => travel - c < NEAR + SIDE && c - travel < LENGTH);
+    const near = this.crossings.filter((c) => travel - c < this.near + SIDE && c - travel < LENGTH);
     this.u.uCross.value.set(-(near[0] ?? 1e4), -(near[1] ?? near[0] ?? 1e4));
     const open = (z: number) => near.some((c) => Math.abs(z + c) < SIDE + 0.4);
     const { m } = this;
@@ -319,7 +343,7 @@ export class Street {
       const s = i % 2 ? 1 : -1;
       this.corners.setMatrixAt(i, c === undefined ? m.makeScale(0, 0, 0) : m.makeTranslation(s * (FRONT + 4.5), 0, travel - c - SIDE));
     }
-    const last = Math.floor((NEAR - travel) / LAMP);
+    const last = Math.floor((this.near - travel) / LAMP);
     for (let i = 0; i < this.posts.count; i++) {
       const k = last - i;
       const z = k * LAMP;
@@ -328,7 +352,7 @@ export class Street {
       this.posts.setMatrixAt(i, m.makeScale(size, size, size).setPosition(s * (KERB + 0.1), 0, z + travel));
       this.halos.setMatrixAt(i, m.makeScale(size, size, size).setPosition(s * (KERB + 0.02), 3.3, z + travel + 0.05));
     }
-    const first = Math.floor((NEAR - travel) / SHOP);
+    const first = Math.floor((this.near - travel) / SHOP);
     for (let i = 0; i < this.signs.count; i++) {
       const s = i % 2 ? 1 : -1;
       const n = first - (i >> 1);

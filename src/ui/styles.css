@@ -97,6 +97,7 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .r-SS, .r-S { color: var(--gold); } .r-A { color: #7dffb0; } .r-B { color: var(--cyan); } .r-C, .r-D { color: #c3a6ff; }
 .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 16px; background: #0d1136d0; }
 .tabs button { min-height: 44px; border: 0; border-radius: 12px; background: none; color: var(--muted); font-weight: 600; font-size: 16px; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tabs.hands { grid-template-columns: 1fr 1fr; }
 .tabs.hands button { min-height: 40px; }
 .tabs.hands .on { background: var(--cyan); }
@@ -192,6 +193,13 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .hp.low svg { animation: blink 0.5s infinite alternate; }
 .hp.hit { animation: jolt 0.28s; }
 @keyframes jolt { 20% { transform: translateX(-5px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } }
+.boss-hp { position: absolute; top: calc(var(--sat) + 64px); right: 14px; margin: 0; color: #ff8a3c; visibility: hidden; }
+.boss .boss-hp { visibility: visible; }
+.boss-hp > div { width: min(40cqw, 170px); }
+.boss-hp i { transform-origin: right; }
+.boss-hp .lost { background: #ffe9c9; transition: transform 0.4s ease-out; }
+.boss-hp.low { color: #ff4d5e; }
+.boss .kos { display: none; }
 .hud-hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at 50% 60%, transparent 40%, #ff1f4acc 100%); box-shadow: inset 0 0 0 5px #ff3352; }
 .hud-hurt.go { animation: hurt 0.6s both; }
 .hud-hurt.calm.go { animation-name: hurt-calm; }
@@ -204,6 +212,12 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .hud-combo small { font-size: 15px; }
 .hud-combo b { font-size: 31px; will-change: transform; }
 .hud-combo.hot b, .hud-combo.hot small { color: #fff0c4; text-shadow: 0 0 12px #ff7a3c, 0 2px 0 #7a1550, 0 0 3px #7a1550; }
+/* The fight fills the space above the targets, so the combo goes on one line between the two. */
+.boss .hud-combo { bottom: auto; top: calc(var(--split) + 3px); }
+.boss .hud-combo small, .boss .hud-combo b { display: inline-block; }
+.boss .hud-combo small { margin-right: 6px; }
+.boss .hud-combo b { font-size: 24px; }
+.boss.done .hud-combo { opacity: 0; }
 .bump { animation: bump 0.16s; }
 @keyframes bump { 30% { transform: scale(1.24); } }
 .hud-fever { position: absolute; left: 39px; width: min(46cqw, 200px); top: calc(var(--sat) + 29px); height: 6px; border-radius: 3px; overflow: hidden; background: #ffffff1c; }
@@ -213,6 +227,10 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .hud-banner { position: absolute; left: 0; right: 0; top: calc(var(--split) * 0.42); text-align: center; font-size: 46px; font-style: italic; font-weight: 800; opacity: 0; color: #fff; text-shadow: 0 0 18px var(--cyan), 0 3px 0 #11306e; }
 .hud-banner.go { animation: banner 1.15s both; }
 .hud-banner.fever { font-size: 62px; text-shadow: 0 0 22px #ff5a3c, 0 4px 0 #7a1550; color: #ffe9a8; }
+/* Above their heads. Only the knockout gets the middle of the stage. */
+.boss .hud-banner { top: calc(var(--sat) + 88px); font-size: 36px; }
+.boss .hud-banner.fever { font-size: 42px; }
+.boss .hud-banner.ko { top: calc(var(--split) * 0.3); font-size: 84px; }
 @keyframes banner { 0% { opacity: 0; transform: scale(2) skewX(-8deg); } 16% { opacity: 1; transform: scale(1); } 72% { opacity: 1; transform: scale(1.04); } 100% { opacity: 0; transform: scale(1.12); } }
 .hud-count { position: absolute; left: 0; right: 0; top: 64%; text-align: center; font-size: 96px; line-height: 1; font-style: italic; font-weight: 800; opacity: 0; text-shadow: 0 0 26px var(--cyan); }
 .hud-count.go { animation: count 0.62s both; }
@@ -221,6 +239,10 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .hud-caption.on { opacity: 1; }
 .hud-caption b { font-size: 20px; font-style: italic; font-weight: 800; color: var(--gold); }
 .hud-caption span { font-size: 16px; line-height: 1.3; }
+.boss .hud-caption { bottom: calc(100% - var(--split) + 6px); padding: 5px 12px 6px; justify-self: center; }
+.boss .hud-caption b, .boss .hud-caption span { line-height: 1.2; }
+.boss .hud-caption.blue b { color: var(--cyan); }
+.boss .hud-caption.pink b { color: var(--pink); }
 .tutorial .hud-score, .tutorial .hud-combo, .tutorial .hud-fever { visibility: hidden; }
 
 #toast { position: absolute; left: 18px; right: 18px; bottom: calc(var(--sab) + 24px); padding: 12px 16px; text-align: center; border-radius: 14px; background: #3a1236; border: 1.5px solid #ff7da6; opacity: 0; transform: translateY(20px); transition: 0.25s; pointer-events: none; }

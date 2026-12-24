@@ -220,6 +220,12 @@ export class Impacts {
     }
   }
 
+  /** A ring that opens up where a blow is stopped. */
+  ring(x: number, y: number, z: number, size: number, color: THREE.ColorRepresentation) {
+    this.c.set(color);
+    this.put(2, [x, y, z], [0, 0, 0], size, 0.22);
+  }
+
   /** A line of light from one place to another. */
   streak(x: number, z: number, tx: number, tz: number, y: number, color: THREE.ColorRepresentation) {
     this.c.set(color);

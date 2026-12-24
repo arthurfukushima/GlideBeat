@@ -110,7 +110,7 @@ const tmpA = vec(), tmpB = vec(), tmpC = vec(), tmpD = vec();
 const eul = new THREE.Euler(0, 0, 0, 'YXZ');
 const quat = (v: THREE.Vector3, out: THREE.Quaternion) => out.setFromEuler(eul.set(v.x * DEG, v.y * DEG, v.z * DEG));
 
-/** Two-bone inverse kinematics: writes the middle joint and the reachable end point. */
+/** Two-bone inverse kinematics: writes the middle joint and the reachable end point. `from` and `to` must not be the outputs. */
 export function solve(from: THREE.Vector3, to: THREE.Vector3, a: number, b: number, pole: THREE.Vector3, mid: THREE.Vector3, end: THREE.Vector3) {
   tmpA.subVectors(to, from);
   const d = Math.min((a + b) * 0.998, Math.max(Math.abs(a - b) + 0.02, tmpA.length()));
@@ -229,6 +229,17 @@ function bunGeometry(root: string, mid: string) {
   return g;
 }
 
+/** Where each joint is in a list of them. Pairs are left, then right. */
+export const J = { hip: 0, waist: 1, neck: 2, head: 3, face: 4, crown: 5, shoulder: 6, elbow: 8, wrist: 10, leg: 12, knee: 14, ankle: 16, toe: 18 } as const;
+export const JOINTS = 20;
+/** Whoever leads the limbs of a body: given its joints in the scene, moves the ends of arms and legs, then the body. */
+export interface Lead {
+  /** Where the wrist or ankle of a limb (its number in the list) has to go, into `out`. False to leave it alone. */
+  limb(end: number, joints: readonly THREE.Vector3[], out: THREE.Vector3): boolean;
+  /** Metres the whole body has to move for the limbs to arrive, into `out`. */
+  body(joints: readonly THREE.Vector3[], out: THREE.Vector3): boolean;
+}
+
 export interface TriggerOptions {
   judge?: Judge;
   t: number;
@@ -250,6 +261,11 @@ export class Dancer {
   readonly heart = vec();
   /** The chest, hands and feet in the scene, for trails of light. */
   readonly body = [this.heart, vec(), vec(), vec(), vec()] as const;
+  /** Every joint in the scene. Only kept up to date while `rail` is set. */
+  readonly joints = Array.from({ length: JOINTS }, () => vec());
+  /** In a boss battle the fight says exactly where she is: metres, and radians. */
+  rail: { x: number; y: number; z: number; yaw: number; flip: number } | null = null;
+  lead: Lead | null = null;
   private readonly pairs = new Set<[THREE.Mesh, THREE.Mesh]>();
 
   private readonly from = newBody();
@@ -608,10 +624,10 @@ export class Dancer {
   }
 
   /** Hold a pose until the next move. Used by the dev pose sheet, results and fail screens. */
-  freeze(name: string, t: number, dur = 0.25) {
+  freeze(name: string, t: number, dur = 0.25, snap = 1.2) {
     this.move = null;
     this.holdPose = name;
-    this.setPose(name, t, dur, 1.2);
+    this.setPose(name, t, dur, snap);
     const m = POSES[name].mood;
     if (m) this.setMood(m, t, 1e6);
   }
@@ -739,7 +755,8 @@ export class Dancer {
     // Root motion: jumps, spins, slides.
     const air = clamp01((t - this.airT) / this.airDur);
     const arc = air > 0 && air < 1 ? 4 * air * (1 - air) * this.airH : 0;
-    const airY = Math.max(arc, this.airRest * (1 - clamp01((t - this.moveT) / 0.16)));
+    const { rail } = this;
+    const airY = rail ? rail.y : Math.max(arc, this.airRest * (1 - clamp01((t - this.moveT) / 0.16)));
     this.airY = airY;
     if (this.landing && air >= 0.74) {
       this.setPose(this.landing, t, 0.13, 0.3);
@@ -760,11 +777,20 @@ export class Dancer {
       this.rootZ += (this.place.z - this.rootZ) * (1 - Math.exp(-dt * pace));
     }
     // Somersaults turn around the hips, not the feet.
-    const flip = this.flipAngle(t);
+    const flip = rail ? rail.flip : this.flipAngle(t);
+    if (rail) {
+      this.rootX = this.place.x = rail.x;
+      this.rootZ = this.place.z = rail.z;
+      this.turn = this.turned = group.rotation.y = rail.yaw;
+    }
     const yaw = group.rotation.y;
     const back = Math.sin(flip) * HIP_Y;
     group.rotation.x = flip;
     group.position.set(this.rootX - back * Math.sin(yaw), airY + (1 - Math.cos(flip)) * HIP_Y, this.rootZ - back * Math.cos(yaw));
+    if (rail) {
+      group.updateMatrix();
+      inv.copy(group.matrix).invert();
+    }
 
     // Always-on groove: sink on the beat, breathe between.
     const ph = beat - Math.floor(beat);
@@ -822,6 +848,16 @@ export class Dancer {
       cur.elbow[i].lerpVectors(from.elbow[i], tmpC.set(...h.elbow), kc);
       tmpC.addVectors(sh, out);
       solve(sh, tmpC, UPPER, FORE, cur.elbow[i], P.el[i], P.wr[i]);
+      if (rail) {
+        this.locate(J.shoulder + i, sh);
+        this.locate(J.elbow + i, P.el[i]);
+        this.locate(J.wrist + i, P.wr[i]);
+        if (this.lead?.limb(J.wrist + i, this.joints, ledTo)) {
+          solve(sh, ledTo.applyMatrix4(inv), UPPER, FORE, cur.elbow[i], P.el[i], P.wr[i]);
+          this.locate(J.elbow + i, P.el[i]);
+          this.locate(J.wrist + i, P.wr[i]);
+        }
+      }
       this.placeArm(i, side);
     }
 
@@ -831,10 +867,35 @@ export class Dancer {
       const j = P.leg.set(side * 0.082, -0.035, 0).applyQuaternion(qh).add(hip);
       const yaw = cur.foot[i].yaw * DEG;
       solve(j, tmpC.copy(ankles[i]), THIGH, SHIN, tmpD2.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw)), P.knee, P.ankle);
+      if (rail) {
+        this.locate(J.leg + i, j);
+        this.locate(J.knee + i, P.knee);
+        this.locate(J.ankle + i, P.ankle);
+        if (this.lead?.limb(J.ankle + i, this.joints, ledTo)) {
+          solve(j, ledTo.applyMatrix4(inv), THIGH, SHIN, tmpD2.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw)), P.knee, P.ankle);
+          this.shoes[i].position.add(tmpC.subVectors(P.ankle, ankles[i]));
+          ankles[i].copy(P.ankle);
+          this.locate(J.knee + i, P.knee);
+          this.locate(J.ankle + i, P.ankle);
+        }
+        this.locate(J.toe + i, tmpC.set(0, -0.045, 0.13).applyQuaternion(this.shoes[i].quaternion).add(ankles[i]));
+      }
       limbPoints(j, P.knee, P.ankle, pts);
       for (const c of this.legs[i]) tube(c.loft, c.points, c.radii, tmpD2.set(1, 0, 0));
     }
 
+    if (rail) {
+      this.locate(J.hip, hip);
+      this.locate(J.waist, pivot);
+      this.locate(J.neck, neck);
+      this.locate(J.head, headC);
+      this.locate(J.face, tmpC.set(0, 0, 0.2).applyQuaternion(qHead).add(headC));
+      this.locate(J.crown, tmpC.set(0, 0.2, 0).applyQuaternion(qHead).add(headC));
+      if (this.lead?.body(this.joints, ledTo)) {
+        group.position.add(ledTo);
+        for (const q of this.joints) q.add(ledTo);
+      }
+    }
     this.shapeTorso(hip, qh, qc, pivot, neck, headC);
     this.head.position.copy(headC);
     this.head.quaternion.copy(qHead);
@@ -888,6 +949,10 @@ export class Dancer {
       twin.visible = src.visible && src.parent!.visible;
       twin.matrixWorld.multiplyMatrices(MIRROR, src.matrixWorld);
     }
+  }
+
+  private locate(joint: number, at: THREE.Vector3) {
+    this.joints[joint].copy(at).applyMatrix4(this.group.matrix);
   }
 
   private placeFoot(i: 0 | 1, o: Foot, lift: number, ankle: THREE.Vector3) {
@@ -980,5 +1045,6 @@ const P = {
 const pts = Array.from({ length: LIMB }, () => vec());
 const tailPts = Array.from({ length: 9 }, () => vec());
 const wristPts = [vec(), vec(), vec()];
+const ledTo = vec();
 const tmpD2 = vec(), ringP = vec(), rx = vec(), rz = vec();
 const mat = new THREE.Matrix4(), inv = new THREE.Matrix4();

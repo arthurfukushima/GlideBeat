@@ -1,4 +1,5 @@
 import type { Hands } from '../charts/types.ts';
+import type { Mode } from '../core/store.ts';
 
 /** Maps playfield units (0 to 1) to pixels. */
 export interface Layout {
@@ -18,9 +19,9 @@ export interface Layout {
   hands: Hands;
 }
 
-export function makeLayout(width: number, screenH: number, mirror: boolean, safeBottom = 0, hands: Hands = 1): Layout {
-  // The fight fills the screen, and its lower part is within reach of a thumb.
-  const top = Math.round(screenH * 0.4);
+export function makeLayout(width: number, screenH: number, mirror: boolean, safeBottom = 0, hands: Hands = 1, mode: Mode = 'street'): Layout {
+  // The fight fills the screen, and its lower part is within reach of a thumb. A boss battle takes place above the targets.
+  const top = Math.round(screenH * (mode === 'street' ? 0.4 : hands === 2 ? 0.45 : 0.5));
   // Two thumbs share the width, so they get smaller notes and narrower margins.
   const duo = hands === 2;
   const height = screenH - top;

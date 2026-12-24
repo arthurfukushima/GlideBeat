@@ -4,15 +4,18 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { Quality } from '../core/store.ts';
-import { Dancer } from '../dancer/dancer.ts';
+import { Dancer, J } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
 import type { Effects, Foe, Spot } from '../fight/brawl.ts';
+import type { Actor, Duel, Hit } from '../fight/duel.ts';
+import * as ringside from '../fight/ringside.ts';
 import type { Road } from '../fight/road.ts';
 import { Shadows } from '../fight/shadows.ts';
 import { BACK, FOV, HIGH, PITCH } from '../fight/shoulder.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
 import { Confetti, Impacts, Sparks } from './particles.ts';
+import { Spar } from './spar.ts';
 import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shaders.ts';
 import { Street } from './street.ts';
 import { Trails } from './trail.ts';
@@ -69,6 +72,11 @@ export class Stage implements Effects {
   private readonly sparks = new Sparks();
   private readonly impacts = new Impacts();
   private readonly shadows = new Shadows();
+  /** The boss battle, and the camera at its side. */
+  private readonly spar: Spar;
+  private readonly eye = new ringside.Ringside();
+  private duel: Duel | null = null;
+  private readonly focus = { x: 0, z: 0 };
   private readonly trails = new Trails();
   /** Enemies to draw. */
   foes: readonly (Foe | null)[] = [];
@@ -92,12 +100,15 @@ export class Stage implements Effects {
   private glide = false;
   private readonly freq = new Uint8Array(256);
   calm = false;
+  /** How far down the screen the targets begin, from 0 to 1. */
+  split = 0.4;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#05040f');
+    this.spar = new Spar(this.dancer);
     const { scene, hall } = this;
-    scene.add(hall, this.street.group);
+    scene.add(hall, this.spar.giant.group, this.street.group);
     const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, order = 0) => {
       const m = new THREE.Mesh(geo, mat);
       m.renderOrder = order;
@@ -171,6 +182,7 @@ export class Stage implements Effects {
   resize(width: number, height: number) {
     this.width = Math.max(1, Math.round(width));
     this.height = Math.max(1, Math.round(height));
+    this.eye.resize(this.width, this.height, this.split);
     this.rebuild();
   }
 
@@ -188,7 +200,7 @@ export class Stage implements Effects {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
     // Pixels for one metre, a metre away.
-    const metre = (this.height * dpr) / 2 / Math.tan(((this.shot === 'play' ? FOV : LENS) * Math.PI) / 360);
+    const metre = (this.height * dpr) / 2 / Math.tan(((this.shot !== 'play' ? LENS : this.duel ? ringside.FOV : FOV) * Math.PI) / 360);
     this.sparks.scale.value = metre * 0.86;
     this.impacts.scale.value = metre;
     this.composer?.dispose();
@@ -245,6 +257,30 @@ export class Stage implements Effects {
   /** A blow that flies from one fighter to another. */
   streak(from: Spot, to: Spot, tint: 0 | 1 | 2 | 'hurt') {
     this.impacts.streak(from.x, from.z, to.x, to.z, 1.15, tint === 'hurt' ? '#ff2b4e' : HIT[tint]);
+  }
+
+  /** Two fighters and no enemies on the way: the street stands still. Null when it is over. */
+  face(duel: Duel | null) {
+    if (!duel && !this.duel) return;
+    this.duel = duel;
+    this.street.suit(duel ? 'boss' : 'play');
+    this.rebuild();
+    if (!duel) {
+      this.spar.stop();
+      this.street.look(HIGH, BACK, PITCH, FOV, 0.45);
+      return;
+    }
+    this.over = false;
+    this.street.crossings = [];
+    this.eye.resize(this.width, this.height, this.split);
+    this.eye.reset();
+    this.spar.start();
+    this.focus.x = this.focus.z = 0;
+  }
+
+  /** What was measured whenever a blow of the boss battle landed, for tests and tuning. */
+  get touches() {
+    return this.spar.touches;
   }
 
   /** The road of a new song, or null for the stage of the menus. */
@@ -306,7 +342,18 @@ export class Stage implements Effects {
     this.impacts.burst(0, 1, 0, 1, HIT[0]);
     this.trails.warm();
     this.foes = Shadows.sample();
+    const { giant } = this.spar;
+    giant.group.visible = true;
+    const still: Actor = { x: 0.5, y: 0, z: 0, yaw: 0, tilt: 0, pose: 'loom', acts: 0, start: 0, blend: 0.1, snap: 0, swing: null, flash: 0, heat: 1, solid: 1, hurt: 0.5 };
+    giant.update(still, 0.5, 0, 1, 1 / 60);
     this.renderer.compile(this.scene, this.camera);
+  }
+
+  /** Everything has been drawn once: the stage is empty again. */
+  warmed() {
+    this.foes = [];
+    this.spar.giant.group.visible = false;
+    this.spar.giant.reset();
   }
 
   confetti(n: number, rain = false) {
@@ -318,9 +365,10 @@ export class Stage implements Effects {
     this.sparks.fire(seconds);
   }
 
-  /** The fighter's chest in CSS pixels, relative to the stage canvas. */
-  heartOnScreen(): [number, number] {
-    v.copy(this.dancer.heart).project(this.camera);
+  /** The chest of the fighter, or of the boss, in CSS pixels relative to the stage canvas. */
+  heartOnScreen(boss = false): [number, number] {
+    if (boss && this.duel) v.copy(this.spar.giant.joints[J.waist]).lerp(this.spar.giant.joints[J.neck], 0.5).project(this.camera);
+    else v.copy(this.dancer.heart).project(this.camera);
     return [(v.x * 0.5 + 0.5) * this.width, (-v.y * 0.5 + 0.5) * this.height];
   }
 
@@ -368,10 +416,13 @@ export class Stage implements Effects {
     // Whatever doesn't run along with her falls behind.
     const { moved } = this;
     moved.x = 0;
-    moved.z = play ? this.advance(t, dt) : 0;
+    const duel = play ? this.duel : null;
+    moved.z = play && !duel ? this.advance(t, dt) : 0;
+    if (duel) this.settleOn(duel, dt);
     this.dancer.walking = play && this.road ? Math.max(0, this.pace - (this.chase?.falling ?? 0)) : 0;
     look.uShaded.value += ((play && !this.over ? this.chase?.shaded ?? 0 : 0) - look.uShaded.value) * (1 - Math.exp(-dt * 14));
-    this.dancer.update(t, beat, dt, energy);
+    if (duel) this.spar.draw(duel, this.focus.x, this.focus.z, beat, dt, energy, this.contact);
+    else this.dancer.update(t, beat, dt, energy);
     if (play) this.trails.update(dt, lights.uTime.value, this.dancer.body, cT.copy(cL).lerp(cA, 0.5), this.rainbow, moved);
     else this.trails.mesh.visible = false;
     this.shadows.draw(this.foes, dt);
@@ -387,6 +438,34 @@ export class Stage implements Effects {
     else this.renderer.render(this.scene, this.camera);
     this.watch(dt);
   }
+
+  /** The camera stays in the middle of the scene, so the street and everything in the air move the other way. */
+  private settleOn(duel: Duel, dt: number) {
+    const { eye, focus, moved, spar } = this;
+    // With the last target gone, the fight has the whole screen.
+    eye.open = this.over ? 1 : 0;
+    const { x, z } = eye.update(duel.her, duel.him, dt);
+    moved.x = focus.x - x;
+    moved.z = focus.z - z;
+    focus.x = x;
+    focus.z = z;
+    spar.giant.shift(v.set(moved.x, 0, moved.z));
+    this.street.update(-z, -x);
+  }
+
+  /** A blow of the boss battle meets a body, or an arm that stops it. */
+  private readonly contact = (hit: Hit, hers: boolean, at: THREE.Vector3) => {
+    const { x, y, z } = at;
+    const { impacts, calm } = this;
+    if (hit.kind === 'dodge') return;
+    if (hit.kind === 'hurt') this.hurt(x, y, z);
+    else if (hit.kind === 'hit') this.impact(x, y, z, 0.5 + hit.power * 0.8, 0);
+    else {
+      impacts.burst(x, y, z, 0.35 + 0.35 * hit.power, hers ? '#ff9ad8' : '#bff3ff', calm, 0.8);
+      if (!calm) impacts.ring(x, y, z, 0.5 + 0.5 * hit.power, hers ? '#ff9ad8' : '#8fe9ff');
+    }
+    if (hit.power >= 0.75) this.punch = Math.max(this.punch, 1);
+  };
 
   private frame(dt: number, beat: number) {
     this.punch *= Math.exp(-dt * 7);
@@ -425,6 +504,7 @@ export class Stage implements Effects {
   /** Over her shoulder. All of its movement is in the street and in her, so an enemy stays exactly where it is touched. */
   private follow(dt: number) {
     const cam = this.camera;
+    if (this.duel) return this.watchDuel();
     if (this.over) this.wide += (1 - this.wide) * (1 - Math.exp(-dt * 3.2));
     const k = this.wide;
     const { x, z } = this.dancer.position;
@@ -434,6 +514,21 @@ export class Stage implements Effects {
     cam.rotation.set(-mix(PITCH, 0.12, k), 0, 0);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
+  }
+
+  private watchDuel() {
+    const { camera: cam, eye } = this;
+    const { back, pitch } = eye.shot;
+    cam.fov = ringside.FOV;
+    cam.aspect = this.width / this.height;
+    // Heavy blows jolt the camera a little. Never the targets, which are not part of the scene.
+    const jolt = this.calm ? 0 : this.punch * 0.022;
+    const time = lights.uTime.value;
+    cam.position.set(Math.sin(time * 71) * jolt, ringside.HIGH + Math.sin(time * 93 + 1) * jolt, back);
+    cam.rotation.set(-pitch, 0, 0);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    this.street.look(ringside.HIGH, back, pitch, ringside.FOV, eye.line - 0.01);
   }
 
   /** In automatic quality, step down when frames stay slow. */

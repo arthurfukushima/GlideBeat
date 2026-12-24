@@ -12,6 +12,8 @@ export const judgeTiming = (err: number): Judge => {
 
 const VALUE: Record<Judge, number> = { perfect: 300, great: 200, good: 80, miss: 0 };
 const ACC: Record<Judge, number> = { perfect: 1, great: 0.75, good: 0.35, miss: 0 };
+/** Accuracy it takes to beat a boss: a C is enough. */
+export const BEATS_BOSS = 0.6;
 /** Share of the HP bar won back by a hit, and lost to a mistake. */
 const HEAL: Record<Judge, number> = { perfect: 0.03, great: 0.018, good: 0, miss: 0 };
 const HURT: Record<Difficulty, number> = { easy: 0.05, normal: 0.11, hard: 0.12 };
@@ -83,6 +85,11 @@ export class ScoreBoard {
     return null;
   }
 
+  /** Accuracy times the notes judged so far. */
+  get points() {
+    return this.accuracy * this.judged;
+  }
+
   get fullCombo() {
     return this.counts.miss === 0;
   }
@@ -96,4 +103,14 @@ export class ScoreBoard {
   get stars() {
     return { SS: 3, S: 3, A: 2, B: 2, C: 1, D: 0 }[this.rank]!;
   }
+}
+
+/**
+ * Health of a boss, from 1 to 0. It runs out on the very last note for anyone who plays well enough,
+ * and not at all below that. `total` is the number of judgements in the song.
+ */
+export function bossHp(board: ScoreBoard, total: number) {
+  if (!total) return 1;
+  const left = Math.max(1 - board.points / (BEATS_BOSS * total), 1 - board.judged / total);
+  return left < 1e-9 ? 0 : left;
 }

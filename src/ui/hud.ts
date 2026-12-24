@@ -19,6 +19,7 @@ export class Hud {
         </div>
         <button class="icon-btn" data-act="pause" aria-label="Pause">${ICON.pause}</button>
       </div>
+      <div class="hp boss-hp" data-k="bossBox" role="img" aria-label="Health of the boss"><div><i class="lost" data-k="bossLost"></i><i data-k="boss"></i></div>${ICON.boss}</div>
       <div class="hud-hurt" data-k="hurt"></div>
       <div class="hud-combo" data-k="comboBox"><small>COMBO</small><b data-k="combo">0x</b></div>
       <div class="hud-fever" data-k="feverBox"><i data-k="fever"></i><span>FEVER</span></div>
@@ -28,17 +29,25 @@ export class Hud {
     for (const n of el.querySelectorAll<HTMLElement>('[data-k]')) this.q.set(n.dataset.k!, n);
   }
 
-  show(on: boolean, tutorial = false) {
+  show(on: boolean, tutorial = false, boss = false) {
     this.el.hidden = !on;
     this.el.classList.toggle('tutorial', tutorial);
+    this.el.classList.toggle('boss', boss);
+    this.el.classList.remove('done');
     this.shown = 0;
     this.last.clear();
     for (const k of ['banner', 'caption', 'count', 'hurt']) this.q.get(k)!.className = `hud-${k}`;
   }
 
+  /** The fight is over: what is about the targets goes. */
+  close() {
+    this.el.classList.add('done');
+    this.caption('', '');
+  }
+
   /** Runs every overlay animation once, hidden by the loading screen, to avoid a stall mid-song. */
   warm(frame: number) {
-    if (frame === 0) this.show(true);
+    if (frame === 0) this.show(true, false, true);
     const box = this.q.get('comboBox')!;
     box.classList.toggle('on', frame % 12 < 9);
     box.classList.toggle('hot', frame % 8 > 3);
@@ -47,7 +56,7 @@ export class Hud {
     this.q.get('score')!.textContent = (7 ** (frame % 8)).toLocaleString('en-US');
     this.q.get('acc')!.textContent = `${(100 - frame * 1.7).toFixed(1)}%`;
     this.q.get('combo')!.textContent = `${frame * 7}x`;
-    for (const k of ['progress', 'hp', 'hpLost', 'fever']) this.q.get(k)!.style.transform = `scaleX(${Math.min(1, frame / 36).toFixed(3)})`;
+    for (const k of ['progress', 'hp', 'hpLost', 'boss', 'bossLost', 'fever']) this.q.get(k)!.style.transform = `scaleX(${Math.min(1, frame / 36).toFixed(3)})`;
     if (frame % 5 === 0) this.replay('combo', 'bump');
     if (frame === 2) this.banner('READY?');
     if (frame === 6) this.hurt(false);
@@ -90,7 +99,8 @@ export class Hud {
     n.classList.add(cls);
   }
 
-  update(b: ScoreBoard, progress: number, feverOn: boolean) {
+  /** `bossHp` is the health of the boss, if there is one. */
+  update(b: ScoreBoard, progress: number, feverOn: boolean, bossHp?: number) {
     this.shown += (b.score - this.shown) * 0.25;
     if (Math.abs(b.score - this.shown) < 2) this.shown = b.score;
     this.text('score', Math.round(this.shown).toLocaleString('en-US'));
@@ -104,6 +114,11 @@ export class Hud {
     this.bar('hpLost', b.hp);
     this.flag('hpBox', 'low', b.hp < 0.3);
     this.text('kos', String(b.kos));
+    if (bossHp !== undefined) {
+      this.bar('boss', bossHp);
+      this.bar('bossLost', bossHp);
+      this.flag('bossBox', 'low', bossHp < 0.25);
+    }
     this.bar('fever', b.fever);
     this.flag('feverBox', 'on', feverOn);
   }
@@ -122,13 +137,13 @@ export class Hud {
     this.replay('banner', 'go');
   }
 
-  caption(title: string, text: string) {
+  caption(title: string, text: string, kind = '') {
     const key = title + text;
     if (this.last.get('cap') === key) return;
     this.last.set('cap', key);
     const n = this.q.get('caption')!;
     n.innerHTML = title ? `<b>${title}</b><span>${text}</span>` : '';
-    n.classList.toggle('on', !!title);
+    n.className = `hud-caption ${title ? 'on' : ''} ${kind}`;
   }
 
   count(text: string) {

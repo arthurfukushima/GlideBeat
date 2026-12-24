@@ -1,6 +1,7 @@
 // Plays the production build in a real browser.   npm run build && npm run e2e
 //   - every song and difficulty from start to finish with a scripted thumb (real pointer events)
 //   - two-handed maps of a few songs with two scripted thumbs, and genuine touches with two fingers
+//   - boss battles: won, lost on Easy, and lost halfway. Every blow has to touch, and every dodge has to clear
 //   - a run without input, which has to end with the fighter knocked out
 //   - the menus, style screen, pause/resume, settings, calibration and a genuine touch
 // Add words to run only the checks with one of them in the name:   npm run e2e -- duo menus
@@ -46,13 +47,13 @@ const report = (p: Page) => p.evaluate(() => {
   const b = s.logic.board;
   const f = [...app.frameTimes].sort((a, c) => a - c);
   const e = [...s.errors].sort((a, c) => a - c);
-  return { ...b.counts, combo: b.maxCombo, total: s.logic.totalJudgements, acc: b.accuracy, rank: b.rank, score: b.score, kos: b.kos, enemies: s.logic.notes.length, hp: b.hp, crowded: s.brawl.crowded, frame: f[f.length >> 1], worst: s.worstFrame, late: e[e.length >> 1] };
+  return { ...b.counts, combo: b.maxCombo, total: s.logic.totalJudgements, acc: b.accuracy, rank: b.rank, score: b.score, kos: b.kos, enemies: s.logic.notes.length, hp: b.hp, crowded: s.brawl?.crowded ?? 0, boss: s.duel?.hp ?? null, frame: f[f.length >> 1], worst: s.worstFrame, late: e[e.length >> 1] };
 });
 
 async function fullRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1) {
   const song = def.id;
   const name = `${song} ${diff}${hands === 2 ? ' duo' : ''}`;
-  const p = await open(b, name, `?auto=perfect&song=${song}&diff=${diff}&hands=${hands}`);
+  const p = await open(b, name, `?auto=perfect&song=${song}&diff=${diff}&hands=${hands}&mode=street`);
   await p.waitForSelector('.results', { timeout: ((def.bars * 240) / def.bpm + 45) * 1000 });
   const r = await report(p);
   console.log(`${name.padEnd(22)} ${r.rank}  ${r.combo}/${r.total} combo  ${r.perfect}/${r.great}/${r.good}/${r.miss}  ${(r.acc * 100).toFixed(1)}%  ${r.score} pts  hit +${r.late.toFixed(1)} ms  frame ${r.frame.toFixed(1)} ms, worst ${r.worst.toFixed(0)}`);
@@ -62,13 +63,56 @@ async function fullRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1)
 }
 
 async function failRun(b: Browser) {
-  const p = await open(b, 'no input', '?auto=none&song=neon-skyline&diff=normal');
+  const p = await open(b, 'no input', '?auto=none&song=neon-skyline&diff=normal&mode=street');
   await p.waitForSelector('[data-act=retry]', { timeout: 60_000 });
   check((await p.textContent('h2')) === 'Knocked out', 'no input: fail screen missing');
   await p.click('[data-act=quit]');
   await p.waitForSelector('.select');
   console.log('no input               fails and returns to song select');
   await p.context().close();
+}
+
+/** A whole boss battle, with a pause in the middle. He goes down with the last note. */
+async function bossRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1) {
+  const name = `${def.id} ${diff}${hands === 2 ? ' duo' : ''} boss`;
+  const p = await open(b, name, `?auto=perfect&song=${def.id}&diff=${diff}&hands=${hands}&mode=boss`);
+  await p.waitForFunction(() => (window.__gb.app.session?.time ?? -9) > 12, undefined, { timeout: 60_000 });
+  await p.tap('[data-act=pause]');
+  await p.waitForTimeout(400);
+  await p.tap('[data-act=resume]');
+  await p.waitForFunction(() => window.__gb.app.session?.duel?.beaten, undefined, { timeout: ((def.bars * 240) / def.bpm + 45) * 1000 });
+  const early = await p.evaluate(() => !window.__gb.app.session!.logic.finished);
+  await p.waitForSelector('.results');
+  const r = await report(p);
+  const touch = await p.evaluate(() => {
+    const all = window.__gb.app.stage.touches;
+    const met = all.filter((x) => x.kind !== 'dodge').map((x) => Math.abs(x.gap));
+    return { blows: met.length, off: met.filter((x) => x > 0.03).length, worst: Math.max(...met), dodges: all.length - met.length, near: Math.min(9, ...all.filter((x) => x.kind === 'dodge').map((x) => x.gap)) };
+  });
+  console.log(`${name.padEnd(22)} ${r.rank}  ${r.combo}/${r.total} combo  ${touch.blows} blows, furthest from its mark ${(touch.worst * 100).toFixed(1)} cm  ${touch.dodges} dodges, closest ${(touch.near * 100).toFixed(0)} cm  frame ${r.frame.toFixed(1)} ms`);
+  // Pausing lets go of a ribbon, which may cost a note.
+  check(r.miss <= 2 && r.boss === 0 && !early, `${name}: ${r.miss} misses, boss has ${r.boss} left, down before the end: ${early}`);
+  check(touch.off === 0 && touch.near > 0.05, `${name}: ${touch.off} blows off by up to ${(touch.worst * 100).toFixed(1)} cm, closest dodge ${(touch.near * 100).toFixed(1)} cm`);
+  check((await p.textContent('.facts'))!.includes('Boss knocked out'), `${name}: results don't mention the knockout`);
+  await p.context().close();
+}
+
+async function bossLost(b: Browser) {
+  // On Easy nobody is knocked out, but the boss still has to be beaten.
+  const p = await open(b, 'boss lost', '?auto=none&song=neon-skyline&diff=easy&mode=boss&from=66');
+  await p.waitForSelector('.results', { timeout: 60_000 });
+  check((await p.textContent('.badge'))!.includes('BOSS WINS'), 'boss lost: results show a win');
+  await p.tap('[data-act=retry]');
+  await p.waitForFunction(() => window.__gb.app.session?.state === 'play' && window.__gb.app.session.duel?.hp === 1, undefined, { timeout: 30_000 });
+  await p.context().close();
+  const q = await open(b, 'boss lost', '?auto=none&song=neon-skyline&diff=hard&mode=boss');
+  await q.waitForSelector('h2.bad', { timeout: 60_000 });
+  check(await q.evaluate(() => window.__gb.app.session!.duel!.her.pose.startsWith('down')), 'boss lost: she is still standing');
+  await q.tap('[data-act=quit]');
+  await q.waitForSelector('.select');
+  check(Object.keys(await q.evaluate(() => window.__gb.save.best)).length === 0, 'boss lost: saved as a best score');
+  console.log('boss lost              boss wins on Easy, knocks her out on Hard');
+  await q.context().close();
 }
 
 /** Picks two hands in the menu, then plays the first pair of a song with two real fingers at once. */
@@ -78,7 +122,10 @@ async function twoFingers(b: Browser) {
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');
   await p.tap('[data-h="2"]');
-  check(await p.evaluate(() => window.__gb.save.hands === 2 && window.__gb.app.field.layout.hands === 2), 'two fingers: mode was not selected');
+  await p.tap('[data-m=street]');
+  check(await p.evaluate(() => window.__gb.save.mode === 'street'), 'two fingers: street was not selected');
+  await p.tap('[data-m=boss]');
+  check(await p.evaluate(() => window.__gb.save.hands === 2 && window.__gb.save.mode === 'boss' && window.__gb.app.field.layout.hands === 2), 'two fingers: mode was not selected');
   await p.tap('.d-hard');
   await p.tap('[data-act=start]');
   await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 30_000 });
@@ -245,11 +292,14 @@ const guard = async (name: string, job: () => Promise<void>) => {
 const MAX_GAMES = Number(process.env.E2E_GAMES ?? 9);
 // The unit tests play every two-handed map; here the fastest and busiest ones are enough.
 const DUO_SONGS = SONGS.filter((s) => ['hyperglide', 'last-bell', 'neon-skyline'].includes(s.id));
+const BOSSES: [string, string, Hands][] = [['neon-skyline', 'hard', 1], ['hyperglide', 'normal', 1], ['candy-static', 'easy', 1], ['last-bell', 'hard', 2]];
 const queue = [
   () => guard('menus', () => menus(next())),
   () => guard('no input', () => failRun(next())),
   () => guard('two fingers', () => twoFingers(next())),
   () => guard('duo keys', () => duoKeys(next())),
+  () => guard('boss lost', () => bossLost(next())),
+  ...BOSSES.map(([id, d, h]) => () => guard(`${id} ${d}${h === 2 ? ' duo' : ''} boss`, () => bossRun(next(), SONGS.find((s) => s.id === id)!, d, h))),
   ...DUO_SONGS.flatMap((s) => DIFFICULTIES.map((d) => () => guard(`${s.id} ${d} duo`, () => fullRun(next(), s, d, 2)))),
   ...SONGS.flatMap((s) => DIFFICULTIES.map((d) => () => guard(`${s.id} ${d}`, () => fullRun(next(), s, d)))),
 ];
