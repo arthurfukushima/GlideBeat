@@ -192,7 +192,7 @@ export class DancerModel {
     this.dyeHair(hairOf(outfit).colour);
     for (const slot of SLOTS) {
       const { piece, colour } = worn(outfit, slot);
-      for (const p of pieces(slot)) for (const name of p.meshes) for (const o of this.parts.get(name)!) o.visible = p === piece;
+      for (const p of pieces(slot)) for (const name of p.meshes) for (const o of this.parts.get(name)!) o.visible = piece.meshes.includes(name);
       const dye = this.dyes.get(piece.id);
       if (!colour || !dye) continue;
       dye.uMain.value.set(colour.main);

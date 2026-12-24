@@ -75,26 +75,30 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 ## Change the dancer
 
-She is a 3D model, `src/dancer/dancer.glb`, built by a script that follows the drawing in `art/dancer/sheet.jpg`. To rebuild it after a change you need [Blender](https://www.blender.org) 5.3; nothing else depends on it.
+**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, pants and sneakers, each in ten colours; every piece of clothing can come off. The choice is saved on the device.
+
+**In the code:** she is a 3D model, built by a script that follows the drawings in `art/dancer`.
+
+| To change | Edit |
+|---|---|
+| Colours, and which clothes and hairstyles exist | `src/dancer/wardrobe.ts` |
+| How each hairstyle swings | `src/dancer/hair.ts` |
+| Eyes, mouth, expressions (painted while the game runs) | `src/dancer/face.ts` |
+| Shading, outline, stage light on her | `src/dancer/materials.ts` |
+| Poses. Write the left version; the right one is mirrored for you | `src/dancer/poses.ts` |
+| Moves (pose sequences, jumps, spins) | `src/dancer/moves.ts` |
+| Which notes trigger which moves | `src/charts/moveNames.ts`, then `npm run charts` |
+| Her shape, clothes, hair | `art/dancer`, then rebuild |
+
+None of these need [Blender](https://www.blender.org) except the last one, which needs version 5.3:
 
 ```
 blender -b --factory-startup -P art/dancer/build.py     # under a minute, longer the first time
 ```
 
-| File in `art/dancer` | Contents |
-|---|---|
-| `build.py` | Puts everything together, colours, export |
-| `body.py`, `head.py`, `hair.py` | Shapes, measured on the sheet in its own pixels |
-| `ink.py` | Drawn lines, blush, folds and highlights |
-| `rig.py` | Bones, and which bone moves which part of the surface |
-| `shapes.py`, `pack.py` | Geometry helpers and mesh thinning |
+**[docs/dancer.md](docs/dancer.md) is the guide for new clothes, hairstyles and colours.** It has a recipe for each, how to measure a new drawing, the physics settings, tools for checking, and fixes for everything that went wrong so far.
 
-- Face (eyes, mouth, expressions): `src/dancer/face.ts`. It is painted while the game runs, so it needs no rebuild.
-- Shading, outline and stage light on her: `src/dancer/materials.ts`.
-- Poses: `src/dancer/poses.ts`. Write the left version; the right one is mirrored for you.
-- Moves (pose sequences, jumps, spins): `src/dancer/moves.ts`.
-- Which notes trigger which moves: `src/charts/moveNames.ts`, then `npm run charts`.
-- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=point,kick` enlarges some of them, `&yaw=90` turns the camera, `&zoom=5&bone=handL` looks at one part, and `?turnaround` shows her like the sheet does.
+While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=point,kick` enlarges some of them, `&yaw=90` turns the camera, `?dance` shows all hairstyles dancing, `?colours` every hair colour, and `?turnaround` the views of the drawings.
 
 ## Tests
 
@@ -114,7 +118,8 @@ To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`
 | `src/core` | Audio playback, song clock, saved data |
 | `src/music`, `src/songs` | Synth, mixer, compositions |
 | `src/charts` | Beat-map generators and validators, for one thumb and two |
-| `scripts` | Song renderer, recorded-song importer, browser tests |
+| `scripts` | Song renderer, recorded-song importer, browser tests, tools for checking the dancer |
+| `art/dancer` | Drawings of the dancer and the script that builds her model |
 | `music` | Source files of recorded songs, not part of the built game |
 | `src/game` | Rules, scoring, playfield drawing, play session |
 | `src/dancer`, `src/stage` | Character, set, lights, camera |

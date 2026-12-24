@@ -1,0 +1,24 @@
+{
+  "about": "Where the drawings are on each sheet. A drawing point is at: column = at[0] + (x - middle) * scale, row = at[1] + (row - 439) * scale, in pixels of the sheet at the given width. x and row are the units of sheet.jpg; its middles are front 350, side 1290, back 1731, and 439 is her chin. Found with scripts/dancer/fit.ts.",
+  "sheet": {
+    "file": "sheet.jpg", "width": 2576, "scale": 1,
+    "box": { "front": [60, 640], "side": [1120, 1490], "back": [1455, 2015] },
+    "drawings": { "bare": { "page": "wear=none", "rows": [160, 1345], "front": [350, 439], "side": [1290, 439], "back": [1731, 439] } }
+  },
+  "clothes": {
+    "file": "sheet-clothes.jpg", "width": 2576, "scale": 1,
+    "box": { "front": [60, 640], "side": [1120, 1490], "back": [1455, 2015] },
+    "drawings": { "clothes": { "page": "wear=tee,pants,sneakers", "rows": [160, 1345], "front": [350, 439], "side": [1290, 439], "back": [1731, 439] } }
+  },
+  "hair": {
+    "file": "sheet-hair.jpg", "width": 1728, "scale": 1.103, "greyBelow": 440,
+    "box": { "front": [190, 510], "side": [1165, 1485], "back": [1571, 1891] },
+    "drawings": {
+      "ponytail": { "page": "hair=ponytail", "rows": [214, 536], "front": [499.25, 537.5], "side": [930.5, 532.5], "back": [1414.5, 542] },
+      "twintails": { "page": "hair=twintails", "rows": [214, 536], "front": [499.75, 935], "side": [932.5, 930], "back": [1414.5, 939.5] },
+      "bob": { "page": "hair=bob", "rows": [214, 480], "front": [500, 1333.75], "side": [937, 1329], "back": [1414.5, 1338] },
+      "braid": { "page": "hair=braid", "rows": [214, 536], "front": [499.5, 1730.75], "side": [939.5, 1727], "back": [1414.5, 1735] },
+      "halfup": { "page": "hair=halfup", "rows": [214, 522], "front": [500.25, 2133], "side": [938, 2129.5], "back": [1414.5, 2137.5] }
+    }
+  }
+}

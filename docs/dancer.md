@@ -1,0 +1,410 @@
+# Making clothes and hairstyles for the dancer
+
+Everything learned while building the dancer, her first clothes and five hairstyles, so the next ones go faster. Start with the recipe for what you want to add, then read the background it points to.
+
+| I want to add | Go to | Needs Blender |
+|---|---|---|
+| A colour for clothes or hair | [New colour](#new-colour) | No |
+| A piece of clothing | [New piece of clothing](#new-piece-of-clothing) | Yes |
+| A hairstyle | [New hairstyle](#new-hairstyle) | Yes |
+| Something from a new drawing | [New model sheet](#new-model-sheet) first | Yes |
+| Different hair movement | [Physics](#physics) | No |
+
+## How it fits together
+
+```
+art/dancer/sheet*.jpg     the drawings
+        │ measured by hand, in the sheet's own pixels
+art/dancer/*.py           shapes, drawn lines, bones          (Python, runs inside Blender)
+        │ build.py
+src/dancer/dancer.glb     body, face, fringe, all clothes
+src/dancer/hair/*.glb     one file for each hairstyle, with its own bones
+        │ model.ts loads and swaps them
+src/dancer/wardrobe.ts    which pieces, hairstyles and colours exist
+src/dancer/hair.ts        how each hairstyle moves
+```
+
+| File | Contents |
+|---|---|
+| `art/dancer/body.py`, `head.py` | Her body, camisole, shorts, head |
+| `art/dancer/hair.py` | Long hair, fringe, stray lock, and the helpers other hairstyles use |
+| `art/dancer/hairstyles.py` | The other hairstyles |
+| `art/dancer/clothes.py` | T-shirt, pants, sneakers |
+| `art/dancer/ink.py` | Lines, folds and shadows drawn on the surface |
+| `art/dancer/rig.py` | Bones, and which bone moves which point |
+| `art/dancer/shapes.py` | Geometry helpers |
+| `art/dancer/build.py`, `pack.py` | Puts it all together and writes the files |
+| `art/dancer/sheets.json` | Where each drawing is on its sheet, for the checking tools |
+| `src/dancer/materials.ts` | Turns stored tones into colours; shading, outline, stage light |
+| `src/dancer/strand.ts`, `dancer.ts` | Hair simulation, and what hair bumps into |
+| `scripts/dancer/` | Tools to measure and check, see [Checking](#checking) |
+
+Build, from the repo folder:
+
+```
+blender -b --factory-startup -P art/dancer/build.py                         # everything, under a minute
+blender -b --factory-startup -P art/dancer/build.py -- --only bob,braid     # only these hairstyles, seconds
+```
+
+- On Windows, Blender is usually `"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"`.
+- Add `--save` after `--` to keep `.blend` files to look at.
+- Blended surfaces are cached in `art/dancer/__pycache__`, each until its own shape changes. A changed body or head takes longer.
+- **Read the log.** It lists triangles for each mesh, every drawn line that found no surface (`left out`), and places where skin comes through clothes.
+
+## Units
+
+One unit is one pixel of `sheet.jpg`, read at a width of 2576 pixels. All tables use sheet positions, so you can check every number against the drawing.
+
+| | Formula |
+|---|---|
+| Sideways | `x = front column − 350`, or `1731 − back column` |
+| Up | `y = 1338 − row` (row 1338 is the floor) |
+| Forward | `z = 1290 − side column` |
+| Metres | units × 1.6 / 1112 (she is 1.6 m tall) |
+
+- Useful rows: top of the hair 226, chin 439, waist about 700, floor 1338.
+- `pt(front column, row, side column)` in `shapes.py` makes a point. In `hairstyles.py` points are `(x, row, side column)`.
+- Positive x is **her left**, on the right in the front view. The side drawing shows her left side.
+- **Bone names are the other way round:** `L` means the left of the front view, so x is negative.
+- Angles on the head: 0° is the front, 180° the back. Positive angles are on the positive x side.
+- `INK = 1.25`: shapes end at the inner edge of the drawn lines, because the game adds the outline outside.
+
+## New model sheet
+
+The more a new sheet looks like `sheet-hair.jpg` or `sheet-clothes.jpg`, the less work it is. Ask for front, side and back, the same pose, the same line thickness, and no other clothes over the part to be modelled.
+
+1. Save it as `art/dancer/sheet-<name>.jpg`.
+2. **Find its scale.** Drawings on a new sheet are rarely the same size (the heads on the hair sheet are 1.103 times as large). Her face doesn't change, so it can be used for matching:
+
+   ```
+   node scripts/dancer/fit.ts art/dancer/sheet-hair.jpg 1728 front 1.1,503,535
+   ```
+
+   The numbers are the width to read the sheet at, the view, and a first guess for scale, middle column and chin row. The guess has to be within about 16 pixels. Do the front first, then side and back with `--keep`, which holds the scale. Each drawing gets its own offsets: rows on one sheet differ by several pixels. A front view reaches about 0.88 (1 is identical). Side and back only reach about 0.5, so check those with the next step.
+3. Add it to `art/dancer/sheets.json`. A sheet with the clothes sheet's layout and size needs scale 1 and the same offsets.
+4. **Measure with the grid.** It is labelled in units, so numbers can go straight into the tables:
+
+   ```
+   node scripts/dancer/grid.ts out.png hair bob side 1200,300,1420,480 --zoom 5
+   ```
+
+   `--model` lays the model over the sheet, which is the quickest way to see where a shape is off.
+
+**Drawings contradict themselves.** An image generator draws each view separately. Follow the two views that agree and write down which one you ignored. So far:
+- Ponytail: the front view shows it blown to one side. It is modelled in the middle.
+- Half-up: the front view shows a bun on top. It is modelled as the small tail of the side and back view.
+- The 3/4 view of the first two sheets has her legs further apart than the front view.
+
+## New colour
+
+Only `src/dancer/wardrobe.ts` changes. The colour appears in the style screen by itself.
+
+- **Clothes:** add a `colour('id', 'Name', '#hex')` to the piece. The shadow and line tones are worked out from it. Give them yourself only if they look wrong.
+- **Hair:** add an entry to `HAIR_COLOURS`. It has nine tones and three for the eyebrows, because hair on the sheet is not three flat tones. Copy the colour nearest in brightness and shift it; keep the steps between the tones.
+
+| Hair tone | Where |
+|---|---|
+| `main`, `end` | The hair, and where it gets darker towards its ends |
+| `low` | Valleys of the waves (long hair only) |
+| `dark` | Shadows with a crisp edge (all other hairstyles) |
+| `under` | Inner side |
+| `line`, `faint` | Drawn strands, strong and weak |
+| `shine`, `ink` | Band of light, outline |
+| `brow` | Eyebrow hairs, the line below, the line on top |
+
+Rules:
+- Ids are stored in saved games. Never rename or reuse one.
+- Very dark colours need a lighter shadow step than you would expect, or the folds disappear.
+- Look at it: `/dev-poses.html?colours` for hair, `?colours=tee` for a piece, both also with `&fever`.
+- Hair ties stay brown on purpose, in every colour.
+
+## New piece of clothing
+
+A piece is a **closed solid** that is cut open. That keeps it smooth and lets openings have a real inner side.
+
+### 1. Shape (`clothes.py`)
+
+- Measure half widths in the front view and front and back columns in the side view, row by row, into a table. `slices` turns the table into a shape whose outline in both views is exactly the table's.
+- Sleeves and straps are a `tube` along a line. `join(a, b, k)` melts two shapes together with a seam about `k` wide.
+- The shape returns a distance: negative inside. End with `+ INK`.
+- For each opening write a **cut**: a function that is negative where the cloth stays, such as `neckline`, `tee_hem`, `sleeve_hem`, `cuff`.
+- Things that touch in the drawing, such as sleeve and body below the armpit, need a thin slit, or they melt together. Limit it to the rows where they touch.
+
+### 2. Build (`build.py`)
+
+1. Add the shape to `PARTS`: shape, box around it, whether it is mirrored, triangles, fineness. Mirrored parts only have to be right for x ≤ 0.
+2. Add its mesh and its `_lines` mesh to `NAMES`.
+3. Copy the T-shirt's block in the clothes section:
+   - `opened(...)` makes the cuts, the edge lines and the inner side;
+   - `L[name].add(v, f, PLAIN, weights(v), slope(field, v))` stores it;
+   - `follow(v, f, cut + distance)` with `seam` sews lines along an opening;
+   - `drawn(name, (name,))` adds the folds from `ink.py`.
+4. The order matters: `harden('<piece>')` makes a surface available for lines, so call it before drawing on it.
+
+### 3. Folds (`ink.py`)
+
+`mark(piece, 'lines', view, points, width)` and `mark(piece, 'shades', view, runs)`. Each run of a shade is a smooth curve, and runs meet in corners. Front and back marks are mirrored unless you pass `both=False`. Use few: folds that are fine on paper look messy on a moving body.
+
+### 4. How it moves (`rig.py`)
+
+- Weights are worked out from positions, so cloth and the skin under it move together. Use `upper` for tops, `lower` for legs, `shoe` for shoes, `rigid` for anything stiff.
+- Where one piece hangs over another, it must move like the one below: `like(v, weights)` copies the weights of the nearest points. The shirt's hem does this with the pants.
+- `soften` evens out weights where the body bends sharply, such as the seat in a squat.
+
+### 5. What it hides
+
+Skin under clothes is a mesh of its own (`skin_top`, `skin_bottom`, `skin_shoes`) that is switched off with the piece, so it can't poke through.
+- These are cut to fit the first clothes: T-shirt, long pants, sneakers.
+- A piece that **covers at least as much** can use them as they are.
+- A piece that **shows more skin** (tank top, shorts, sandals) needs a further cut: split the mesh in `split(...)` and list the part that stays visible in the `meshes` of that piece and of `none`. The new mesh also goes into `NAMES`, `BARE` and `MARKS` in `build.py`, and into `LOOKS` in `model.ts`.
+
+### 6. Add it to the game
+
+1. `src/dancer/wardrobe.ts`: a piece with `id`, `name`, `meshes`, `colours`, and for tops `thick`, how far it stands off her back in metres. Her hair rests on it.
+2. `src/dancer/model.ts`: its meshes in `DYED`. `edge` decides how much of it lies in shadow: 0.54 for the light shirt, 0.46 for the pants, 0.4 for the sneakers. Fixed colours, such as soles, go in `LOOKS`.
+3. `npm test` checks that every mesh exists and that she stays small enough.
+
+### Not tried yet
+
+- **Skirts and wide or loose clothes.** They need bones and physics of their own. The hair's `Strand` can do it with `linked` chains in a ring, like the bob, but there are no balls for her thighs yet.
+- **Dresses.** They fill two slots; `wardrobe.ts` only knows top, bottom and shoes.
+- **Hats and hair clips.** They would need a new slot, and a place on each hairstyle.
+- **Many more pieces.** All clothes are in `dancer.glb`, and there is room for about one more, see [Limits](#limits). After that, give pieces their own files, as hairstyles have.
+
+## New hairstyle
+
+The front is the same in every hairstyle: fringe, stray lock and eyebrows are part of her. A hairstyle starts at the temples. It is a function in `hairstyles.py` that fills a `Look`.
+
+The order that worked: hair on the head until all three outlines fit, then tails and locks, then lines and light, then bones, and movement last. Compare after each step.
+
+### 1. Hair on the head
+
+`s.shell(on_head(TABLE), HEM, EDGE, bind, tone)`:
+
+| Part | Meaning |
+|---|---|
+| `TABLE` | Row, half width, front column, back column, column of the widest point. Copy the nearest: `TIGHT` combed back, `BOB`, `SWEPT_L`/`SWEPT_R` when her sides differ, `HALF` over `LOOSE` for two layers |
+| `HEM` | Lower edge: angle and row, from `H.LONG` (behind the ear) to 180 |
+| `EDGE` | Front edge behind the ear, from `behind_ear(table, [(row, side column), …])` |
+| `tone` | Where shadow lies, by angle and row |
+
+`sides(s, shape)` adds slim locks beside the face when the ears show. `nape_hairs(s)` adds loose hairs at the neck.
+
+### 2. Tails and locks
+
+- `s.tail(Loft(marks), bind, tone)` is a bundle along a curve. Each mark is `(x, row, side column, half width sideways, half depth)`. `mirror=True` makes the other side too.
+- `s.lock(edge1, edge2, thickness, direction, bind)` is a pointed lock between two edges. Let its root sink in (`sink`) and its outline fade in (`fade`), or it looks glued on.
+- `s.tie(loft, u, radius)` is a hair tie; `u` runs from 0 to 1 along the tail.
+- **Make locks wide.** One that looks right from the front is a stick from behind.
+- **Braids are leaf shapes** in turns left and right that dive under the next one. Three strands that really twist look wrong at this size.
+- `s.locks` borrows locks from the long hair by name, as the half-up does. `s.closer` moves them towards the middle, by row.
+- A tail takes about 8 to 14 marks. Compare from the side and from behind, not only from the front.
+
+### 3. Lines and light
+
+- `s.stroke(view, points…)` draws on the head, `s.vein(loft, angle, from, to)` along a tail, `s.gleam(…)` a patch of light, `s.hem(…)` an outline where one layer ends on another.
+- `s.shine` is how far round the head the band of light goes, in degrees.
+- Shadows are stored as a field whose edge is at 0.5. Use `shadow(distance, softness)`; don't store half tones.
+
+### 4. Bones and movement
+
+1. In `s.chains`, list the joints of each chain from root to tip as `(x, row, side column)`: 3 for a short end, 5 to 7 for a long tail. Put them inside the hair.
+2. Every part says what it hangs on (`bind`):
+
+   | `bind` | Moves with |
+   |---|---|
+   | `'head'` | The head |
+   | `'side'` | The locks beside the face |
+   | `'long'` | The seven chains of the long hair |
+   | `'ring:bob'` | Seven short chains round the head |
+   | `'chain:<name>'` | One chain |
+
+3. Chains given for positive x that also exist on the other side go into `PAIRS`. They get `L` and `R` at the end by themselves.
+4. In `styled` in `rig.py`: chains that grow out of another chain go into the small table there (`'tuft': 'braid'`). A second bob needs its own shape and rows in the `ring` line.
+5. **No chain name may begin with the name of another** (`pony` and `ponyL` clash). That is why the ponytail's side strands are called `strandL` and `strandR`.
+
+### 5. Add it to the game
+
+1. Add the function to `STYLES` in `hairstyles.py` and build with `--only <id>`.
+2. `src/dancer/hair.ts`: an entry in `HAIR_MOVES` with the same chain names. Next section.
+3. `src/dancer/wardrobe.ts`: an entry in `HAIRSTYLES`, with `shadows: 'crisp'`.
+4. `art/dancer/sheets.json`: its drawing, so `compare.ts` can measure it.
+5. `tests/strand.test.ts`: its main chain in the last test, which makes sure no two hairstyles move alike.
+
+The style screen, saved games, dev pages and the other tests pick it up from there.
+
+## Physics
+
+Each chain is a row of points held together by links. Every point is pulled towards the place it would rest at. All settings are in `src/dancer/hair.ts` and need no rebuild.
+
+| Setting | Effect | Used so far |
+|---|---|---|
+| `pull: [root, tip]` | Stiffness. Low looks heavy and slow, high light and quick | 200–460 at the root, 32–200 at the tip; braid 80, 36 |
+| `drag` | How soon a swing dies down | 3 lively, 7 calm |
+| `hang` | 1 hangs straight down, 0 keeps its angle to the head | 0.7–1; 0–0.3 for ends that grow on another chain |
+| `bend` | How far each link may turn, in radians. Stops crumpling | 0.2 braid, 0.26 front locks, 0.4–0.6 the rest |
+| `swing` | Extra throw when she changes direction | 0.1–0.2 calm, 0.5–1.1 lively |
+| `stretch` | How much longer it gets when thrown | 0.03–0.08, tails only |
+| `linked` | Neighbours drag each other along, so an edge sways as one | 22 bob, 30 long hair |
+| `lies` | At the back: slides along her back when she bends. In front: how much her chest carries it | 1 long, 0.4–0.75 in front |
+| `side` | `'back'` or `'front'` of the shoulders: which way her body and arms push it | |
+| `on` | Grows out of another chain | |
+| `tip` | Length of the end after the last bone, compared with the link before it | 0.3–1.5 |
+
+A swing takes 2π / √pull seconds; for a whole chain it lies between the values for its root and its tip. Songs have 0.35 to 0.65 seconds per beat, so a tail that swings once in two beats looks best.
+
+- `round(name, …)` makes seven chains, one every 30° round the back of the head.
+- `pair(name, uneven, …)` makes left and right differ a little. Without it both swing like one.
+
+**Tune with numbers, then with your eyes:**
+
+```
+node scripts/dancer/swing.ts                                        # all hairstyles
+node scripts/dancer/swing.ts ponytail --try pony '{"drag":5}' '{"pull":[200,40]}'
+```
+
+What the approved "lively" movement measures while she grooves:
+
+| Hair | Length | Tip moves (typical) | One swing |
+|---|---|---|---|
+| Ponytail | 46 cm | 9.5 cm | 0.88 s |
+| Twin tails | 41 cm | 8.3 and 5.4 cm | 0.88 s |
+| Bob | 14 cm | 3.1 cm | 0.35 s |
+| Braid | 22 cm | 4.8 cm | 0.88 s |
+| Half-up tail | 26 cm | 4.7 cm | 0.37 s |
+| Long hair | 38 cm | 3.7 cm | 1.00 s |
+
+A fifth of the length is a good typical movement for tails, a tenth for calm hair. Hair should be in front of her face at most 2% of the time.
+
+**What hair bumps into** is a set of balls in `dancer.ts` (`BACK`, `FRONT`, `placeBalls`): head, back or chest, shoulders, arms. A ball that hair touches at rest doesn't push it, so the modelled shape stays (`fit`).
+
+## Limits
+
+`tests/dancer.test.ts` enforces them:
+- **60,000 triangles** for the heaviest mix. It is at 59,757 now.
+- **2 MB** for `dancer.glb` and one hairstyle. It is at about 1.8 MB, and a top costs about 0.2 MB.
+
+So a new piece is free as long as it stays below the heaviest one in its slot:
+
+| Slot | Triangles, with lines |
+|---|---|
+| Hairstyle | 18,200 |
+| Top | 9,500 |
+| Bottom | 8,100 |
+| Shoes | 8,100 |
+
+To save triangles, start with what nobody sees: hair under the fringe (`front` in `shell`), hidden parts of lower layers (`top`), rings of ties and cords, points along drawn lines (`step`). Compare at 6× zoom before and after.
+
+## Checking
+
+Every tool starts its own server and browser (Microsoft Edge, or `BROWSER_CHANNEL=chrome`). They need `ffmpeg`.
+
+| Tool in `scripts/dancer/` | Answers |
+|---|---|
+| `compare.ts <folder> hair [bob] [--widths]` | How well does the outline match the sheet? Also writes sheet, model and difference next to each other |
+| `shots.ts out.png "<page>"` or `--close 4 "hair=bob\|90"` | What does it look like, whole or close up? |
+| `swing.ts` | How does the hair move? |
+| `same.ts <commit> <folder> "turnaround"` | Did I change something I didn't mean to? |
+| `grid.ts`, `fit.ts` | Where is something on the sheet? |
+
+Test pages, with the dev server running, all under `/dev-poses.html`:
+
+| Page | Shows |
+|---|---|
+| `?` | All poses. `&only=squat,kick`, `&yaw=90`, `&zoom=5&bone=handL` |
+| `?turnaround` | The sheet's views. `&over` lays the sheet over them |
+| `?dance` | All hairstyles dancing. `?dance=spinR,kickL` shows moves as rows of pictures |
+| `?colours` | All colours. `?colours=tee` for one piece |
+
+On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she wears.
+
+### Before calling a piece or hairstyle done
+
+1. **Likeness.** `compare.ts`. Aim for 90% in the views that agree with each other.
+
+   | Now | Front | Side | Back |
+   |---|---|---|---|
+   | Her, without clothes over the camisole and shorts | 96.5% | 91.0% | 95.2% |
+   | T-shirt, pants, sneakers | 96.8% | 91.6% | 95.4% |
+   | Ponytail | 76.8% (sheet contradicts itself) | 88.0% | 90.1% |
+   | Twin tails | 94.5% | 84.5% | 94.1% |
+   | Bob | 94.2% | 90.3% | 95.1% |
+   | Braid | 91.7% | 82.8% | 91.1% |
+   | Half-up | 91.5% | 85.7% | 93.4% |
+
+   Outlines don't see folds, shadows or lines. Always look at the pictures too.
+2. **All 36 poses** from the front, 50° and the back. The hard ones: `squat`, `dropLow`, `floorSlap`, `slump`, `tuckJump`, `archer`, `clapUp`, `runA`.
+3. **The wildest moves** as rows of pictures, for hair: spins, star jump, kick, windmill, floor slap.
+4. **Mixes.** Each piece with everything else off, and hair with and without the shirt.
+5. **All colours**, also with `&fever`.
+6. **Nothing else changed.** `same.ts` with the last approved commit has to say 0.000%.
+7. **In the game**, phone and desktop size: title, style screen, song list, play, Fever, fail, results.
+8. `npx tsc --noEmit`, `npm test`, `npm run build`, `npm run e2e`.
+
+## When something looks wrong
+
+### Shapes and surfaces
+
+| You see | Reason | Do this |
+|---|---|---|
+| Dark triangles on a surface | Thinning folded a triangle over | `untangle` handles it. It damages the shorts' hem, so they are left out |
+| One half is patchy | A shape that only describes the left half was used on the right | Use `both(field)`, which works with −\|x\| |
+| Arms break into shards | Thinning was guided by weights | Plain ratio and a higher triangle count |
+| A hole after cutting | Both copies of a double triangle were removed | Keep one (`thin` does) |
+| Openings show a dark patch from behind | Triangles without outline still show from inside | `inked()` in `model.ts` drops them; give the inner side `ink=0` |
+| Dotted seam above the ear | The hair's back edge starts in front of the ear | `behind_ear` keeps it at `H.LONG` |
+| Tan patches at the temples | Normals of tucked-in hair point down | `crown(v)` as normals |
+
+### Lines and shadows
+
+| You see | Reason | Do this |
+|---|---|---|
+| A line jumps between strands | The ray hit another lock | Lines longer than 18 units per step are dropped; move the points |
+| A line is missing | No surface there; see the log | Loose strands take no lines. Draw on the mane, or use `vein` |
+| Hem or edge line is dashed | Flat lines vanish at a shallow angle | `cord` in the piece's own mesh, with `ink=0` |
+| Holes in a shadow patch | Too few points, or too close to the surface | Smaller `step`, more `lift` |
+| Stray shadow patches on hair | Shadow wedges reach too high | Lower them and draw fine strands instead |
+| Glowing patches on cloth | Stage light catches stretched or hanging surfaces | `materials.ts` already limits it for cloth; check `facing` there |
+
+### Movement
+
+| You see | Reason | Do this |
+|---|---|---|
+| Hem lifts with raised arms | Cloth follows the arm too far down | Limit it by row, as `upper` does for cloth at 540–590 |
+| One layer is pulled out from under another | Different weights in a deep bend | `like`, or let it follow later, as the seat does |
+| Hole at the armpit | Arm and chest weights blend too widely | A sharper divide there, never a softer one |
+| Lower piece comes through the upper | Points sit too close | Same weights where they overlap, or hide the lower one |
+| Hair trembles | Something adds speed | A limit that moves a point must also move its previous position (`old`) |
+| Hair crumples after a big move | Neighbouring chains fly apart | `linked` |
+| Back shows through hair when she bends | The shortest way out of a ball was through her chest | Balls push backwards then, and `lies` |
+| Shirt pokes through the back hair | Balls fit bare skin | `thick` of the piece |
+| Two hairstyles feel the same | Same weight, different shape | The last test in `strand.test.ts` catches it; change `pull` and `drag` |
+
+### Building and testing
+
+| You see | Reason | Do this |
+|---|---|---|
+| `Cannot read properties of undefined` while loading | A mesh has the name of a bone | Rename it, as `headskin` |
+| Export fails for a hairstyle | A mesh hangs on a bone that isn't in the file | `export` adds all used bones; keep that |
+| Face is upside down or has grey rims | Texture settings | `flipY = false`, premultiplied alpha |
+| The game shows the old shape | The build was cut off | Read the log to its end. Give a first build a few minutes |
+| Audio tests time out | The computer is busy | `npx vitest run tests/audio.test.ts --testTimeout=60000` |
+| Outline match is far too low | Neighbouring drawings or a hinted shirt were counted | Narrow `box` and `rows`, or set `greyBelow` in `sheets.json` |
+
+Two more traps in measuring: colours can't tell hair from skin on the sheets, since shadows in blonde hair are nearly skin. And the stray lock on top is left out of the hair numbers (rows start at 214), because it is the same everywhere.
+
+## Decisions so far
+
+- Ready-made colours, about ten for each piece. The first one is always the sheet's.
+- Every piece can come off. Under it she wears the camisole and shorts of the first sheet.
+- Hair colour is one choice for all hairstyles, and the eyebrows follow it.
+- Movement is lively: clear swings on the beat, a bit more than real hair.
+- Long blonde hair, light grey shirt, dark grey pants and brown sneakers are what everyone starts with.
+- Only the hairstyle she wears is downloaded at the start.
+
+## Known small flaws
+
+- Right after a floor slap, long hair folds over itself for a moment. Only visible from behind.
+- In the deepest crouches the shirt's hem cuts slightly into the pants, and there is a faint glow at the hips.
+- At 6× zoom there are tiny dark specks at the heels and rough skin at the armpits.
+- In the fastest swings, tiny brown flecks appear in the hair.

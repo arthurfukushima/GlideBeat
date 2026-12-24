@@ -4,8 +4,8 @@
     blender -b --factory-startup -P art/dancer/build.py -- --only bob,braid          (just these hairstyles)
 
 Shapes come from the model sheets: sheet.jpg for her (body.py, head.py, hair.py), sheet-hair.jpg for the other hairstyles
-(hairstyles.py) and sheet-clothes.jpg for what she can wear (clothes.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in the temp folder, each until
-its own shape changes."""
+(hairstyles.py) and sheet-clothes.jpg for what she can wear (clothes.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in __pycache__, each until its own
+shape changes. How all of this works, step by step: docs/dancer.md."""
 import hashlib
 import inspect
 import os
