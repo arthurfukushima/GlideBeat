@@ -3,6 +3,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { pieces, SLOTS } from '../src/dancer/wardrobe.ts';
 
 const path = fileURLToPath(new URL('../src/dancer/dancer.glb', import.meta.url));
 
@@ -31,8 +32,12 @@ const BONES = [
   ...range(3).map((k) => `ahoge${k}`),
 ];
 
+/** Meshes that always show; the rest belong to a piece in wardrobe.ts. */
+const ALWAYS = ['skin', 'headskin', 'mane', 'locks', 'lines', 'face'];
+
 describe('dancer.glb', () => {
   const g = read();
+  const triangles = (name: string) => g.accessors[g.meshes[g.nodes.find((n) => n.name === name)!.mesh!].primitives[0].indices].count / 3;
 
   it('has every bone the dancer moves', () => {
     const bones = new Set(g.skins[0].joints.map((i) => g.nodes[i].name));
@@ -40,7 +45,7 @@ describe('dancer.glb', () => {
   });
 
   it('has every mesh, bound to the skeleton and with what the shaders read', () => {
-    for (const name of ['skin', 'headskin', 'cloth', 'mane', 'locks', 'lines', 'face']) {
+    for (const name of [...ALWAYS, ...SLOTS.flatMap((s) => pieces(s).flatMap((p) => p.meshes))]) {
       const node = g.nodes.find((n) => n.name === name);
       expect(node?.skin, name).toBe(0);
       const { attributes } = g.meshes[node!.mesh!].primitives[0];
@@ -48,9 +53,10 @@ describe('dancer.glb', () => {
     }
   });
 
-  it('stays small enough for phones', () => {
-    expect(statSync(path).size).toBeLessThan(1.5e6);
-    const triangles = g.meshes.reduce((n, m) => n + g.accessors[m.primitives[0].indices].count / 3, 0);
-    expect(triangles).toBeLessThan(60_000);
+  it('stays small enough for phones, whatever she wears', () => {
+    expect(statSync(path).size).toBeLessThan(2e6);
+    const sum = (names: string[]) => names.reduce((n, name) => n + triangles(name), 0);
+    const heaviest = SLOTS.reduce((n, s) => n + Math.max(...pieces(s).map((p) => sum(p.meshes))), sum(ALWAYS));
+    expect(heaviest).toBeLessThan(60_000);
   });
 });

@@ -17,6 +17,12 @@ export const look = {
   uInk: { value: new THREE.Color('#4d2b20') },
 };
 
+/** The colours of a piece players can dye, shared by all its materials. */
+export interface Dye { uMain: { value: THREE.Color }; uDark: { value: THREE.Color }; uLine: { value: THREE.Color } }
+export const newDye = (): Dye => ({ uMain: { value: new THREE.Color() }, uDark: { value: new THREE.Color() }, uLine: { value: new THREE.Color() } });
+/** Contour of the clothes, darker than hers. */
+const CLOTH_INK = new THREE.Color('#2b1a16');
+
 const SKIN = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
@@ -55,6 +61,9 @@ const VERT = /* glsl */ `
 const FRAG = /* glsl */ `
   uniform vec3 uShade, uRimA, uRimB, uKey;
   uniform float uTime, uEdge, uFlash, uReflect, uRainbow, uStage, uFlat;
+  #ifdef DYED
+    uniform vec3 uMain, uDark, uLine, uInk;
+  #endif
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
@@ -66,12 +75,28 @@ const FRAG = /* glsl */ `
     if (uFlat > 0.5 && uReflect < 0.5 && abs(dot(N, V)) < 0.25) discard;
     // Lit from beside the camera, as every view on the sheet is, in two flat tones.
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), V));
+    #ifdef DYED
+      // The sheet shades the clothes on both sides alike.
+      right *= 0.0;
+    #endif
     vec3 L = normalize(V * 0.85 - right * 0.22 + vec3(0.0, uReflect > 0.5 ? -0.5 : 0.5, 0.0));
     float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, dot(N, L)));
-    vec3 col = vTint * mix(uShade, vec3(1.0), lit) * uKey;
+    #ifdef DYED
+      // The colour channels say what a point is: a line, drawn shadow, contour, or none of these.
+      vec3 col = mix(uMain, uDark, max(vTint.g, 1.0 - lit));
+      col = mix(mix(col, uLine, vTint.r), uInk, vTint.b) * uKey;
+    #else
+      vec3 col = vTint * mix(uShade, vec3(1.0), lit) * uKey;
+    #endif
     float rim = smoothstep(0.62, 0.96, 1.0 - clamp(dot(N, V), 0.0, 1.0)) * (1.0 - uFlat);
     // Skin stretched at a raised arm keeps odd normals; the surface itself tells whether this really is an edge.
-    rim *= 1.0 - smoothstep(0.4, 0.7, abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), V)));
+    float facing = abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), V));
+    #ifdef DYED
+      // Cloth stretches more, and a deep bend brings its undersides up.
+      rim *= 0.75 * (1.0 - smoothstep(0.25, 0.45, facing)) * smoothstep(-0.35, -0.05, N.y);
+    #else
+      rim *= 1.0 - smoothstep(0.4, 0.7, facing);
+    #endif
     vec3 side = mix(mix(uRimA, uRimB, smoothstep(-0.5, 0.5, N.x)), hue(vP.y * 0.8 - uTime * 0.6), uRainbow);
     col += side * rim * uStage * (0.16 + uFlash * 0.7 + uRainbow * 0.3);
     col += side * uFlash * uStage * 0.08;
@@ -90,6 +115,8 @@ export interface ToonOptions {
   edge?: number;
   /** Drawn lines and highlights: one tone, and pulled towards the camera so they never sink into the surface. */
   flat?: boolean;
+  /** Colours for a mesh whose vertex colours say what a point is (see build.py). */
+  dye?: Dye;
 }
 
 /** Two-tone shading for skinned meshes with vertex colours. */
@@ -100,8 +127,10 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
+    defines: o.dye ? { DYED: '' } : {},
     uniforms: {
       ...look,
+      ...(o.dye && { ...o.dye, uInk: { value: CLOTH_INK } }),
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
       uEdge: { value: o.edge ?? 0 },
       uFlat: { value: o.flat ? 1 : 0 },
@@ -110,13 +139,16 @@ export function toon(o: ToonOptions, reflect = false) {
   });
 }
 
+const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && 'uDark' in x;
+
 /** Brown contour drawn by inflating the back faces of a mesh. The colour's fourth channel says how much of it a point gets.
  *  Faces turned further away than `from` (0 edge-on, 1 fully) are no contour but the inner side of cloth or flying hair, and get
- *  the colour `inside`. The rounder and thinner a shape, the further round its contour reaches.
+ *  the colour `inside`, or a dye's shadow. The rounder and thinner a shape, the further round its contour reaches.
+ *  `cloth`: drawn in the darker ink of the clothes.
  *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well. */
-export const outline = (inside: THREE.ColorRepresentation, from: number, hair = false) => new THREE.ShaderMaterial({
+export const outline = (inside: THREE.ColorRepresentation | Dye, from: number, hair = false, cloth = isDye(inside)) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  uniforms: { ...look, uInside: { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
+  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), uInside: isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
   vertexShader: /* glsl */ `
     ${SKIN}
     attribute vec4 color;

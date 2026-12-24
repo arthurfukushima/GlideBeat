@@ -2,8 +2,9 @@
 
     blender -b --factory-startup -P art/dancer/build.py            (add  -- --save  to keep a .blend file to look at)
 
-Shapes come from the model sheet (sheet.jpg): body.py has the body and clothes, head.py the head, hair.py the hair,
-ink.py the drawn lines, rig.py the skeleton. Raw surfaces are cached in the temp folder, each until its own shape changes."""
+Shapes come from the model sheets: sheet.jpg for her (body.py, head.py, hair.py) and sheet-clothes.jpg for what she can
+wear (clothes.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in the temp folder, each until
+its own shape changes."""
 import hashlib
 import inspect
 import os
@@ -21,17 +22,21 @@ import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from mathutils.geometry import delaunay_2d_cdt
 
 import body
+import clothes
 import hair
 import head as skull
 import ink
 import rig
 from pack import pack
-from shapes import FLOOR, MIDDLE, SCALE, SIDE, settle, slope, smooth, spline, surface
+from shapes import FLOOR, MIDDLE, SCALE, SIDE, edges_on, even, outline_distance, settle, slope, smooth, spline, surface, trim
 
 OUT = os.path.join(HERE, '..', '..', 'src', 'dancer', 'dancer.glb')
-COLOURS = {'skin': '#fbe2cc', 'cloth': '#f0e3d0', 'hair': '#f4e5c3', 'hair_under': '#cdb190', 'hair_low': '#e3cba6', 'hair_end': '#e2cfae', 'shine': '#fdf6e2', 'ink': '#4d2b20'}
+COLOURS = {'skin': '#fbe2cc', 'cloth': '#f0e3d0', 'hair': '#f4e5c3', 'hair_under': '#cdb190', 'hair_low': '#e3cba6', 'hair_end': '#e2cfae', 'shine': '#fdf6e2', 'ink': '#4d2b20', 'sole': '#ebe5d9', 'cap': '#e6dfd2', 'lace': '#f6f3ec'}
+# Cloth that players can colour stores what a point is instead of a colour (materials.ts turns it into one).
+PLAIN, STITCH, SHADE, EDGE = np.eye(4, 3, -1)
 t0 = time.time()
 log = lambda *a: print(f'[{time.time() - t0:5.1f}s]', *a, flush=True)
 
@@ -95,15 +100,35 @@ PARTS = {
     'leg': (body.leg, (-118, -3, -66), (-4, FLOOR - 786, 92), False, 3400, 2.0),
     'shorts': (body.shorts, (-122, FLOOR - 862, -80), (0, FLOOR - 686, 84), True, 3200, 2.0),
     'head': (skull.head, (-80, FLOOR - 444, -100), (0, FLOOR - 236, 92), True, 8000, 1.5),
+    'tee': (clothes.tee, (-178, FLOOR - 792, -80), (0, FLOOR - 446, 92), True, 5200, 2.0),
+    'pants': (clothes.pants, (-120, FLOOR - 1296, -80), (0, FLOOR - 694, 84), True, 4600, 2.0),
+    'sneaker': (clothes.upper, (-106, 6, -70), (-26, FLOOR - 1244, 100), False, 1400, 1.5),
+    'sole': (clothes.sole, (-108, -3, -70), (-26, FLOOR - 1304, 102), False, 700, 1.5),
 }
+
+
+def recipe(x, seen):
+    """Everything a shape is made from: its functions and the tables they use, however deep."""
+    if inspect.isfunction(x):
+        if x.__qualname__ in seen or not x.__code__.co_filename.startswith(HERE):
+            return ''
+        seen.add(x.__qualname__)
+        names, codes = [], [x.__code__]
+        while codes:
+            c = codes.pop()
+            names += c.co_names
+            codes += [k for k in c.co_consts if inspect.iscode(k)]
+        spaces = [x.__globals__] + [m for m in map(x.__globals__.get, names) if inspect.ismodule(m) and getattr(m, '__file__', None) and m.__file__.startswith(HERE)]
+        spaces = [s if isinstance(s, dict) else vars(s) for s in spaces]
+        return inspect.getsource(x) + ''.join(n + recipe(s[n], seen) for n in sorted(set(names)) for s in spaces if n in s)
+    return '' if inspect.ismodule(x) or callable(x) else repr(x.tolist() if isinstance(x, np.ndarray) else x)
 
 
 def made(name):
     """One blended surface as a light mesh: points, triangles, normals. Kept until its shape changes."""
     field, lo, hi, both, count, fine = PARTS[name]
-    src = b''.join(open(os.path.join(HERE, f), 'rb').read() for f in ('shapes.py', 'head.py' if name == 'head' else 'body.py'))
-    src += repr(PARTS[name][1:]).encode() + ''.join(map(inspect.getsource, (thin, untangle, made))).encode()
-    path = os.path.join(tempfile.gettempdir(), f'glidebeat-dancer-{name}-{hashlib.md5(src).hexdigest()}.npz')
+    src = repr(PARTS[name][1:]) + ''.join(recipe(x, set()) for x in (field, surface, thin, untangle, made))
+    path = os.path.join(tempfile.gettempdir(), f'glidebeat-dancer-{name}-{hashlib.md5(src.encode()).hexdigest()}.npz')
     if not os.path.exists(path):
         raw = surface(field, lo, hi, fine, both)
         with ONE:   # Blender itself works on one mesh at a time
@@ -185,7 +210,22 @@ mirrored = lambda v, f: (v * [-1, 1, 1], np.asarray(f)[:, ::-1])
 with ThreadPoolExecutor(4) as pool:
     R = dict(zip(PARTS, pool.map(made, PARTS)))
 log('surfaces', {k: len(x[1]) for k, x in R.items()})
-skin, head, cloth, mane, locks, lines, face = (Layer() for _ in range(7))
+# What a piece of clothing hides is a mesh of its own, so the game can switch it off: the skin and marks of the upper body
+# (_top), the legs (_bottom) and the feet (_shoes), and the camisole and shorts she wears without other clothes.
+NAMES = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'headskin', 'cami', 'shorts', 'mane', 'locks', 'lines', 'lines_top', 'lines_bottom', 'lines_shoes',
+         'tee', 'tee_lines', 'pants', 'pants_lines', 'sneakers', 'sneakers_lines', 'soles', 'face')
+L = {name: Layer() for name in NAMES}
+skin, head, mane, locks, lines, face = (L[k] for k in ('skin', 'headskin', 'mane', 'locks', 'lines', 'face'))
+
+
+def split(v, f, parts, *rest, **more):
+    """Adds each triangle to the first layer whose points all pass its test, and what is left to the skin."""
+    left = np.ones(len(f), bool)
+    for name, test in parts.items():
+        on = test[f].all(1) & left
+        L[name].add(v, f[on], *rest, **more)
+        left &= ~on
+    skin.add(v, f[left], *rest, **more)
 
 v, f, n = R['upper']
 # What the camisole hides is left out.
@@ -195,16 +235,20 @@ f = f[~under[f].all(1)]
 c = tint(v, COLOURS['skin'], ink.BLUSH)
 tips = smooth(815, 850, row)[:, None] * .45
 plain = (np.abs(v[:, 0]) < 24) & (row > 484) & (v[:, 2] > 0)   # nothing on the chest needs an outline
-skin.add(v, f, c * (1 - tips) + rgb('#f3b9a2') * tips, rig.upper(v), n, ink=~plain)
+deep = np.maximum(clothes.neckline(v), clothes.sleeve_hem(v))
+out = clothes.tee(np.c_[-np.abs(v[:, 0]), v[:, 1:]]) > -1.2   # would show through the shirt
+shirt = ((clothes.neckline(v) < -4) & (clothes.sleeve_hem(v) < -22) | out & (deep < -2)) & (row < 640)
+split(v, f, {'skin_top': shirt}, c * (1 - tips) + rgb('#f3b9a2') * tips, rig.upper(v), n, ink=~plain)
 
 v, f, n = R['leg']
 f = f[~(v[:, 1] > FLOOR - 840)[f].all(1)]
 toes = (smooth(1300, 1332, FLOOR - v[:, 1]) * smooth(35, 70, v[:, 2]))[:, None] * .4
 c = tint(v, COLOURS['skin'], ink.BLUSH) * (1 - toes) + rgb('#f3b9a2') * toes
 hidden = smooth(856, 862, FLOOR - v[:, 1])
-skin.add(v, f, c, rig.lower(v), n, ink=hidden)
+parts = {'skin_bottom': clothes.cuff(v) < -20, 'skin_shoes': clothes.shoe_opening(v) < -8}
+split(v, f, parts, c, rig.lower(v), n, ink=hidden)
 v, f = mirrored(v, f)
-skin.add(v, f, c, rig.lower(v), n * [-1, 1, 1], ink=hidden)
+split(v, f, parts, c, rig.lower(v), n * [-1, 1, 1], ink=hidden)
 
 v, f, n = R['head']
 # So is the scalp under the hair.
@@ -225,16 +269,15 @@ face.add(v, f, np.ones(3), rig.rigid(v, 'head'), n, uv)
 log('skin', skin.count)
 
 v, f = body.camisole()
-cloth.add(v, f, rgb(COLOURS['cloth']), rig.upper(v, .8), ink=np.arange(len(v)) >= 64 * 3)   # the top edge gets its own line below
+L['cami'].add(v, f, rgb(COLOURS['cloth']), rig.upper(v, .8), ink=np.arange(len(v)) >= 64 * 3)   # the top edge gets its own line below
 for s in (-1, 1):
     v, f = body.strap(s)
     i = np.repeat(np.arange(len(v) // 5), 5)
-    cloth.add(v, f, rgb(COLOURS['cloth']), rig.upper(v, .35), ink=smooth(.5, 2.5, np.minimum(i, i.max() - i)))
+    L['cami'].add(v, f, rgb(COLOURS['cloth']), rig.upper(v, .35), ink=smooth(.5, 2.5, np.minimum(i, i.max() - i)))
 v, f, n = R['shorts']
 n[:, 1] = np.where(v[:, 1] > FLOOR - 836, np.maximum(n[:, 1], -.15), n[:, 1])   # no hard shadow between the legs
 n /= np.linalg.norm(n, axis=1)[:, None]
-cloth.add(v, f, rgb(COLOURS['cloth']), rig.soften(rig.lower(v), f, rig.around_seat(v), 24), n)
-log('cloth', cloth.count)
+L['shorts'].add(v, f, rgb(COLOURS['cloth']), rig.soften(rig.lower(v), f, rig.around_seat(v), 24), n)
 
 
 def ends(v):
@@ -297,23 +340,34 @@ for name, v, f, edge in hair.locks():
 log('hair', mane.count + locks.count)
 
 # ---------------------------------------------------------------- lines on the surface
-solid = []
-for layer in (skin, head, cloth, mane, locks):
-    V, F, N, _, W, _ = layer.done()
-    F = F[np.concatenate(layer.solid)]
-    solid.append((BVHTree.FromPolygons(V.tolist(), F.tolist()), F, N, W, V))
+solid = {}
 
 
-def hit(p, d, on=slice(None)):
-    """First surface met from p along d: position, normal, weights, and the normal of the bare shape."""
+def harden(*names):
+    """From now on drawn lines can lie on these layers."""
+    for name in names:
+        V, F, N, _, W, _ = L[name].done()
+        F = F[np.concatenate(L[name].solid)]
+        solid[name] = (BVHTree.FromPolygons(V.tolist(), F.tolist()), F, N, W, V)
+
+
+BARE = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'headskin', 'cami', 'shorts', 'mane', 'locks')
+harden(*BARE)
+# The layer for lines on each surface: they come off together.
+MARKS = dict.fromkeys(BARE, lines) | {'skin_top': L['lines_top'], 'cami': L['lines_top'], 'skin_bottom': L['lines_bottom'], 'shorts': L['lines_bottom'], 'skin_shoes': L['lines_shoes']}
+
+
+def hit(p, d, on=BARE):
+    """First surface met from p along d: position, normal, weights, the normal of the bare shape, and the layer's name."""
     best = None
-    for tree, F, N, W, V in solid[on]:
+    for name in on:
+        tree, F, N, W, V = solid[name]
         q, _, i, dist = tree.ray_cast(Vector(p), Vector(d))
         if q is not None and (best is None or dist < best[0]):
-            best = (dist, np.array(q), i, F, N, W, V)
+            best = (dist, np.array(q), i, F, N, W, V, name)
     if best is None:
         return None
-    _, q, i, F, N, W, V = best
+    _, q, i, F, N, W, V, name = best
     a, b, c = V[F[i]]
     m = np.stack([b - a, c - a], 1)
     s, t = np.linalg.lstsq(m, q - a, rcond=None)[0]
@@ -322,14 +376,15 @@ def hit(p, d, on=slice(None)):
     n = k @ N[F[i]]
     g = np.cross(b - a, c - a)
     g *= -np.sign(g @ np.asarray(d, float)) / max(np.linalg.norm(g), 1e-9)
-    return q, n / max(np.linalg.norm(n), 1e-9), k @ W[F[i]], g
+    return q, n / max(np.linalg.norm(n), 1e-9), k @ W[F[i]], g, name
 
 
-HEAD = slice(1, 2)
+HEAD = ('headskin',)
+ink_of = lambda colour: rgb(colour) if isinstance(colour, str) else colour
 
 
-def along(points, width, colour, layer, start, direction, taper=.55, n=None, on=slice(None)):
-    """A tapering line laid on the first surface met from each point."""
+def along(points, width, colour, layer, start, direction, taper=.55, n=None, on=BARE, lift=.45):
+    """A tapering line laid on the first surface met from each point. layer can be a choice by the surface's name."""
     pts = np.asarray(points, float)
     n = n or max(5, int(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum() / 5))
     P = spline(pts, n)
@@ -344,15 +399,17 @@ def along(points, width, colour, layer, start, direction, taper=.55, n=None, on=
     side = np.cross(d, nr)
     side /= np.maximum(np.linalg.norm(side, axis=1), 1e-9)[:, None]
     half = (width / 2 * np.sin(np.linspace(.12, np.pi - .12, n)) ** taper)[:, None]
-    q = q + nr * .45
+    q = q + nr * lift
     v = np.concatenate([q - side * half, q + side * half])
     f = np.array([(i, i + 1, n + i + 1, n + i) for i in range(n - 1)])
     fn = np.cross(v[f[0][2]] - v[f[0][0]], v[f[0][3]] - v[f[0][1]])
-    layer.add(v, f if fn @ nr[0] > 0 else f[:, ::-1], rgb(colour), np.r_[w, w], np.tile([h[3] for h in hits], (2, 1)))
+    if isinstance(layer, dict):
+        layer = layer[hits[n // 2][4]]
+    layer.add(v, f if fn @ nr[0] > 0 else f[:, ::-1], ink_of(colour), np.r_[w, w], np.tile([h[3] for h in hits], (2, 1)))
     return True
 
 
-def fill(points, colour, layer, start, direction, on=slice(None), lift=.25):
+def fill(points, colour, layer, start, direction, on=BARE, lift=.25):
     """A flat patch of colour, given by its outline, laid on the surface."""
     P = spline([*points, points[0]], 25)[:-1]
     P = np.r_[P, (P + P.mean(0)) / 2, [P.mean(0)]]
@@ -368,7 +425,7 @@ def fill(points, colour, layer, start, direction, on=slice(None), lift=.25):
     return True
 
 
-def cord(points, weights, r=1.5, closed=False):
+def cord(points, weights, r=1.5, closed=False, layer=lines, colour=COLOURS['ink'], ink=1.0, k=5, solid=True):
     """An ink line with a body, for edges that have to show from every side."""
     p = np.asarray(points, float)
     n = len(p)
@@ -377,7 +434,6 @@ def cord(points, weights, r=1.5, closed=False):
     a = np.cross(d, [0.31, 0.2, 0.93])
     a /= np.maximum(np.linalg.norm(a, axis=1), 1e-9)[:, None]
     b = np.cross(d, a)
-    k = 5
     t = np.arange(k) / k * 2 * np.pi
     size = r * np.ones(n) if closed else r * np.clip(np.sin(np.linspace(.35, np.pi - .35, n)) * 1.8, 0, 1)
     off = a[:, None] * np.cos(t)[None, :, None] + b[:, None] * np.sin(t)[None, :, None]
@@ -387,26 +443,26 @@ def cord(points, weights, r=1.5, closed=False):
     q = v[f[0]]
     if np.cross(q[2] - q[0], q[3] - q[1]) @ off[0, 0] < 0:
         f = f[:, ::-1]
-    lines.add(v, f, rgb(COLOURS['ink']), np.repeat(weights(p), k, 0), off.reshape(-1, 3))
+    layer.add(v, f, ink_of(colour), np.repeat(weights(p), k, 0), off.reshape(-1, 3), ink=ink, solid=solid)
 
 
 deg = np.radians
 for a0, a1 in ((-45, 45), (69, 126), (-126, -69), (138, 222)):
     a = np.linspace(deg(a0), deg(a1), 30)
-    cord(body.cami_ring(body.cami_top(a) + .5, a, .2), lambda p: rig.upper(p, .8))
+    cord(body.cami_ring(body.cami_top(a) + .5, a, .2), lambda p: rig.upper(p, .8), layer=L['lines_top'])
 a = np.linspace(0, 2 * np.pi, 64, endpoint=False)
-cord(body.cami_ring(body.cami_bottom(a) - .2, a, .2), lambda p: rig.upper(p, .8), closed=True)
+cord(body.cami_ring(body.cami_bottom(a) - .2, a, .2), lambda p: rig.upper(p, .8), closed=True, layer=L['lines_top'])
 for s in (-1, 1):
     v, _ = body.strap(s)
     for j in (0, 2):
-        cord(v.reshape(-1, 5, 3)[1:-1, j], lambda p: rig.upper(p, .35), 1.4)
+        cord(v.reshape(-1, 5, 3)[1:-1, j], lambda p: rig.upper(p, .35), 1.4, layer=L['lines_top'])
 a = np.linspace(0, 2 * np.pi, 40, endpoint=False)
 row = np.full(40, 848.0)
 for _ in range(4):
     p = body.ring(body.SHORT_LEG, row, a, -body.INK, 2.1)
     row = 850 - ((p[:, 0] + 60) / 54) ** 2 * 6 - .6
-cord(p, rig.lower, closed=True)
-cord(p * [-1, 1, 1], rig.lower, closed=True)
+cord(p, rig.lower, closed=True, layer=L['lines_bottom'])
+cord(p * [-1, 1, 1], rig.lower, closed=True, layer=L['lines_bottom'])
 
 # The chin's shadow on the neck: a crisp patch in the skin's own shadow tone.
 a, k = np.radians(np.linspace(-100, 100, 21)), np.linspace(0, 1, 6)
@@ -423,7 +479,7 @@ VIEWS = {
 }
 lost = [('ear', pts[0]) for pts, c in ink.EAR_FILLS for start, d in VIEWS['side'] if not fill(pts, c, lines, start, d, HEAD)]
 lost += [('ear', pts[0]) for pts, w, c in ink.EAR_LINES for start, d in VIEWS['side'] if not along(pts, w, c, lines, start, d, on=HEAD)]
-lost += [(view, pts[0]) for view, pts, w, c in ink.STROKES for start, d in VIEWS[view] if not along(pts, w, c, lines, start, d)]
+lost += [(view, pts[0]) for view, pts, w, c in ink.STROKES for start, d in VIEWS[view] if not along(pts, w, c, MARKS, start, d)]
 log('lines', lines.count, 'left out', lost)
 for view, pts, w in ink.WAVE_SHINE:
     for q in ([pts, ink.flip(pts)] if view == 'front' else [pts]):
@@ -448,6 +504,211 @@ for x, top, bot in ink.shine():
     fn = np.cross(v[f[3][2]] - v[f[3][0]], v[f[3][3]] - v[f[3][1]])
     lines.add(v, f if fn @ nr[3] > 0 else f[:, ::-1], rgb(COLOURS['shine']), np.array([h[2] for h in hits]), np.array([h[3] for h in hits]))
 
+# ---------------------------------------------------------------- clothes
+
+both = lambda field: lambda q: field(np.c_[-np.abs(q[:, 0]), q[:, 1:]])
+shift = lambda field, by: lambda q: field(q) + by
+
+
+def seam(p, width, tone, layer, field, weights, gaps=(), closed=False):
+    """A flat line along points on a surface. gaps: stretches left out, as shares of its length."""
+    p = settle(field, even(p, 5))
+    n, d = slope(field, p), np.gradient(p, axis=0)
+    if closed:
+        d[0] = d[-1] = p[1] - p[-2]
+    out = np.cross(d, n)
+    out /= np.maximum(np.linalg.norm(out, axis=1), 1e-9)[:, None]
+    u = np.linspace(0, 1, len(p))
+    on = np.ones(len(p), bool)
+    for a, b in gaps:
+        on &= (u < a) | (u > b)
+    size = np.full(len(p), width / 2)
+    for i in np.flatnonzero(on):
+        if (i > 0 and not on[i - 1]) or (i + 1 < len(p) and not on[i + 1]) or (not closed and i in (0, len(p) - 1)):
+            size[i] *= .3
+    v = np.r_[p - out * size[:, None], p + out * size[:, None]] + np.tile(n, (2, 1)) * .9
+    i, m = np.flatnonzero(on[:-1] & on[1:]), len(p)
+    if len(i):
+        layer.add(v, np.stack([i, i + 1, m + i + 1, m + i], 1)[:, ::-1], tone, np.tile(weights(p), (2, 1)), np.tile(n, (2, 1)))
+
+
+def like(v, w):
+    """Weights for other points: those of the nearest points of a mesh."""
+    def f(q):
+        out = np.empty((len(q), w.shape[1]), np.float32)
+        for i in range(0, len(q), 500):
+            d = ((q[i:i + 500, None] - v[None]) ** 2).sum(2)
+            near = np.argpartition(d, 3, 1)[:, :3]
+            k = 1 / (np.take_along_axis(d, near, 1) + .5)
+            out[i:i + 500] = (w[near] * (k / k.sum(1, keepdims=True))[..., None]).sum(1)
+        return out
+    return f
+
+
+def follow(v, f, c):
+    """Lines on a mesh where c is zero, and whether each is a ring."""
+    v, f, on = trim(v, f, c)
+    return [(v[line], line[0] == line[-1]) for line in edges_on(f, on)]
+
+
+def shade(runs, layer, start, direction, on, step=5, lift=.65):
+    """A patch of shadow on the surface, given by its outline in one view."""
+    edge = np.concatenate([spline(r, max(3, int(np.linalg.norm(np.diff(np.asarray(r, float), axis=0), axis=1).sum() / 4.5) + 1))[:-1] for r in runs])
+    lo, hi = edge.min(0), edge.max(0)
+    grid = np.stack(np.meshgrid(np.arange(lo[0], hi[0], step), np.arange(lo[1], hi[1], step)), -1).reshape(-1, 2)
+    grid = grid[outline_distance(grid, edge) < -step * .5]
+    p, _, f, *_ = delaunay_2d_cdt([Vector(q) for q in np.r_[edge, grid]], [], [list(range(len(edge)))], 1, 1e-3)
+    hits = [hit(start(q), direction, on) for q in p]
+    f = np.array([t for t in f if all(hits[i] is not None for i in t)])
+    if not len(f):
+        return False
+    v = np.array([(0, 0, 0) if h is None else h[0] for h in hits], float)
+    f = f[np.stack([np.linalg.norm(v[f[:, i]] - v[f[:, i - 1]], axis=1) for i in range(3)]).max(0) < 24]
+    n, w = np.array([(0, 0, 1) if h is None else h[1] for h in hits], float), np.array([np.zeros(len(rig.NAMES)) if h is None else h[2] for h in hits])
+    turned = (np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]) * n[f].sum(1)).sum(1) < 0
+    f[turned] = f[turned][:, ::-1]
+    layer.add(v + n * lift, f, SHADE, w, n)
+    return True
+
+
+def opened(name, v, f, field, cuts, weights, thick=2.6, deep=22, line=1.5):
+    """Cuts a closed shape open and gives every opening an edge line and an inner side. Returns what is left of the mesh."""
+    for cut in cuts:
+        v, f, on = trim(v, f, cut(v))
+        for ring in edges_on(f, on):
+            p = even(v[ring], 6)[:-1]
+            n, into = slope(field, p), -slope(cut, p)
+            a, b = p - n * thick, settle(shift(field, thick + 1.5), p + into * deep - n * thick, 4)
+            m = len(p)
+            i = np.arange(m)
+            j = (i + 1) % m
+            q = np.r_[p, a, b]
+            g = np.r_[np.stack([i, j, m + j, m + i], 1), np.stack([m + i, m + j, 2 * m + j, 2 * m + i], 1)]
+            nq = np.r_[-into, -n, -n]
+            if np.cross(q[g[m][2]] - q[g[m][0]], q[g[m][3]] - q[g[m][1]]) @ n[0] > 0:
+                g = g[:, ::-1]
+            L[name].add(q, g, SHADE, weights(q), nq, ink=0, solid=False)
+            cord(p, weights, line, closed=True, layer=L[name], colour=EDGE, ink=0, solid=False)
+    return v, f
+
+
+def drawn(piece, on):
+    """The folds and seams of a piece."""
+    marks, lost = L[piece + '_lines'], []
+    for view, runs in ink.CLOTHES[piece]['shades']:
+        lost += [(view, runs[0][0]) for start, d in VIEWS[view] if not shade(runs, marks, start, d, on)]
+    for view, pts, w in ink.CLOTHES[piece]['lines']:
+        lost += [(view, pts[0]) for start, d in VIEWS[view] if not along(pts, w * 1.25, STITCH, marks, start, d, on=on, lift=1)]
+    log(piece, L[piece].count, 'marks', marks.count, 'left out', lost)
+
+
+field = both(clothes.pants)
+v, f = opened('pants', *R['pants'][:2], field, (clothes.cuff,), lambda q: rig.lower(q, 0))
+weights = rig.soften(rig.lower(v, 0), f, rig.around_seat(v), 24)
+n = slope(field, v)
+r = FLOOR - v[:, 1]
+n[:, 1] = np.where((r > 790) & (r < 850), np.maximum(n[:, 1], -.15), n[:, 1])   # no hard shadow between the legs
+n /= np.linalg.norm(n, axis=1)[:, None]
+L['pants'].add(v, f, PLAIN, weights, n)
+harden('pants')
+on_pants = weights = like(v, weights)
+marks = L['pants_lines']
+for p, ring in follow(v, f, clothes.cuff(v) + 10):
+    seam(p, 1.8, STITCH, marks, field, weights, (), ring)
+for p, ring in follow(v, f, clothes.side_seam(v)):
+    # Only the outer one is drawn.
+    p = p[(np.abs(p[:, 0]) > 64) & (FLOOR - p[:, 1] > 748)]
+    if len(p) > 3:
+        seam(p, 1.5, STITCH, marks, field, weights)
+drawn('pants', ('pants',))
+for view, r0, r1, bend in (('front', 752, 824, 1), ('back', 752, 824, 0)):
+    r = np.linspace(r0, r1, 14)
+    x = -4.4 + 2 * smooth(790, 815, r) + 4 * smooth(815, 829, r) if bend else np.zeros(14)
+    start, d = VIEWS[view][0]
+    if not along(np.c_[(MIDDLE if bend else ink.BACK) + x, r], 1.9, STITCH, marks, start, d, .2, on=('pants',), lift=1):
+        log('no middle seam at the', view)
+
+
+
+def weights(q):
+    """Where the shirt hangs over the pants it moves like them, or they would come through."""
+    k = smooth(722, 745, FLOOR - q[:, 1])[:, None]
+    return rig.tee(q, clothes.tee_sleeve, clothes.tee_body) * (1 - k) + on_pants(q) * k
+
+
+field = both(clothes.tee)
+v, f = opened('tee', *R['tee'][:2], field, (clothes.neckline, clothes.tee_hem, clothes.sleeve_hem), weights)
+L['tee'].add(v, f, PLAIN, weights(v), slope(field, v))
+harden('tee')
+marks = L['tee_lines']
+for c, w, gaps in ((clothes.neckline(v, 10.2), 1.6, ((.2, .23), (.6, .63))), (clothes.tee_hem(v) + 10.5, 1.6, ((.1, .13), (.36, .39), (.62, .65), (.87, .9))), (clothes.sleeve_hem(v) + 9.5, 1.6, ((.2, .24), (.7, .74)))):
+    for p, ring in follow(v, f, c):
+        seam(p, w, STITCH, marks, field, weights, gaps, ring)
+for p, ring in follow(v, f, clothes.armhole(v)):
+    seam(p, 1.7, STITCH, marks, field, weights, (), ring)
+drawn('tee', ('tee',))
+
+field = clothes.upper
+v, f = opened('sneakers', *R['sneaker'][:2], field, (clothes.shoe_opening,), rig.shoe, 2.4, 12, 1.1)
+over, lid = trim(v, f, -clothes.toe_cap(v)), trim(v, f, clothes.toe_cap(v))
+L['sneakers'].add(over[0], over[1], PLAIN, rig.shoe(over[0]), slope(field, over[0]))
+soles, marks = L['soles'], L['sneakers_lines']
+soles.add(lid[0], lid[1], rgb(COLOURS['cap']), rig.shoe(lid[0]), slope(field, lid[0]))
+for p, ring in follow(v, f, clothes.toe_cap(v)):
+    cord(even(p, 5), rig.shoe, 1, layer=L['sneakers'], colour=EDGE, ink=0, solid=False)
+for p, ring in follow(v, f, clothes.shoe_opening(v, 7.5)):
+    seam(p, 1.1, STITCH, marks, field, rig.shoe, (), ring)
+v, f, n = R['sole']
+# Its edge is one flat tone: the light only sees which way it faces round the shoe.
+n = np.where(np.abs(n[:, 1:2]) < .85, n * [1, .15, 1], n)
+n /= np.linalg.norm(n, axis=1)[:, None]
+soles.add(v, f, rgb(COLOURS['sole']), rig.shoe(v), n)
+harden('sneakers', 'soles')
+# The line where the upper stands on the sole.
+p = even(np.r_[clothes.SOLE_EDGE, clothes.SOLE_EDGE[:1]], 5)[:-1]
+p = np.c_[p[:, 0], np.zeros(len(p)), p[:, 1]]
+p[:, 1] = FLOOR - clothes.sole_top(p) + .4
+for _ in range(4):
+    p[:, [0, 2]] -= (slope(field, p) * field(p)[:, None])[:, [0, 2]]
+cord(p, rig.shoe, 1.05, closed=True, layer=L['sneakers'], colour=EDGE, ink=0, solid=False)
+start, d = VIEWS['side'][0]
+stripe = [(1250, 1331.6), (1265, 1330.4), (1290, 1328), (1318, 1325.8), (1338, 1323.6)]
+along(stripe, 1.5, EDGE, marks, start, d, .2, on=('soles',))
+along(stripe, 1.5, EDGE, marks, lambda q: (0, FLOOR - q[1], SIDE - q[0]), (-1, 0, 0), .2, on=('soles',))
+
+
+def on_shoe(p, off):
+    """Points of the front view on the shoe as if it had no opening, lifted by off."""
+    z = np.arange(100, -40, -.5)
+    at = np.array([(x - MIDDLE, FLOOR - r, z[np.argmax(field(np.c_[np.full(len(z), x - MIDDLE), np.full(len(z), FLOOR - r), z]) < 0)]) for x, r in p])
+    return at + slope(field, at) * np.reshape(off, (-1, 1))
+
+
+for i, path in enumerate(clothes.LACES):
+    cord(on_shoe(spline(path, 7), 1.5 + .5 * (i % 2)), rig.shoe, 1.35, layer=soles, colour=COLOURS['lace'], ink=.65)
+for path in clothes.BOW:
+    cord(on_shoe(spline(path, 14), 3 + .5 * np.sin(np.arange(14))), rig.shoe, 1.5, layer=soles, colour=COLOURS['lace'], ink=.65)
+knot = on_shoe([clothes.KNOT], 4)[0]
+cord(knot + np.array([(-2.6, 0, 0), (-1, .3, .6), (1, .3, .6), (2.6, 0, 0)]), rig.shoe, 2.5, layer=soles, colour=COLOURS['lace'], ink=.65)
+log('laces', soles.count)
+# Everything so far was the left shoe.
+for name in ('sneakers', 'soles', 'sneakers_lines'):
+    a, b = L[name].done(), Layer()
+    b.add(a[0], a[1], a[3][:, :3], a[4], a[2], ink=a[3][:, 3])
+    v, f = mirrored(a[0], a[1])
+    b.add(v, f, a[3][:, :3], rig.shoe(v), a[2] * [-1, 1, 1], ink=a[3][:, 3])
+    L[name] = b
+harden('sneakers')
+drawn('sneakers', ('sneakers',))
+
+# Whatever stays on under a piece has to be inside it.
+V = skin.done()[0]
+q = np.c_[-np.abs(V[:, 0]), V[:, 1:]]
+for what, d, c in (('shirt', clothes.tee(q), np.maximum.reduce([clothes.neckline(q), clothes.sleeve_hem(q), FLOOR - 640 - q[:, 1]])), ('pants', clothes.pants(q), clothes.cuff(q)), ('shoes', clothes.upper(q), clothes.shoe_opening(q))):
+    near = (c < -1) & (d < 30) & (d > -1)
+    if near.any():
+        log('skin comes through the', what, 'at', near.sum(), 'points, by up to', round(float(d[near].max()) + 1, 1), 'near row', round(float(FLOOR - V[near][d[near].argmax(), 1])))
+
 # ---------------------------------------------------------------- Blender scene and export
 to_blender = lambda p: np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -463,7 +724,7 @@ for name, p in rig.BONES.items():
 bpy.ops.object.mode_set(mode='OBJECT')
 
 total = 0
-for name, layer in dict(skin=skin, headskin=head, cloth=cloth, mane=mane, locks=locks, lines=lines, face=face).items():
+for name, layer in L.items():
     V, F, N, C, W, UV = layer.done()
     total += len(F)
     me = bpy.data.meshes.new(name)

@@ -3,6 +3,7 @@ import type { Judge } from '../game/scoring.ts';
 import type { Mood } from './face.ts';
 import { look } from './materials.ts';
 import { type DancerFile, DancerModel } from './model.ts';
+import { type Outfit, worn } from './wardrobe.ts';
 import { MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
 import { type Ball, Strand } from './strand.ts';
@@ -160,6 +161,8 @@ export class Dancer {
   private readonly shin: number;
   private readonly balls: Ball[] = [];
   private readonly shadows: THREE.Mesh[] = [];
+  /** Thickness of what she wears on her back. */
+  private padding = 0;
 
   constructor(file: DancerFile) {
     const model = this.model = new DancerModel(file);
@@ -225,6 +228,11 @@ export class Dancer {
     }
     this.setPose('groove', 0, 0.01, 0);
     this.update(0, 0, 1 / 60, 0.3);
+  }
+
+  wear(outfit: Outfit) {
+    this.model.wear(outfit);
+    this.padding = worn(outfit, 'top').piece.thick ?? 0;
   }
 
   get shadowMeshes() {
@@ -549,12 +557,12 @@ export class Dancer {
       b.push = push;
     };
     ball(0.11, (at) => at.copy(headC));
-    for (const [x, y, z, r] of BACK) ball(r, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest));
+    for (const [x, y, z, r] of BACK) ball(r + this.padding, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest));
     // Arms sweep it behind her: lifted from below, long hair would pile up on the shoulder. Bent over, it falls past them.
     const upright = tmpA.set(0, 1, 0).applyQuaternion(qc).y > 0.88;
     const behind = upright ? P.behind.set(0, 0, -1).applyQuaternion(qc).setY(0).transformDirection(matrixWorld) : undefined;
     for (const i of [0, 1] as const) {
-      ball(0.07, (at) => at.copy(P.sh[i]), behind);
+      ball(0.07 + this.padding, (at) => at.copy(P.sh[i]), behind);
       ball(0.052, (at) => at.lerpVectors(P.sh[i], P.el[i], 0.5), behind);
       ball(0.05, (at) => at.copy(P.el[i]), behind);
     }

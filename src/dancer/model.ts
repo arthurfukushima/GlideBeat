@@ -2,18 +2,29 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import url from './dancer.glb?url';
 import { Face } from './face.ts';
-import { faceMaterial, outline, toon, type ToonOptions } from './materials.ts';
+import { type Dye, faceMaterial, newDye, outline, toon, type ToonOptions } from './materials.ts';
+import { defaultOutfit, type Outfit, pieces, SLOTS, worn } from './wardrobe.ts';
+
+type Look = ToonOptions & { /** Has an outline, and this is its inner side (materials.ts). */ inside?: Parameters<typeof outline> };
+const SKIN: Look = { shade: '#e5cec9', edge: 0.24, inside: ['#ddb2a1', 0.7] };
+const CREAM: Look = { shade: '#e5dcd2', edge: 0.3, inside: ['#cfbfab', 0.7] };
+const LINES: Look = { flat: true };
 
 /** How each mesh of dancer.glb is shaded. Colours are in the file; shadow tones were measured on the sheet. */
-const LOOKS: Record<string, ToonOptions & { /** Has an outline, and this is its inner side (materials.ts). */ inside?: Parameters<typeof outline> }> = {
-  skin: { shade: '#e5cec9', edge: 0.24, inside: ['#ddb2a1', 0.7] },
+const LOOKS: Record<string, Look> = {
+  skin: SKIN, skin_top: SKIN, skin_bottom: SKIN, skin_shoes: SKIN,
   /** Flat, as on the sheet; its shadows are painted. */
   headskin: { edge: -2, inside: ['#ddb2a1', 0.7] },
-  cloth: { shade: '#e5dcd2', edge: 0.3, inside: ['#cfbfab', 0.7] },
+  cami: CREAM, shorts: CREAM,
+  soles: { shade: '#d9d3ca', edge: 0.2, inside: ['#bdb3a5', 0.7, false, true] },
   /** The large sheet of hair, and the separate locks on it. */
   mane: { shade: '#eaddd5', edge: 0.14, inside: ['#cdb190', 0.45, true] },
   locks: { shade: '#eaddd5', edge: 0.14, inside: ['#cdb190', 0.7, true] },
-  lines: { flat: true },
+  lines: LINES, lines_top: LINES, lines_bottom: LINES, lines_shoes: LINES,
+};
+/** The same for meshes that take the colour the player chose. */
+const DYED: Record<string, { edge?: number; flat?: boolean }> = {
+  tee: { edge: 0.54 }, tee_lines: { flat: true }, pants: { edge: 0.46 }, pants_lines: { flat: true }, sneakers: { edge: 0.4 }, sneakers_lines: { flat: true },
 };
 
 export interface DancerFile { meshes: Map<string, THREE.BufferGeometry>; bones: Map<string, THREE.Vector3> }
@@ -62,6 +73,9 @@ export class DancerModel {
   readonly face = new Face();
   readonly bones = new Map<string, THREE.Bone>();
   readonly rest: ReadonlyMap<string, THREE.Vector3>;
+  /** Everything drawn for a mesh of the file: itself, its outline and its mirror image. */
+  private readonly parts = new Map<string, THREE.Object3D[]>();
+  private readonly dyes = new Map<string, Dye>();
 
   constructor({ meshes, bones }: DancerFile) {
     this.rest = bones;
@@ -90,13 +104,33 @@ export class DancerModel {
       (mirrored ? this.reflection : this.group).add(m);
       return m;
     };
-    for (const [name, o] of Object.entries(LOOKS)) {
+    const looks = { ...LOOKS };
+    for (const slot of SLOTS) for (const { id, meshes: names, colours } of pieces(slot)) {
+      if (!colours.length) continue;
+      const dye = newDye();
+      this.dyes.set(id, dye);
+      for (const name of names) if (name in DYED) looks[name] = { ...DYED[name], dye, inside: DYED[name].flat ? undefined : [dye, 0.7] };
+    }
+    for (const [name, o] of Object.entries(looks)) {
       const geo = meshes.get(name)!;
-      add(geo, toon(o));
-      if (o.inside) add(inked(geo), outline(...o.inside));
-      add(geo, toon(o, true), true);
+      const all = [add(geo, toon(o)), add(geo, toon(o, true), true)];
+      if (o.inside) all.push(add(inked(geo), outline(...o.inside)));
+      this.parts.set(name, all);
     }
     add(meshes.get('face')!, faceMaterial(this.face.texture)).renderOrder = 3;
+    this.wear(defaultOutfit());
+  }
+
+  wear(outfit: Outfit) {
+    for (const slot of SLOTS) {
+      const { piece, colour } = worn(outfit, slot);
+      for (const p of pieces(slot)) for (const name of p.meshes) for (const o of this.parts.get(name)!) o.visible = p === piece;
+      const dye = this.dyes.get(piece.id);
+      if (!colour || !dye) continue;
+      dye.uMain.value.set(colour.main);
+      dye.uDark.value.set(colour.dark);
+      dye.uLine.value.set(colour.line);
+    }
   }
 
   bone(name: string) {

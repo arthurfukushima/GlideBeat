@@ -75,8 +75,9 @@ def around_seat(P):
     return smooth(735, 760, r) * (1 - smooth(822, 846, r))
 
 
-def upper(P, cloth=0.0):
-    """Neck, shoulders, arms and hands. cloth lowers how much the sleeve holes follow the arms."""
+def upper(P, cloth=0.0, sleeve=None, body=None):
+    """Neck, shoulders, arms and hands. cloth lowers how much the sleeve holes follow the arms.
+    Cloth with sleeves brings its own distances from sleeve and body, which decide what follows the arm."""
     w = trunk(P)
     r = FLOOR - P[:, 1]
     q = np.c_[-np.abs(P[:, 0]), P[:, 1:]]
@@ -92,6 +93,8 @@ def upper(P, cloth=0.0):
     d_chest = slices(q, B.CHEST_T, B.boxy(FLOOR - q[:, 1]))
     # Below the armpit arm and chest nearly touch, but each keeps its own skin.
     soft = 9 if cloth else 9 - 7.8 * smooth(.08, .3, t)
+    if sleeve:
+        soft, d_arm, d_chest = 9 - 7 * smooth(.2, .42, t), sleeve(q), body(q)
     a = smooth(-.16, .24, t) * smooth(-soft, soft, d_chest - np.maximum(d_arm, 0)) * (1 - cloth)
     if cloth:
         a *= 1 - smooth(540, 590, r)   # below the arm hole the cloth hangs from the chest alone
@@ -136,8 +139,8 @@ def upper(P, cloth=0.0):
     return w
 
 
-def lower(P):
-    """Hips and legs, for skin and shorts alike."""
+def lower(P, ankle=1.0):
+    """Hips and legs, for skin and cloth alike. ankle is how much the lowest part follows the foot."""
     w = trunk(P)
     r = FLOOR - P[:, 1]
     # Between the legs both thighs share the cloth.
@@ -146,7 +149,7 @@ def lower(P):
     seat = 24 * smooth(-10, -55, P[:, 2]) if len(P) else 0
     thigh = smooth(748, 826, r - seat)
     shin = smooth(1003, 1047, r)
-    foot = smooth(1246, 1276, r)
+    foot = smooth(1246, 1276, r) * ankle
     toe = smooth(-6, 6, P[:, 2] - B.TOE[2]) * foot
     w *= (1 - thigh)[:, None]
     for s, k in (('L', 1 - right), ('R', right)):
@@ -154,6 +157,24 @@ def lower(P):
         w[:, INDEX['shin' + s]] += k * shin * (1 - foot)
         w[:, INDEX['foot' + s]] += k * (foot - toe)
         w[:, INDEX['toe' + s]] += k * toe
+    return w
+
+
+def tee(P, sleeve, body):
+    """A shirt: like the skin above the hips, and like the legs' cloth where it hangs over them."""
+    low = FLOOR - P[:, 1] > 745
+    w = upper(P, 0, sleeve, body)
+    w[low] = lower(P[low])
+    return w
+
+
+def shoe(P):
+    """Bends at the ball of the foot and nowhere else."""
+    w = blank(len(P))
+    toe = smooth(-22, 4, P[:, 2] - B.TOE[2])
+    for s, m in (('L', P[:, 0] <= 0), ('R', P[:, 0] > 0)):
+        w[m, INDEX['toe' + s]] = toe[m]
+        w[m, INDEX['foot' + s]] = 1 - toe[m]
     return w
 
 

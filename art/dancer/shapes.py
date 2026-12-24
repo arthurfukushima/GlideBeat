@@ -228,3 +228,71 @@ def across(axis, outer, inner):
             hit.append(best)
         out.append((*(c + n * (hit[0] + hit[1]) / 2), abs(hit[0] - hit[1]) / 2))
     return np.array(out)
+
+
+# ---------------------------------------------------------------- cutting meshes
+
+def outline_distance(P, loop):
+    """Distance of 2D points from a closed outline, negative inside."""
+    a = np.asarray(loop, float)
+    b = np.roll(a, -1, 0)
+    best, inside = np.full(len(P), 1e18), np.zeros(len(P), bool)
+    for p, q in zip(a, b):
+        e = q - p
+        t = np.clip(((P - p) @ e) / max(e @ e, 1e-12), 0, 1)
+        d = P - p - t[:, None] * e
+        best = np.minimum(best, (d * d).sum(1))
+        if p[1] != q[1]:
+            inside ^= ((p[1] > P[:, 1]) != (q[1] > P[:, 1])) & (P[:, 0] < (q[0] - p[0]) * (P[:, 1] - p[1]) / (q[1] - p[1]) + p[0])
+    return np.where(inside, -1, 1) * np.sqrt(best)
+
+
+def trim(v, f, c):
+    """Cuts a mesh along c = 0 and keeps the side where c is negative. Also says which points lie on the cut."""
+    c = np.where(np.abs(c) < .15, 0, c)
+    s = np.sign(c)
+    keep = f[(s[f] <= 0).all(1) & (s[f] < 0).any(1)]
+    points, faces, made = [], [], {}
+
+    def crossing(a, b):
+        a, b = min(a, b), max(a, b)
+        if (a, b) not in made:
+            made[a, b] = len(v) + len(points)
+            points.append(v[a] + (v[b] - v[a]) * c[a] / (c[a] - c[b]))
+        return made[a, b]
+
+    for tri in f[(s[f] > 0).any(1) & (s[f] < 0).any(1)].tolist():
+        out = []
+        for a, b in zip(tri, tri[1:] + tri[:1]):
+            if s[a] <= 0:
+                out.append(a)
+            if s[a] * s[b] < 0:
+                out.append(crossing(a, b))
+        faces += [(out[0], out[i], out[i + 1]) for i in range(1, len(out) - 1)]
+    v = np.r_[v, np.array(points).reshape(-1, 3)]
+    return v, np.r_[keep, np.array(faces, int).reshape(-1, 3)], np.r_[c == 0, np.ones(len(points), bool)]
+
+
+def edges_on(f, on):
+    """The open edge of a mesh along a cut, as lists of points in order. Closed rings repeat their first point."""
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    _, first, count = np.unique(np.sort(e, 1), axis=0, return_index=True, return_counts=True)
+    e = e[first[count == 1]]
+    after = {a: b for a, b in e[on[e].all(1)].tolist()}
+    out = []
+    while after:
+        starts = set(after) - set(after.values())
+        a = next(iter(starts or after))
+        line = [a]
+        while line[-1] in after:
+            line.append(after.pop(line[-1]))
+        if len(line) > 3:
+            out.append(line)
+    return out
+
+
+def even(p, step):
+    """Points along a line at equal distances."""
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    u = np.linspace(0, s[-1], max(4, int(round(s[-1] / step)) + 1))
+    return np.stack([np.interp(u, s, c) for c in p.T], 1)

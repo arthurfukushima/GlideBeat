@@ -1,11 +1,13 @@
 // Development page: every pose in one grid. Open /dev-poses.html while running `npm run dev`.
 //   ?only=point,kick  show some poses larger    ?yaw=40  turn the camera    ?zoom=2  closer to the head
 //   ?bone=handL  closer to that bone (with zoom)
+//   ?wear=tee:navy,pants,none  other clothes (wear.ts)
 //   ?turnaround  the model sheet's own views (turnaround.ts)
 import * as THREE from 'three';
 import { Dancer } from '../dancer/dancer.ts';
 import { loadDancer } from '../dancer/model.ts';
 import { POSES } from '../dancer/poses.ts';
+import { wearFrom } from './wear.ts';
 
 const q = new URLSearchParams(location.search);
 const only = q.get('only')?.split(',');
@@ -22,6 +24,7 @@ renderer.setScissorTest(true);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#1d1840');
 const d = new Dancer(await loadDancer());
+d.wear(wearFrom(q));
 scene.add(d.group, d.reflection, ...d.shadowMeshes);
 const floor = new THREE.Mesh(new THREE.CircleGeometry(0.9, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2c2766', transparent: true, opacity: 0.75 }));
 floor.position.y = -0.002;
