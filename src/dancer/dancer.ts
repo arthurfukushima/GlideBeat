@@ -4,7 +4,7 @@ import type { Mood } from './face.ts';
 import { ALWAYS, type Chain, chainOf, HAIR_MOVES } from './hair.ts';
 import { look } from './materials.ts';
 import { type DancerFile, DancerModel } from './model.ts';
-import { type Hairstyle, HAIRSTYLES, type Outfit, worn } from './wardrobe.ts';
+import { type Hairstyle, type Outfit, worn } from './wardrobe.ts';
 import { MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
 import { type Ball, Strand } from './strand.ts';
@@ -159,6 +159,9 @@ export class Dancer {
   baseMood: Mood = 'smile';
   /** When set, the dancer stays in this pose instead of grooving (results, fail). */
   holdPose: string | null = null;
+  /** Turned by the player on the style screen, in radians. */
+  turn = 0;
+  private front = false;
 
   readonly model: DancerModel;
   private readonly arms: [Arm, Arm];
@@ -175,7 +178,8 @@ export class Dancer {
   /** Thickness of what she wears on her back. */
   private padding = 0;
 
-  constructor(file: DancerFile, hair: DancerFile, style: Hairstyle = HAIRSTYLES[0]) {
+  /** `hair` is the file of `style`. */
+  constructor(file: DancerFile, hair: DancerFile, style: Hairstyle) {
     const model = this.model = new DancerModel(file, hair, style.shadows);
     this.group = model.group;
     this.reflection = model.reflection;
@@ -336,6 +340,18 @@ export class Dancer {
     this.airT = this.spinT = this.travelEnd = this.moveT = -99;
   }
 
+  /** Turns her back to the front, the short way round. */
+  faceFront() {
+    this.turn = Math.atan2(Math.sin(this.turn), Math.cos(this.turn));
+    this.front = true;
+  }
+
+  /** Lets the player turn her by an angle. */
+  turnBy(angle: number) {
+    this.turn += angle;
+    this.front = false;
+  }
+
   pulse(v: number) {
     this.flash = Math.max(this.flash, v);
   }
@@ -398,7 +414,8 @@ export class Dancer {
     const air = clamp01((t - this.airT) / this.airDur);
     const airY = air > 0 && air < 1 ? 4 * air * (1 - air) * this.airH : 0;
     const spin = clamp01((t - this.spinT) / this.spinDur);
-    group.rotation.y = spin > 0 && spin < 1 ? smooth(spin) * Math.PI * 2 * this.spinTurns : 0;
+    if (this.front) this.turn *= Math.exp(-dt * 7);
+    group.rotation.y = this.turn + (spin > 0 && spin < 1 ? smooth(spin) * Math.PI * 2 * this.spinTurns : 0);
     this.rootX += ((t < this.travelEnd ? this.travelX : 0) - this.rootX) * (1 - Math.exp(-dt * (t < this.travelEnd ? 9 : 4)));
     group.position.set(this.rootX, airY, 0);
 

@@ -80,8 +80,12 @@ export const WARDROBE = {
 } satisfies Record<string, Piece[]>;
 
 /** Three flat tones were not enough for her hair: its colour, its ends, the valleys of its waves, its inner side, crisp shadows, two kinds of
- *  drawn lines, the light on it, and its contour. */
-export interface HairColour { id: string; name: string; main: string; end: string; low: string; under: string; dark: string; line: string; faint: string; shine: string; ink: string }
+ *  drawn lines, the light on it, and its contour. The eyebrows have three of their own: the hairs, the line below and the line on top. */
+export interface HairColour {
+  id: string; name: string;
+  main: string; end: string; low: string; under: string; dark: string; line: string; faint: string; shine: string; ink: string;
+  brow: [string, string, string];
+}
 export interface Hairstyle {
   /** Also the name of its file in src/dancer/hair. */
   id: string;
@@ -97,9 +101,18 @@ export const HAIRSTYLES: Hairstyle[] = [
   { id: 'braid', name: 'Side braid', shadows: 'crisp' },
   { id: 'halfup', name: 'Half-up', shadows: 'crisp' },
 ];
-/** The first one is the model sheet's. */
+/** For every hairstyle. The first one is the model sheet's; the others keep its steps between the tones. */
 export const HAIR_COLOURS: HairColour[] = [
-  { id: 'blonde', name: 'Blonde', main: '#f4e5c3', end: '#e2cfae', low: '#e3cba6', under: '#cdb190', dark: '#dabd97', line: '#7d5c43', faint: '#b8976f', shine: '#fdf6e2', ink: '#4d2b20' },
+  { id: 'blonde', name: 'Blonde', main: '#f4e5c3', end: '#e2cfae', low: '#e3cba6', under: '#cdb190', dark: '#dabd97', line: '#7d5c43', faint: '#b8976f', shine: '#fdf6e2', ink: '#4d2b20', brow: ['#d6bd8e', '#8d6a50', '#6b4736'] },
+  { id: 'caramel', name: 'Caramel', main: '#dba46c', end: '#c98f58', low: '#c58a53', under: '#9f6b40', dark: '#ba7e4a', line: '#6b4027', faint: '#a06c40', shine: '#f5d6ab', ink: '#40220f', brow: ['#b9834f', '#80502f', '#5d3820'] },
+  { id: 'brown', name: 'Brown', main: '#8d6048', end: '#7c523c', low: '#784e39', under: '#573729', dark: '#6d4533', line: '#3a2219', faint: '#5b392a', shine: '#c79b7c', ink: '#2c1811', brow: ['#74503d', '#4f3225', '#38221a'] },
+  { id: 'black', name: 'Black', main: '#45414e', end: '#3b3743', low: '#37333f', under: '#28252e', dark: '#302c37', line: '#18161d', faint: '#28252e', shine: '#86819a', ink: '#141118', brow: ['#4a4552', '#312d38', '#201d25'] },
+  { id: 'copper', name: 'Copper', main: '#d96f43', end: '#c45e36', low: '#c05b34', under: '#934126', dark: '#b2512f', line: '#602717', faint: '#994527', shine: '#f8b288', ink: '#3f190e', brow: ['#b85d38', '#7f3a21', '#5c2817'] },
+  { id: 'silver', name: 'Silver', main: '#dfe1e8', end: '#cbced8', low: '#c6c9d5', under: '#a7abb9', dark: '#b8bcca', line: '#626577', faint: '#969aaa', shine: '#fbfcff', ink: '#363543', brow: ['#b9bcc8', '#7b7e8e', '#5b5d6d'] },
+  { id: 'pink', name: 'Pink', main: '#f7b6cb', end: '#eba0b9', low: '#e899b4', under: '#cb7a98', dark: '#dd89a7', line: '#8b425e', faint: '#c27291', shine: '#ffe6ee', ink: '#53233a', brow: ['#e092ac', '#a75a76', '#80415a'] },
+  { id: 'sky', name: 'Sky blue', main: '#a8d5f1', end: '#91c2e4', low: '#8abbdf', under: '#6997bf', dark: '#79abd2', line: '#386189', faint: '#6494be', shine: '#e8f7ff', ink: '#22395a', brow: ['#85b4d8', '#4f7ca5', '#375c82'] },
+  { id: 'lilac', name: 'Lilac', main: '#d0c0ee', end: '#bdabe2', low: '#b8a5dd', under: '#9683bf', dark: '#a794d0', line: '#5b4887', faint: '#907cb9', shine: '#f3ecff', ink: '#352a56', brow: ['#b09edb', '#7864a5', '#584680'] },
+  { id: 'mint', name: 'Mint', main: '#b5e8d2', end: '#9ed8bf', low: '#97d1b8', under: '#71ab92', dark: '#85c1a7', line: '#3d705c', faint: '#6da78e', shine: '#ecfff6', ink: '#1f4537', brow: ['#90c9ae', '#568d76', '#3c6a57'] },
 ];
 
 export type Slot = keyof typeof WARDROBE;
@@ -111,6 +124,25 @@ export interface Outfit { hair: string; hairColour: string; worn: Record<Slot, s
 
 /** Everything on, in the sheet's colours. */
 export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', bottom: 'pants', shoes: 'sneakers' }, colours: {} });
+
+/** An outfit from saved data. Keeps what still exists; anything missing or broken goes back to the sheet's look. */
+export function cleanOutfit(raw: unknown): Outfit {
+  const from = (raw && typeof raw === 'object' ? raw : {}) as { [K in keyof Outfit]?: unknown };
+  const out = defaultOutfit();
+  const has = (list: { id: string }[], id: unknown): id is string => list.some((x) => x.id === id);
+  const at = (o: unknown, key: string) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[key] : undefined);
+  if (has(HAIRSTYLES, from.hair)) out.hair = from.hair;
+  if (has(HAIR_COLOURS, from.hairColour)) out.hairColour = from.hairColour;
+  for (const slot of SLOTS) {
+    const piece = at(from.worn, slot);
+    if (has(pieces(slot), piece)) out.worn[slot] = piece;
+    for (const { id, colours } of pieces(slot)) {
+      const colour = at(from.colours, id);
+      if (has(colours, colour)) out.colours[id] = colour;
+    }
+  }
+  return out;
+}
 
 export const hairOf = (outfit: Outfit) => ({
   style: HAIRSTYLES.find((h) => h.id === outfit.hair) ?? HAIRSTYLES[0],

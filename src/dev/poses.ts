@@ -4,6 +4,7 @@
 //   ?wear=tee:navy,pants,none  other clothes (wear.ts)
 //   ?hair=bob:pink           another hairstyle and hair colour
 //   ?dance=spinR             a move as a row of pictures (dance.ts)      ?dance  all hairstyles dancing side by side
+//   ?colours  every hair colour on every hairstyle, or ?colours=tee every colour of a piece (colours.ts)
 //   ?turnaround  the model sheet's own views (turnaround.ts)
 import * as THREE from 'three';
 import { Dancer } from '../dancer/dancer.ts';

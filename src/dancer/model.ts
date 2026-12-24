@@ -65,8 +65,11 @@ function load(from: string): Promise<DancerFile> {
   return file;
 }
 
+const outlines = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 /** The part of a mesh that gets an outline. Without ink a triangle would still show from behind, through an open end. */
 function inked(geo: THREE.BufferGeometry) {
+  const known = outlines.get(geo);
+  if (known) return known;
   const out = new THREE.BufferGeometry();
   for (const [name, a] of Object.entries(geo.attributes)) out.setAttribute(name, a);
   const ink = geo.attributes.color, index = geo.index!, keep: number[] = [];
@@ -75,8 +78,13 @@ function inked(geo: THREE.BufferGeometry) {
     if (t.some((v) => ink.getW(v) > 0.01)) keep.push(...t);
   }
   out.setIndex(keep);
+  outlines.set(geo, out);
   return out;
 }
+
+/** What a mesh is drawn with. */
+interface Paint { body: THREE.Material; mirrored: THREE.Material; contour?: THREE.Material }
+const paint = (o: Look): Paint => ({ body: toon(o), mirrored: toon(o, true), contour: o.inside && outline(...o.inside) });
 
 const MIRROR = new THREE.Matrix4().makeScale(1, -1, 1);
 
@@ -93,12 +101,13 @@ export class DancerModel {
   private readonly parts = new Map<string, THREE.Object3D[]>();
   private readonly dyes = new Map<string, Dye>();
   /** What belongs to the hairstyle she has now, and goes with it. */
-  private hair: { bones: string[]; parts: THREE.SkinnedMesh[] } = { bones: [], parts: [] };
+  private hair?: { bones: string[]; parts: THREE.SkinnedMesh[]; skeleton: THREE.Skeleton };
+  /** Hairstyles share these, so a new one shows without compiling shaders again. */
+  private readonly hairPaint = new Map<string, Paint>();
 
   constructor({ meshes, bones }: DancerFile, hair: DancerFile, shadows: 'soft' | 'crisp') {
     this.rest = new Map(bones);
     const skeleton = this.skeleton(bones);
-    const draw = (geo: THREE.BufferGeometry, o: Look) => this.draw(geo, o, skeleton);
     const looks = { ...LOOKS };
     for (const slot of SLOTS) for (const { id, meshes: names, colours } of pieces(slot)) {
       if (!colours.length) continue;
@@ -107,7 +116,7 @@ export class DancerModel {
       for (const name of names) if (name in DYED) looks[name] = { ...DYED[name], dye, inside: DYED[name].flat ? undefined : [dye, 0.7] };
     }
     for (const [name, o] of Object.entries(looks)) {
-      this.parts.set(name, draw(meshes.get(name)!, o));
+      this.parts.set(name, this.draw(meshes.get(name)!, paint(o), skeleton));
     }
     this.add(meshes.get('face')!, faceMaterial(this.face.texture), skeleton).renderOrder = 3;
     this.setHair(hair, shadows);
@@ -144,19 +153,17 @@ export class DancerModel {
   }
 
   /** A mesh with its mirror image and outline. */
-  private draw(geo: THREE.BufferGeometry, o: Look, skeleton: THREE.Skeleton) {
-    const all = [this.add(geo, toon(o), skeleton), this.add(geo, toon(o, true), skeleton, true)];
-    if (o.inside) all.push(this.add(inked(geo), outline(...o.inside), skeleton));
+  private draw(geo: THREE.BufferGeometry, { body, mirrored, contour }: Paint, skeleton: THREE.Skeleton) {
+    const all = [this.add(geo, body, skeleton), this.add(geo, mirrored, skeleton, true)];
+    if (contour) all.push(this.add(inked(geo), contour, skeleton));
     return all;
   }
 
   /** Swaps the hairstyle. `shadows`: how they are stored (wardrobe.ts). */
   setHair({ meshes, bones }: DancerFile, shadows: 'soft' | 'crisp') {
-    for (const m of this.hair.parts) {
-      m.removeFromParent();
-      (m.material as THREE.Material).dispose();
-    }
-    for (const name of this.hair.bones) {
+    for (const m of this.hair?.parts ?? []) m.removeFromParent();
+    this.hair?.skeleton.dispose();
+    for (const name of this.hair?.bones ?? []) {
       this.bones.get(name)!.removeFromParent();
       this.bones.delete(name);
       this.rest.delete(name);
@@ -164,15 +171,21 @@ export class DancerModel {
     const own = [...bones.keys()].filter((name) => !this.bones.has(name));
     for (const name of own) this.rest.set(name, bones.get(name)!);
     const skeleton = this.skeleton(bones), looks = hairLooks(shadows);
-    this.hair = { bones: own, parts: [...meshes].flatMap(([name, geo]) => this.draw(geo, looks[name], skeleton)) };
+    const painted = (name: string) => {
+      const key = `${shadows} ${name}`, known = this.hairPaint.get(key) ?? paint(looks[name]);
+      this.hairPaint.set(key, known);
+      return known;
+    };
+    this.hair = { bones: own, skeleton, parts: [...meshes].flatMap(([name, geo]) => this.draw(geo, painted(name), skeleton)) };
   }
 
   isHair(bone: string) {
-    return /^(head|lock|ahoge)/.test(bone) || this.hair.bones.includes(bone);
+    return /^(head|lock|ahoge)/.test(bone) || !!this.hair?.bones.includes(bone);
   }
 
   private dyeHair(colour: HairColour) {
     for (const [tone, uniform] of Object.entries(HAIR_TONES)) HAIR[uniform].value.set(colour[tone as HairTone]);
+    this.face.brows = colour.brow;
   }
 
   wear(outfit: Outfit) {

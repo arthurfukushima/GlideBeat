@@ -14,7 +14,7 @@ async function boot() {
   try {
     [dancer, hair] = await Promise.all([
       loadDancer(),
-      loadHair('long'),
+      loadHair(save.outfit.hair),
       // Judgement text is painted on canvas, so the font has to be ready first.
       Promise.race([Promise.all([document.fonts.load("italic 800 30px Kanit"), document.fonts.load('600 18px Kanit')]), wait(2500)]),
     ]);

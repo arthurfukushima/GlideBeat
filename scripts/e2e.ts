@@ -3,7 +3,8 @@
 //   - two-handed maps of a few songs with two scripted thumbs, and genuine touches with two fingers
 //   - a run without input, which has to fail
 //   - the menus, pause/resume, settings, calibration and a genuine touch
-//   - data saved by an older version, and a dancer that fails to download
+//   - the style screen: hair, clothes and colours, and that she still wears them after a reload
+//   - data saved by an older version, and a dancer or a hairstyle that fails to download
 // Add words to run only the checks with one of them in the name:   npm run e2e -- duo menus
 // Set E2E_PORT to run it next to another copy of the project.
 // Up to MAX_GAMES run at the same time; more would make frames late and fail good maps.
@@ -222,11 +223,76 @@ async function menus(b: Browser) {
   await p.context().close();
 }
 
-/** Data from when the dancer could still be dressed: the clothes go, the rest stays. */
+/** Dresses her, and expects to find her like that after a reload. */
+async function style(b: Browser) {
+  const p = await open(b, 'style', '', { width: 390, height: 844 });
+  /** Meshes on show, and the bones of her hairstyle. */
+  const look = () => p.evaluate(() => {
+    const { model } = window.__gb.app.stage.dancer as unknown as { model: { parts: Map<string, { visible: boolean }[]>; bones: Map<string, unknown>; dyes: Map<string, { uMain: { value: { getHexString(): string } } }> } };
+    return { on: [...model.parts].filter(([, [o]]) => o.visible).map(([name]) => name), bones: [...model.bones.keys()], tee: model.dyes.get('tee')!.uMain.value.getHexString() };
+  });
+  const wears = async (when: string) => {
+    const l = await look();
+    check(l.bones.some((n) => n.startsWith('pony')), `style, ${when}: no ponytail`);
+    check(l.on.includes('tee') && !l.on.includes('cami') && l.on.includes('skin_shoes') && !l.on.includes('sneakers'), `style, ${when}: shows ${l.on}`);
+    check(l.tee === 'ee8a78', `style, ${when}: the T-shirt is #${l.tee}`);
+  };
+  await p.tap('[data-act=enter]');
+  await p.tap('[data-act=style]');
+  await p.tap('[data-act=piece][data-id=ponytail]');
+  await p.waitForFunction(() => window.__gb.save.outfit.hair === 'ponytail');
+  await p.tap('[data-act=colour][data-id=mint]');
+  await p.tap('[data-tab=top]');
+  await p.tap('[data-act=colour][data-id=coral]');
+  await p.tap('[data-tab=shoes]');
+  await p.tap('[data-act=piece][data-id=none]');
+  check((await p.locator('.rack .on').count()) === 1 && (await p.locator('#colours button').count()) === 0, 'style: bare feet still offer colours');
+  await wears('at once');
+  // Dragging beside the rows turns her.
+  await p.mouse.move(150, 300);
+  await p.mouse.down();
+  await p.mouse.move(250, 300, { steps: 4 });
+  await p.mouse.up();
+  check(await p.evaluate(() => Math.abs(window.__gb.app.stage.dancer.turn - 1.2) < 0.01), 'style: dragging did not turn her');
+  await p.tap('[data-act=close-style]');
+  await p.waitForFunction(() => Math.abs(window.__gb.app.stage.dancer.turn) < 0.01, undefined, { timeout: 8000 });
+  await p.reload();
+  await p.waitForFunction(() => !!window.__gb);
+  await wears('after a reload');
+  const kept = await p.evaluate(() => window.__gb.save.outfit);
+  check(kept.hairColour === 'mint' && kept.worn.bottom === 'pants', `style: not kept after a reload (${JSON.stringify(kept)})`);
+  console.log('style                  hair, clothes and colours kept');
+  await p.context().close();
+}
+
+/** A hairstyle that fails to download: she keeps hers, and the next try works. */
+async function failedHair(b: Browser) {
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => problems.push(`failed hair: ${e.message.slice(0, 200)}`));
+  await p.goto(base);
+  await p.waitForSelector('[data-act=enter]');
+  await p.tap('[data-act=enter]');
+  await p.tap('[data-act=style]');
+  await p.route('**/bob*.glb', (r) => r.abort());
+  await p.tap('[data-act=piece][data-id=bob]');
+  await p.waitForSelector('#toast.on');
+  const chosen = () => p.evaluate(() => [window.__gb.save.outfit.hair, document.querySelector<HTMLElement>('#pieces .on')!.dataset.id].join());
+  check((await chosen()) === 'long,long', `failed hair: ${await chosen()} chosen`);
+  await p.unroute('**/bob*.glb');
+  await p.tap('[data-act=piece][data-id=bob]');
+  await p.waitForFunction(() => window.__gb.save.outfit.hair === 'bob');
+  check((await chosen()) === 'bob,bob', `failed hair, second try: ${await chosen()} chosen`);
+  console.log('failed hair            she keeps hers, second try works');
+  await ctx.close();
+}
+
+/** Data from the first dancer: her clothes go, the rest stays. An outfit with things that don't exist is repaired. */
 async function oldSave(b: Browser) {
   const best = { score: 812345, rank: 'A', accuracy: 0.93, fullCombo: true };
-  const p = await open(b, 'old save', '', undefined, { style: { hair: 'bob', topColor: 'cherry' }, best: { 'neon-skyline:hard': best }, settings: { quality: 'low', offset: 25 }, lastDifficulty: 'hard', tutorialDone: true });
+  const p = await open(b, 'old save', '', undefined, { style: { hair: 'bob', topColor: 'cherry' }, outfit: { hair: 'mohawk', worn: { top: 'none', shoes: 7 } }, best: { 'neon-skyline:hard': best }, settings: { quality: 'low', offset: 25 }, lastDifficulty: 'hard', tutorialDone: true });
   const kept = await p.evaluate(() => window.__gb.save);
+  check(JSON.stringify([kept.outfit.hair, kept.outfit.worn]) === '["long",{"top":"none","bottom":"pants","shoes":"sneakers"}]', `old save: outfit ${JSON.stringify(kept.outfit)}`);
   check(!('style' in kept) && JSON.stringify(kept.best['neon-skyline:hard']) === JSON.stringify(best) && kept.settings.offset === 25 && kept.lastDifficulty === 'hard', `old save: ${JSON.stringify(kept)}`);
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');
@@ -265,6 +331,8 @@ const MAX_GAMES = Number(process.env.E2E_GAMES ?? 9);
 const DUO_SONGS = SONGS.filter((s) => ['hyperglide', 'last-bell', 'neon-skyline'].includes(s.id));
 const queue = [
   () => guard('menus', () => menus(next())),
+  () => guard('style', () => style(next())),
+  () => guard('failed hair', () => failedHair(next())),
   () => guard('old save', () => oldSave(next())),
   () => guard('failed download', () => failedDownload(next())),
   () => guard('no input', () => failRun(next())),

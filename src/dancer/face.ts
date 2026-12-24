@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HAIR_COLOURS, type HairColour } from './wardrobe.ts';
 
 export type Mood = 'smile' | 'joy' | 'cool' | 'wink' | 'wow' | 'worried' | 'sad' | 'star';
 
@@ -10,7 +11,6 @@ const PEN = '#41241b';
 const LID = '#44291f';
 const MOUTH = '#a34f45';
 const TONGUE = '#e98f84';
-const BROW = '#d6bd8e';
 const EYE = 35, EYE_ROW = 363.6;
 const TAU = Math.PI * 2;
 type P = [number, number];
@@ -21,6 +21,8 @@ export class Face {
   private readonly g: CanvasRenderingContext2D;
   private key = '';
   private side = 0;
+  /** They have the colour of her hair. */
+  brows: HairColour['brow'] = HAIR_COLOURS[0].brow;
 
   constructor() {
     const c = document.createElement('canvas');
@@ -40,7 +42,7 @@ export class Face {
   draw(mood: Mood, blink: boolean, look: number, side = 0) {
     const q = Math.round(look * 4) / 4;
     this.side = Math.round(side * 3) / 3;
-    const key = `${mood}${blink}${q},${this.side}`;
+    const key = `${mood}${blink}${q},${this.side}${this.brows}`;
     if (key === this.key) return;
     this.key = key;
     const { g } = this;
@@ -127,16 +129,16 @@ export class Face {
     const at = (d: number, dy: number): P => [MID + s * d, 326.4 + lift + dy];
     const top = [at(21.6, 1 + tilt), at(27, -1.2 + tilt * 0.6), at(35, -2 + tilt * 0.1), at(43, -0.6 - tilt * 0.3), at(50, 2.4 - tilt * 0.5)];
     const low = [at(50, 2.4 - tilt * 0.5), at(42, 0.9 - tilt * 0.3), at(34, 0.3 + tilt * 0.1), at(27, 1.2 + tilt * 0.6), at(21.6, 3 + tilt)];
-    const { g } = this;
-    g.fillStyle = BROW;
+    const { g, brows: [hairs, below, above] } = this;
+    g.fillStyle = hairs;
     g.beginPath();
     this.path(top);
     this.path(low, false);
     g.closePath();
     g.fill();
-    this.line(low, 0.6, '#8d6a50');
-    this.line([low[4], top[0]], 0.6, '#8d6a50');
-    this.line(top, 0.9, '#6b4736');
+    this.line(low, 0.6, below);
+    this.line([low[4], top[0]], 0.6, below);
+    this.line(top, 0.9, above);
   }
 
   /** Traced from the sheet's close-up. d counts outwards from the middle of the iris, y downwards. */

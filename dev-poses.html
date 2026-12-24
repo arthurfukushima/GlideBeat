@@ -11,5 +11,6 @@
   const q = new URLSearchParams(location.search);
   if (q.has('turnaround')) import('/src/dev/turnaround.ts');
   else if (q.has('dance')) import('/src/dev/dance.ts');
+  else if (q.has('colours')) import('/src/dev/colours.ts');
   else import('/src/dev/poses.ts');
 </script>

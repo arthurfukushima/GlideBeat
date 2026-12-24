@@ -7,6 +7,7 @@ import type { Quality } from '../core/store.ts';
 import { Dancer } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
 import type { DancerFile } from '../dancer/model.ts';
+import { hairOf, type Outfit } from '../dancer/wardrobe.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
 import { Confetti, Sparks } from './particles.ts';
@@ -14,7 +15,12 @@ import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shade
 
 type Level = 'high' | 'medium' | 'low';
 /** How the dancer is framed: top half while playing, or full height behind menus. */
-export type Shot = 'play' | 'title' | 'select' | 'results';
+export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHair' | 'styleShoes';
+/** Metres that must stay visible, the height in the middle of the frame, and how steeply the camera looks down. */
+const FRAMES: Record<Shot, { w: number; h: number; y: number; pitch?: number }> = {
+  play: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 },
+  style: { w: 1.35, h: 3.1, y: 0.4 }, styleHair: { w: 0.8, h: 1.5, y: 1.1 }, styleShoes: { w: 0.7, h: 1.15, y: -0.14, pitch: 0.22 },
+};
 
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
 
@@ -50,11 +56,15 @@ export class Stage {
   private wantPitch = 0.05;
   private camX = 0;
   private shot: Shot = 'title';
+  private readonly view = { dist: 5, y: 0.7 };
+  /** The camera glides between shots of the style screen and cuts between all others. */
+  private glide = false;
   private readonly freq = new Uint8Array(256);
   calm = false;
 
-  constructor(canvas: HTMLCanvasElement, dancer: DancerFile, hair: DancerFile) {
-    this.dancer = new Dancer(dancer, hair);
+  constructor(canvas: HTMLCanvasElement, dancer: DancerFile, hair: DancerFile, outfit: Outfit) {
+    this.dancer = new Dancer(dancer, hair, hairOf(outfit).style);
+    this.dancer.wear(outfit);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#05040f');
     const { scene } = this;
@@ -133,6 +143,8 @@ export class Stage {
   }
 
   setShot(shot: Shot) {
+    if (shot === this.shot) return;
+    this.glide = shot.startsWith('style') && this.shot.startsWith('style');
     this.shot = shot;
   }
 
@@ -262,17 +274,18 @@ export class Stage {
 
   private frame(dt: number, beat: number) {
     const slow = 1 - Math.exp(-dt * 1.6);
-    const free = this.shot !== 'play';
+    const free = this.shot !== 'play', F = FRAMES[this.shot];
     this.camYaw += ((free ? 0 : this.wantYaw) - this.camYaw) * slow;
-    this.camPitch += ((free ? 0.03 : this.wantPitch) - this.camPitch) * slow;
+    this.camPitch += ((free ? F.pitch ?? 0.03 : this.wantPitch) - this.camPitch) * slow;
     this.punch *= Math.exp(-dt * 7);
     const cam = this.camera;
     const aspect = this.width / this.height;
-    // Metres that must stay visible, and where the dancer sits in the frame (0 = bottom, 1 = top).
-    const F = { play: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 } }[this.shot];
     const tan = Math.tan((cam.fov * Math.PI) / 360);
-    const { y } = F;
-    const dist = Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) * (1 - this.punch * (this.calm ? 0.015 : 0.045));
+    const move = this.glide ? 1 - Math.exp(-dt * 7) : 1;
+    this.view.dist += (Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) - this.view.dist) * move;
+    this.view.y += (F.y - this.view.y) * move;
+    const { y } = this.view;
+    const dist = this.view.dist * (1 - this.punch * (this.calm ? 0.015 : 0.045));
     const yaw = this.camYaw + Math.sin(beat * 0.098) * 0.07;
     const pitch = this.camPitch + Math.sin(beat * 0.061) * 0.02;
     // Follow the dancer sideways so slides and lunges stay in frame.
