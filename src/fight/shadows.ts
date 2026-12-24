@@ -41,7 +41,8 @@ const FRAG = /* glsl */ `
       float nv = clamp(dot(N, V), 0.0, 1.0);
       vec3 col = mix(vec3(0.004, 0.002, 0.014), vec3(0.02, 0.012, 0.055) * uKey, smoothstep(-0.02, 0.08, d) * 0.6 + smoothstep(0.5, 0.58, d) * 0.4);
       col += vTint * (smoothstep(0.34, 0.8, 1.0 - nv) + 0.045) * mix(0.3, 1.15, vFx.z);
-      col = mix(col, mix(vTint, vec3(1.0), 0.25), vFx.y * vFx.y * 0.75);
+      // The closer to the camera, the dimmer the flash of a blow: up there it covers a lot of the screen.
+      col = mix(col, mix(vTint, vec3(1.0), 0.25), vFx.y * vFx.y * mix(0.3, 0.75, smoothstep(2.4, 6.0, distance(cameraPosition, vP))));
       col += vTint * 0.45 * step(vFx.x, 0.99) * smoothstep(0.16, 0.0, vFx.x - n);
     #endif
     // Below the floor it is a reflection.

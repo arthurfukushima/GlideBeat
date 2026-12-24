@@ -7,9 +7,9 @@ import type { Quality } from '../core/store.ts';
 import { Dancer } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
 import type { Effects, Foe, Spot } from '../fight/brawl.ts';
-import { FOV, LOOK, overhead } from '../fight/overhead.ts';
 import type { Road } from '../fight/road.ts';
 import { Shadows } from '../fight/shadows.ts';
+import { BACK, FOV, HIGH, PITCH } from '../fight/shoulder.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
 import { Confetti, Impacts, Sparks } from './particles.ts';
@@ -18,7 +18,9 @@ import { Street } from './street.ts';
 import { Trails } from './trail.ts';
 
 type Level = 'high' | 'medium' | 'low';
-/** How the character is framed: from above while playing, or full height behind menus. */
+/** The lens for the menus, which flatters her. The fight has a wider one. */
+const LENS = 30;
+/** How the character is framed: over her shoulder while playing, or full height behind menus. */
 export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHead';
 
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
@@ -27,12 +29,22 @@ const cA = new THREE.Color(), cB = new THREE.Color(), cL = new THREE.Color(), cG
 const cF = new THREE.Color(), cT = new THREE.Color();
 const v = new THREE.Vector3();
 const HIT = ['#4fe6ff', '#ff5fc4', '#ffc44d'];
+const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+
+/** What the camera has to know about the fight. */
+interface Chase {
+  /** Metres per second at which it is catching up with her, and metres the street has moved to its right. */
+  readonly falling: number;
+  readonly aside: number;
+  /** How much of her is behind targets, from 0 to 1. */
+  readonly shaded: number;
+}
 
 export class Stage implements Effects {
   readonly dancer = new Dancer();
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 40);
+  private readonly camera = new THREE.PerspectiveCamera(LENS, 1, 0.1, 130);
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
   private readonly beams: Beam[] = [];
@@ -41,6 +53,13 @@ export class Stage implements Effects {
   private readonly hall = new THREE.Group();
   private readonly street = new Street();
   private road: Road | null = null;
+  private chase: Chase | null = null;
+  /** The camera steps back to show all of her, from 0 to 1, once there is nothing left to touch. */
+  private wide = 0;
+  private over = false;
+  /** Metres the scene ran ahead of whatever isn't moving along with it, in the last frame. */
+  private readonly moved = { x: 0, z: 0 };
+  private aside = 0;
   /** Metres down the street, what to add to the road's own count, and the speed. */
   private travel = 0;
   private shift = 0;
@@ -168,8 +187,10 @@ export class Stage implements Effects {
     const dpr = Math.min(devicePixelRatio || 1, (this.shot === 'play' ? { high: 1.6, medium: 1.2, low: 1 } : { high: 2, medium: 1.4, low: 1 })[this.level]);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
-    this.sparks.scale.value = this.height * dpr * 1.6;
-    this.impacts.scale.value = this.height * dpr * 1.87;
+    // Pixels for one metre, a metre away.
+    const metre = (this.height * dpr) / 2 / Math.tan(((this.shot === 'play' ? FOV : LENS) * Math.PI) / 360);
+    this.sparks.scale.value = metre * 0.86;
+    this.impacts.scale.value = metre;
     this.composer?.dispose();
     this.bloom?.dispose();
     this.composer = null;
@@ -208,9 +229,11 @@ export class Stage implements Effects {
 
   /** A blow lands on an enemy. */
   impact(x: number, y: number, z: number, power: number, tint: 0 | 1 | 2) {
-    this.impacts.burst(x, y, z, power, HIT[tint], this.calm);
+    // A blow close to the camera flashes smaller, or it would light up half the screen.
+    const p = this.camera.position;
+    this.impacts.burst(x, y, z, power, HIT[tint], this.calm, Math.min(1, Math.hypot(x - p.x, y - p.y, z - p.z) / 5.5));
     // Fever: more scraps, in the next colour of the rainbow. No second flash, which would drown the targets.
-    if (this.fever) this.impacts.burst(x, y, z, Math.min(1.7, power * 1.4), cF.setHSL((lights.uTime.value * 0.6) % 1, 1, 0.6), this.calm, false);
+    if (this.fever) this.impacts.burst(x, y, z, Math.min(1.7, power * 1.4), cF.setHSL((lights.uTime.value * 0.6) % 1, 1, 0.6), this.calm, 0);
   }
 
   /** An enemy's blow lands on the hero. */
@@ -225,12 +248,20 @@ export class Stage implements Effects {
   }
 
   /** The road of a new song, or null for the stage of the menus. */
-  drive(road: Road | null) {
+  drive(road: Road | null, chase: Chase | null = null) {
     this.road = road;
+    this.chase = chase;
+    this.wide = this.aside = 0;
+    this.over = false;
     this.street.crossings = road?.crossings ?? [];
     this.shift = 0;
     this.pace = 0;
     this.lastT = Infinity;
+  }
+
+  /** The last note is over, or she is down: the camera steps back. */
+  release() {
+    this.over = true;
   }
 
   /** Moves the camera, the hero and the fight down the street. Returns the metres of this frame. */
@@ -254,7 +285,10 @@ export class Stage implements Effects {
 
   private settle(t: number, moved: number) {
     this.lastT = t;
-    this.street.update(this.travel);
+    const aside = this.chase?.aside ?? 0;
+    this.moved.x = aside - this.aside;
+    this.aside = aside;
+    this.street.update(this.travel, aside);
     return moved;
   }
 
@@ -332,8 +366,11 @@ export class Stage implements Effects {
     look.uAmbient.value.copy(cL).lerp(cG, 0.25).multiplyScalar(0.72).addScalar(0.16);
     const play = this.shot === 'play';
     // Whatever doesn't run along with her falls behind.
-    const moved = play ? this.advance(t, dt) : 0;
-    this.dancer.walking = play && this.road ? this.pace : 0;
+    const { moved } = this;
+    moved.x = 0;
+    moved.z = play ? this.advance(t, dt) : 0;
+    this.dancer.walking = play && this.road ? Math.max(0, this.pace - (this.chase?.falling ?? 0)) : 0;
+    look.uShaded.value += ((play && !this.over ? this.chase?.shaded ?? 0 : 0) - look.uShaded.value) * (1 - Math.exp(-dt * 14));
     this.dancer.update(t, beat, dt, energy);
     if (play) this.trails.update(dt, lights.uTime.value, this.dancer.body, cT.copy(cL).lerp(cA, 0.5), this.rainbow, moved);
     else this.trails.mesh.visible = false;
@@ -358,14 +395,14 @@ export class Stage implements Effects {
     this.street.group.visible = play;
     lights.uMid.value = play ? 0.9 : -0.2;
     lights.uQuiet.value = play ? 1 : 0;
-    if (play) return this.above();
+    if (play) return this.follow(dt);
     const slow = 1 - Math.exp(-dt * 1.6);
     this.camPitch += (0.03 - this.camPitch) * slow;
     const cam = this.camera;
     const aspect = this.width / this.height;
     // Metres that must stay visible, and where the fighter sits in the frame (0 = bottom, 1 = top).
     const F = { title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 }, style: { w: 1.35, h: 3.1, y: 0.4 }, styleHead: { w: 0.62, h: 1.16, y: 1.2 } }[this.shot as Exclude<Shot, 'play'>];
-    const tan = Math.tan((cam.fov * Math.PI) / 360);
+    const tan = Math.tan((LENS * Math.PI) / 360);
     const move = this.glide ? 1 - Math.exp(-dt * 7) : 1;
     this.view.dist += (Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) - this.view.dist) * move;
     this.view.y += (F.y - this.view.y) * move;
@@ -375,6 +412,7 @@ export class Stage implements Effects {
     const pitch = this.camPitch + Math.sin(beat * 0.061) * 0.02;
     // Follow the fighter sideways so lunges stay in frame.
     this.camX += (this.dancer.heart.x * 0.55 - this.camX) * (1 - Math.exp(-dt * 5));
+    cam.fov = LENS;
     cam.aspect = aspect;
     cam.position.set(this.camX + Math.sin(yaw) * Math.cos(pitch) * dist, y + Math.sin(pitch) * dist + 0.08, Math.cos(yaw) * Math.cos(pitch) * dist);
     cam.position.y = Math.max(0.12, cam.position.y);
@@ -384,13 +422,16 @@ export class Stage implements Effects {
     for (const b of this.beams) b.flare.lookAt(cam.position);
   }
 
-  /** The camera runs along with the fight and never sways, so an enemy stays exactly where it is touched. */
-  private above() {
+  /** Over her shoulder. All of its movement is in the street and in her, so an enemy stays exactly where it is touched. */
+  private follow(dt: number) {
     const cam = this.camera;
-    const { eye } = overhead(this.width, this.height);
+    if (this.over) this.wide += (1 - this.wide) * (1 - Math.exp(-dt * 3.2));
+    const k = this.wide;
+    const { x, z } = this.dancer.position;
+    cam.fov = FOV;
     cam.aspect = this.width / this.height;
-    cam.position.set(eye.x, eye.y, eye.z);
-    cam.lookAt(LOOK.x, LOOK.y, LOOK.z);
+    cam.position.set(mix(0, x, k), mix(HIGH, 1.5, k), mix(BACK, z + 3.7, k));
+    cam.rotation.set(-mix(PITCH, 0.12, k), 0, 0);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
   }

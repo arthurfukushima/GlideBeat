@@ -9,8 +9,8 @@ import { POSES } from '../src/dancer/poses.ts';
 import { BODIES, Brawl, type Foe, type Hero, type Spot } from '../src/fight/brawl.ts';
 import { figure } from '../src/fight/figure.ts';
 import { Floor } from '../src/fight/floor.ts';
-import { FOV, LOOK, overhead, TOUCH_Y } from '../src/fight/overhead.ts';
 import { Road } from '../src/fight/road.ts';
+import { BACK, FOV, HIGH, HORIZON, PITCH, shoulder } from '../src/fight/shoulder.ts';
 import { blowOf, FINISHERS, planStrikes, strikeFor } from '../src/fight/strikes.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
 import { makeLayout, toPx } from '../src/game/layout.ts';
@@ -24,7 +24,7 @@ const chart = (notes: ChartNote[], hands: Hands = 1): Chart => ({ song: 'test', 
 const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** A fight without a screen. The hero moves the way the real one does. */
-function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Road | null } = {}) {
+function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Road | null, calm = false } = {}) {
   const layout = makeLayout(360, 640, mirror, 0, hands);
   const events: GameEvent[] = [];
   const at: Spot = { x: 0, z: 0 };
@@ -58,23 +58,23 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Ro
     events.push(e);
     brawl.on(e, { t: g.time, spb: 60 / c.bpm, tier: 0 });
   });
-  const floor = new Floor(g, road);
+  const floor = new Floor(g, road, calm);
   const impact = (x: number, _y: number, z: number) => {
     seen.impacts++;
     seen.reach.push(apart(at, { x, z }));
   };
   const brawl: Brawl = new Brawl(g, hero, { impact, hurt: () => void seen.hurts++, streak: () => {} }, floor);
-  /** Places she was sent to without a tap: metres to the closest enemy on its way, before and after. */
-  const sent: { from: number; to: number }[] = [];
+  /** Places she was sent to without a tap: metres to the closest enemy on its way, before and after, and metres down the street. */
+  const sent: { from: number; to: number; ahead: number }[] = [];
   const step = (t: number, dt = 1 / 60) => {
     g.update(t);
     walk(t, dt);
     const before = { ...place };
     const stunts = seen.stunts.length;
     brawl.update(t, dt);
-    if (apart(place, before) > 0.02 && stunts === seen.stunts.length && !g.notes.some((l) => l.state === 'active' || l.state === 'armed')) {
-      const near = (p: Spot) => Math.min(...g.notes.filter((l) => l.state === 'idle' && l.n.t - t < 0.9).map((l) => apart(p, floor.spot(l, t))));
-      sent.push({ from: near(at), to: near(place) });
+    if (apart(place, before) > 0.001 && stunts === seen.stunts.length && !g.notes.some((l) => l.state === 'active' || l.state === 'armed')) {
+      const near = (p: Spot) => Math.min(...g.notes.filter((l) => l.state === 'idle' && l.n.t - t < 1.1).map((l) => apart(p, floor.spot(l, t))));
+      sent.push({ from: near(before), to: near(place), ahead: before.z - place.z });
     }
     const here = brawl.foes.filter((f) => f) as Foe[];
     here.forEach((f) => seen.foes.add(f));
@@ -156,11 +156,12 @@ describe('one enemy', () => {
   it('runs up to the hero and hits her when its note is missed, then slips away', () => {
     const a = arena(chart([note({ y: 1 })]));
     a.run(0, 2);
-    expect(apart(a.foe()!, a.hero.position)).toBeGreaterThan(1);
-    a.run(2, 2.4);
+    const { x, z } = a.hero.position;
+    expect(apart(a.foe()!, { x, z })).toBeGreaterThan(0.65);
+    a.run(2, 2.3);
     expect(a.foe()!.state).toBe('leaving');
     expect(apart(a.foe()!, a.hero.position)).toBeLessThan(0.7);
-    expect(a.hero.position).toEqual({ x: 0, z: 0 });
+    expect(apart(a.hero.position, { x, z })).toBeLessThan(0.2);
     expect(a.blows).toEqual(['hurtL']);
     expect([a.seen.hurts, a.seen.impacts, a.g.board.kos]).toEqual([1, 0, 0]);
     expect(a.g.board.hp).toBeCloseTo(0.89);
@@ -209,31 +210,41 @@ describe('one enemy', () => {
 
 const SCREENS = [[320, 568], [360, 640], [390, 844], [499, 960]] as const;
 
-describe.each(SCREENS)('seen from above at %i x %i', (w, h) => {
-  const view = overhead(w, h);
+describe.each(SCREENS)('seen over her shoulder at %i x %i', (w, h) => {
+  const view = shoulder(w, h);
   it('matches the camera of the stage', () => {
-    const cam = new THREE.PerspectiveCamera(FOV, w / h, 0.1, 40);
-    cam.position.set(view.eye.x, view.eye.y, view.eye.z);
-    cam.lookAt(LOOK.x, LOOK.y, LOOK.z);
+    const cam = new THREE.PerspectiveCamera(FOV, w / h, 0.1, 130);
+    cam.position.set(0, HIGH, BACK);
+    cam.rotation.set(-PITCH, 0, 0);
     cam.updateMatrixWorld();
-    for (const [x, y, z] of [[0, 0, 0], [1.2, 0.85, 2], [-1.4, 1.6, -1.1], [0.3, 0, 3]]) {
+    for (const [x, y, z] of [[0, 0, 0], [1.2, 0.85, -2], [-1.4, 1.6, -1.1], [0.3, 0, -30]]) {
       const p = new THREE.Vector3(x, y, z).project(cam);
       const [px, py] = view.pixel(x, y, z);
       expect(px).toBeCloseTo((p.x * 0.5 + 0.5) * w, 3);
       expect(py).toBeCloseTo((0.5 - p.y * 0.5) * h, 3);
     }
+    expect(view.pixel(0, 0, -1e6)[1]).toBeCloseTo(HORIZON * h, 1);
   });
-  it.each([1, 2] as const)('puts every enemy exactly under its note, on open floor (%i hands)', (hands) => {
+  it('shows her from the hips up while she waits, below the horizon', () => {
+    expect(view.pixel(0, 1.7, 0)[1]).toBeGreaterThan(HORIZON * h);
+    expect(view.pixel(0, 0.95, 0)[1]).toBeLessThan(h);
+    expect(view.pixel(0, 0.4, 0)[1]).toBeGreaterThan(h);
+  });
+  it.each([1, 2] as const)('has the body of every enemy right behind its note, on open street (%i hands)', (hands) => {
     for (const mirror of [false, true]) {
       const l = makeLayout(w, h, mirror, 0, hands);
       for (const [x, y] of [[0, 0], [1, 0], [0.5, 0.5], [0, 1], [1, 1]]) {
         const [px, py] = toPx(l, x, y);
         const at = view.spot(px, py);
-        const [qx, qy] = view.pixel(at.x, TOUCH_Y, at.z);
+        const [qx, qy] = view.pixel(at.x, at.y, at.z);
         expect(Math.hypot(qx - px, qy - py)).toBeLessThan(0.01);
-        // On the road, and with its feet on screen.
+        // Touched between the shins and the head.
+        expect(at.y).toBeGreaterThan(0.3);
+        expect(at.y).toBeLessThan(1.4);
+        // On the road, further from the camera than she is, and not too far for a leap.
         expect(Math.abs(at.x)).toBeLessThan(1.85);
-        expect(view.pixel(at.x, 0, at.z)[1]).toBeLessThan(h + 60);
+        expect(at.z).toBeLessThan(-0.55);
+        expect(at.z).toBeGreaterThan(-5.5);
         // Big enough to aim at.
         expect(view.pixel(at.x, 0, at.z)[1] - view.pixel(at.x, 1.45, at.z)[1]).toBeGreaterThan(l.noteR * 2);
       }
@@ -246,7 +257,7 @@ describe('the hero', () => {
     const a = arena(chart([note({ type: 'flick', dir, x })]), { mirror });
     const l = a.g.notes[0];
     const spot = a.floor.spot(l, 2);
-    const at = a.floor.post(l, spot, 0.7, { x: 0, z: 0 });
+    const at = a.floor.post(l, spot, 0.7, { x: 0, z: 0 }, [], 2);
     return { spot, at, fling: a.floor.fling(l, spot, at) };
   };
   it('waits for the tap, then leaps at the enemy already in the blow', () => {
@@ -254,7 +265,10 @@ describe('the hero', () => {
       const n = note({ x, y });
       const a = arena(chart([n]));
       a.run(0, 2);
-      expect(a.hero.position).toEqual({ x: 0, z: 0 });
+      // At the camera's side, and clear of the target.
+      expect(Math.abs(a.hero.position.z)).toBeLessThan(0.02);
+      expect(Math.abs(a.hero.position.x)).toBeGreaterThan(0.2);
+      expect(a.floor.behind([a.g.notes[0]], 2, a.hero.position)).toBeLessThan(0.2);
       expect(a.blows).toEqual([]);
       a.g.down(1, 2, ...a.px(n));
       expect(a.blows).toHaveLength(1);
@@ -303,14 +317,63 @@ describe('the hero', () => {
       }
     }
   });
-  it('makes room for an enemy that comes up where she stands', () => {
-    const n = [note({ t: 2, end: 2 }), note({ t: 3, end: 3 })];
+  it('holds her ground after a blow while the camera catches up, round the enemies on the way', () => {
+    // A far one first. The next one stands between that place and the camera.
+    const n = [note({ x: 0.5, y: 0 }), note({ t: 4, end: 4, x: 0.5, y: 0.6 })];
     const a = arena(chart(n));
-    const spot = a.floor.spot(a.g.notes[0], 2);
-    a.hero.goTo(spot.x, spot.z);
-    a.run(0, 1.9);
-    expect(apart(a.hero.position, spot)).toBeGreaterThan(0.6);
-    expect(apart(a.hero.position, spot)).toBeLessThan(1);
+    a.run(0, 2);
+    a.g.down(1, 2, ...a.px(n[0]));
+    a.run(2, 2.15);
+    expect(a.hero.position.z).toBeLessThan(-3);
+    for (let t = 2.15; t < 3.95; t += 1 / 60) {
+      const before = a.hero.position.z;
+      a.step(t);
+      if (t > 2.7 && !a.seen.stunts.length) expect(a.hero.position.z).toBeGreaterThan(before - 0.01);
+      if (t > 3) expect(apart(a.hero.position, a.foe(1)!)).toBeGreaterThan(0.55);
+    }
+    expect(a.hero.position.z).toBeGreaterThan(-0.5);
+  });
+  it('waits at the shoulder that leaves the next target in view', () => {
+    for (const mirror of [false, true]) {
+      for (const x of [0, 0.2, 0.8, 1]) {
+        const a = arena(chart([note({ x, y: 0.8 })]), { mirror });
+        a.run(0, 1.9);
+        expect(Math.sign(a.hero.position.x)).toBe((x < 0.5 ? 1 : -1) * (mirror ? -1 : 1));
+      }
+    }
+  });
+  it('lands where she neither hides the next target nor steps on its enemy', () => {
+    for (const x of [0.15, 0.85]) {
+      const a = arena(chart([note({ x: 0.5, y: 0.5 }), note({ t: 2.4, end: 2.4, x, y: 0.5 })]));
+      a.run(0, 2);
+      a.g.down(1, 2, ...a.px(note({ x: 0.5, y: 0.5 })));
+      a.run(2, 2.15);
+      expect(a.floor.behind([a.g.notes[1]], 2.15, a.hero.position)).toBeLessThan(0.3);
+      expect(apart(a.hero.position, a.floor.spot(a.g.notes[1], 2.4))).toBeGreaterThan(0.7);
+    }
+  });
+  it('takes the camera along sideways, but never far, and not at all for players who want less movement', () => {
+    const notes = Array.from({ length: 16 }, (_, i) => note({ t: 2 + i, end: 2 + i, x: i % 4 < 2 ? 0 : 1, y: 0.7 }));
+    const strays = (calm: boolean) => {
+      const a = arena(chart(notes), { calm });
+      let most = 0;
+      let jump = 0;
+      for (let t = 0; t < 18; t += 1 / 60) {
+        const l = a.g.notes.find((q) => q.state === 'idle' && t >= q.n.t);
+        if (l) a.g.down(1, t, ...a.px(l.n));
+        const before = a.brawl.aside;
+        a.step(t);
+        most = Math.max(most, Math.abs(a.brawl.aside));
+        jump = Math.max(jump, Math.abs(a.brawl.aside - before));
+      }
+      expect(a.g.board.kos).toBe(16);
+      return { most, jump };
+    };
+    const { most, jump } = strays(false);
+    expect(most).toBeGreaterThan(0.1);
+    expect(most).toBeLessThanOrEqual(0.8);
+    expect(jump).toBeLessThan(0.05);
+    expect(strays(true).most).toBe(0);
   });
   it('only somersaults when there is time before the next enemy', () => {
     const stunts = (gap: number) => {
@@ -321,18 +384,19 @@ describe('the hero', () => {
     expect(stunts(1).length).toBeGreaterThan(5);
     for (const s of stunts(1)) expect((s.t + s.seconds - 2) % 1).toBeLessThan(1);
   });
-  it('stands beside the enemy, not in front of it', () => {
+  it('strikes from beside the enemy, and from where she is in view', () => {
     for (const x of [0, 0.3, 0.7, 1]) {
-      const a = arena(chart([note({ x })]));
-      const spot = a.floor.spot(a.g.notes[0], 2);
-      for (const from of [-1, 1]) {
-        const at = a.floor.post(a.g.notes[0], spot, 0.7, { x: from, z: 0 });
-        expect(Math.abs(at.x - spot.x)).toBeGreaterThan(0.6);
-        expect(at.z).toBeLessThan(spot.z);
-        // And on screen.
-        const [px] = overhead(360, 640).pixel(at.x, 0.85, at.z);
-        expect(px).toBeGreaterThan(20);
-        expect(px).toBeLessThan(340);
+      for (const y of [0, 0.5, 1]) {
+        const a = arena(chart([note({ x, y })]));
+        const spot = a.floor.spot(a.g.notes[0], 2);
+        for (const from of [-1, 1]) {
+          const at = a.floor.post(a.g.notes[0], spot, 0.7, { x: from, z: 0 }, [], 2);
+          expect(apart(at, spot)).toBeCloseTo(0.7, 5);
+          expect(Math.abs(at.x - spot.x)).toBeGreaterThan(0.45);
+          const [px] = shoulder(360, 640).pixel(at.x, 0.85, at.z);
+          expect(px).toBeGreaterThan(20);
+          expect(px).toBeLessThan(340);
+        }
       }
     }
   });
@@ -345,8 +409,9 @@ describe('the hero', () => {
       const { at, spot } = swipe(0, 0.5, mirror);
       expect(Math.sign(spot.x - at.x)).toBe(s);
     }
-    expect(swipe(-Math.PI / 2).fling.z).toBeLessThan(-2);
-    expect(swipe(Math.PI / 2).fling.z).toBeGreaterThan(2);
+    // Up into the air, or down into the street.
+    expect(swipe(-Math.PI / 2).fling.y).toBeGreaterThan(5);
+    expect(swipe(Math.PI / 2).fling.y).toBeLessThan(-3);
   });
 });
 
@@ -355,14 +420,14 @@ it('drags the enemy along the ribbon, right under the thumb', () => {
   const a = arena(chart([n]));
   a.run(0, 2);
   a.g.down(1, 2, ...a.px(n));
-  const view = overhead(360, 640);
+  const view = shoulder(360, 640);
   for (let t = 2; t < 3.95; t += 1 / 60) {
     const ball = a.g.ball(a.g.notes[0], t);
     a.g.move(1, t, ...ball);
     a.step(t);
     if (t < 2.2) continue;
     const f = a.foe()!;
-    const [px, py] = view.pixel(f.x, TOUCH_Y, f.z);
+    const [px, py] = view.pixel(f.x, view.spot(...ball).y, f.z);
     expect(Math.hypot(px - ball[0], py - ball[1])).toBeLessThan(a.layout.noteR * 0.7);
     // She keeps up.
     expect(Math.hypot(a.hero.position.x - f.x, a.hero.position.z - f.z)).toBeLessThan(0.95);
@@ -390,18 +455,18 @@ describe('the road', () => {
   ] as const;
   const road = new Road(sections, 0.5, 50);
   it('goes faster in a drop, and stops after the last note', () => {
-    expect(road.speed(3)).toBeCloseTo(1, 1);
-    expect(road.speed(32)).toBeCloseTo(2, 5);
+    expect(road.speed(3)).toBeCloseTo(1.2, 1);
+    expect(road.speed(32)).toBeCloseTo(2.4, 5);
     expect(road.speed(16)).toBeGreaterThan(road.speed(3));
-    expect(road.speed(46)).toBeCloseTo(1, 1);
+    expect(road.speed(46)).toBeCloseTo(1.2, 1);
     expect(road.speed(52)).toBe(0);
-    expect(new Road(sections, 0.5, 50, 0.5).speed(32)).toBeCloseTo(1, 5);
+    expect(new Road(sections, 0.5, 50, 0.5).speed(32)).toBeCloseTo(1.2, 5);
   });
   it('never jumps and never goes back', () => {
     for (let t = -1.5; t < 53; t += 1 / 60) {
       const step = road.at(t + 1 / 60) - road.at(t);
       expect(step).toBeGreaterThanOrEqual(0);
-      expect(step).toBeLessThan(2.1 / 60);
+      expect(step).toBeLessThan(2.5 / 60);
       expect(step * 60).toBeCloseTo(road.speed(t + 1 / 120), 1);
     }
     expect(road.at(60)).toBe(road.at(55));
@@ -426,6 +491,20 @@ describe('the road', () => {
     // She waits where she was, facing the way they are going.
     expect(moving.floor.rest).toBeCloseTo(Math.PI);
   });
+});
+
+it('no longer moves or turns her once the song is over', () => {
+  const a = arena(chart([note({ x: 0.2, y: 0.3 })]), { road: null });
+  a.run(0, 2);
+  a.g.down(1, 2, ...a.px(a.g.notes[0].n));
+  a.run(2, 2.16);
+  a.brawl.over = true;
+  const [sent, place] = [a.sent.length, { ...a.hero.position }];
+  a.hero.goTo(place.x, place.z);
+  a.hero.faceTo = () => expect.unreachable();
+  a.run(2.1, 4);
+  expect(a.sent).toHaveLength(sent);
+  expect(apart(a.hero.position, place)).toBeLessThan(0.01);
 });
 
 const read = <T>(id: string, name: string) => JSON.parse(readFileSync(new URL(`../public/songs/${id}/${name}.json`, import.meta.url), 'utf8')) as T;
@@ -459,11 +538,10 @@ describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c, road) => {
     // Nobody is left behind, and every one of them took a visible blow.
     expect(a.brawl.foes.every((f) => f === null)).toBe(true);
     expect(a.seen.impacts).toBeGreaterThanOrEqual(c.notes.length);
-    // She never walks up to an enemy before the tap. The only thing that moves her is one on her toes.
+    // Without a tap she never goes down the street to an enemy, and never through one on her way back.
     for (const s of a.sent) {
-      expect(s.from).toBeLessThan(0.65);
-      expect(s.to).toBeGreaterThan(0.5);
-      expect(s.to).toBeGreaterThan(s.from);
+      if (s.to < 0.6) expect(s.to).toBeGreaterThan(s.from - 0.01);
+      if (s.from > 0.8) expect(s.ahead).toBeLessThan(0.08);
     }
     // Every leap is quick, and with one thumb every blow connects.
     for (const l of a.leaps) expect(l.seconds).toBeLessThanOrEqual(0.5);

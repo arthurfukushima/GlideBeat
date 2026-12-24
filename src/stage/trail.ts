@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Moved } from './particles.ts';
 
 /** Places remembered, and points drawn on the smooth line through them. */
 const PLACES = 16;
@@ -72,9 +73,9 @@ export class Trails {
 
   /**
    * `body` holds the chest, hands and feet in the scene. `fever` from 0 to 1 makes the trails longer and
-   * colourful. `moved` is how far the scene ran ahead of the trails, in metres.
+   * colourful.
    */
-  update(dt: number, time: number, body: readonly THREE.Vector3[], color: THREE.Color, fever: number, moved = 0) {
+  update(dt: number, time: number, body: readonly THREE.Vector3[], color: THREE.Color, fever: number, moved: Moved) {
     this.u.uColor.value.copy(color);
     this.u.uRainbow.value = fever;
     this.u.uTime.value = time;
@@ -84,7 +85,10 @@ export class Trails {
       const at = this.at[r];
       const age = this.age[r];
       const power = this.power[r];
-      for (const q of at) q.z += moved;
+      for (const q of at) {
+        q.x += moved.x;
+        q.z += moved.z;
+      }
       const last = at.pop()!;
       const speed = dt > 0 && dt < 0.1 ? this.d.subVectors(p, at[0]).length() / dt : 0;
       at.unshift(last.copy(p));

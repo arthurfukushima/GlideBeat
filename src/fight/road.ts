@@ -4,8 +4,8 @@
 import type { Section } from '../music/score.ts';
 
 /** Metres per second in the calmest and the wildest parts of a song. */
-const SLOW = 1;
-const FAST = 2;
+const SLOW = 1.2;
+const FAST = 2.4;
 /** Seconds to change speed around a new section, and to come to a halt after the last note. */
 const EASE = 1.6;
 const STOP = 1.2;

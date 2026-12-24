@@ -136,6 +136,7 @@ export class App {
       list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
     }
     this.fieldEl.classList.toggle('live', name === 'play');
+    if (name === 'play') this.fieldEl.classList.remove('gone');
     // On the style screen the fists come down, so the clothes stay easy to see.
     this.stage.dancer.stance = name === 'style' ? 'groove' : 'guard';
     if (name === 'splash' || name === 'title' || name === 'first') this.setShot('title');

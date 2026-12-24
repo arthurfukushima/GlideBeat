@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+/** How far the scene ran ahead of whatever doesn't move along with it, in metres. */
+export interface Moved { x: number; z: number }
+const STILL: Moved = { x: 0, z: 0 };
+
 const COLORS = ['#ff5fa8', '#5ff0ff', '#ffd45e', '#9d7bff', '#7dff9b', '#ff9a5e'];
 
 /** Tumbling paper confetti, drawn with one instanced mesh. */
@@ -51,8 +55,7 @@ export class Confetti {
     this.mesh.visible = true;
   }
 
-  /** `moved` is how far the scene ran ahead of the confetti, in metres. */
-  update(dt: number, moved = 0) {
+  update(dt: number, moved = STILL) {
     if (this.alive <= 0) return;
     this.alive -= dt;
     this.mesh.visible = this.alive > 0;
@@ -64,9 +67,9 @@ export class Confetti {
       v[k] *= drag;
       v[k + 1] = v[k + 1] * drag - 1.9 * dt;
       v[k + 2] *= drag;
-      p[k] += (v[k] + Math.sin(r[i * 2] * 0.7 + i) * 0.22) * dt;
+      p[k] += (v[k] + Math.sin(r[i * 2] * 0.7 + i) * 0.22) * dt + moved.x;
       p[k + 1] += v[k + 1] * dt;
-      p[k + 2] += v[k + 2] * dt + moved;
+      p[k + 2] += v[k + 2] * dt + moved.z;
       r[i * 2] += r[i * 2 + 1] * dt;
       o.position.set(p[k], p[k + 1], p[k + 2]);
       o.rotation.set(r[i * 2], r[i * 2] * 0.7 + i, i);
@@ -116,7 +119,7 @@ export class Sparks {
     this.jet = Math.max(this.jet, seconds);
   }
 
-  update(dt: number, time: number, moved = 0) {
+  update(dt: number, time: number, moved = STILL) {
     const live = this.n - this.dust;
     if (this.jet > 0) {
       this.jet -= dt;
@@ -134,15 +137,18 @@ export class Sparks {
       const k = i * 3;
       this.vel[k + 1] -= 4.4 * dt;
       for (let a = 0; a < 3; a++) this.pos[k + a] += this.vel[k + a] * dt;
-      this.pos[k + 2] += moved;
+      this.pos[k] += moved.x;
+      this.pos[k + 2] += moved.z;
     }
     for (let i = live; i < this.n; i++) {
       const k = i * 3;
       this.pos[k] += Math.sin(time * 0.3 + i) * 0.03 * dt;
       this.pos[k + 1] += 0.05 * dt;
       if (this.pos[k + 1] > 2.7) this.pos[k + 1] = 0;
-      this.pos[k + 2] += moved;
-      if (this.pos[k + 2] > 3) this.pos[k + 2] -= 6;
+      this.pos[k] += moved.x;
+      this.pos[k + 2] += moved.z;
+      // Dust that has gone by turns up again further ahead.
+      if (this.pos[k + 2] > 1) this.pos[k + 2] -= 7;
     }
     this.points.geometry.attributes.position.needsUpdate = true;
     this.points.geometry.attributes.fade.needsUpdate = true;
@@ -202,10 +208,11 @@ export class Impacts {
     this.speed[i] = 1 / seconds;
   }
 
-  burst(x: number, y: number, z: number, power: number, color: THREE.ColorRepresentation, calm = false, star = true) {
+  /** `star` is the size of the flash in the middle, from 0 to 1. */
+  burst(x: number, y: number, z: number, power: number, color: THREE.ColorRepresentation, calm = false, star = 1) {
     this.c.set(color);
     const at: [number, number, number] = [x, y, z];
-    if (star) this.put(1, at, [0, 0, 0], (calm ? 0.5 : 0.72) * Math.min(1.35, power), 0.16);
+    if (star) this.put(1, at, [0, 0, 0], (calm ? 0.5 : 0.72) * Math.min(1.35, power) * star, 0.16);
     for (let i = 0; i < (calm ? 4 : 11) * power; i++) {
       const a = Math.random() * Math.PI * 2;
       const s = 1.2 + Math.random() * 3.2 * power;
@@ -223,12 +230,13 @@ export class Impacts {
     }
   }
 
-  update(dt: number, moved = 0) {
+  update(dt: number, moved = STILL) {
     for (let i = 0; i < this.n; i++) {
       const l = i * 4 + 1;
       if (this.look[l] >= 1) continue;
       this.look[l] = Math.min(1, this.look[l] + dt * this.speed[i]);
-      this.pos[i * 3 + 2] += moved;
+      this.pos[i * 3] += moved.x;
+      this.pos[i * 3 + 2] += moved.z;
       if (this.look[l - 1] > 0) continue;
       const k = i * 3;
       const drag = Math.exp(-dt * 3.5);

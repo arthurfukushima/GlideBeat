@@ -10,6 +10,8 @@ export const look = {
   /** Short glow pulse when an energy orb arrives. */
   uFlash: { value: 0 },
   uRainbow: { value: 0 },
+  /** 1 while a target lies over her: she steps back into the shade, so that it stands out. */
+  uShaded: { value: 0 },
 };
 
 const VERT = /* glsl */ `
@@ -32,7 +34,7 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   uniform vec3 uColor, uShade, uRimA, uRimB, uKey, uAmbient;
-  uniform float uTime, uSoft, uGloss, uIri, uGlow, uFlash, uReflect, uRainbow;
+  uniform float uTime, uSoft, uGloss, uIri, uGlow, uFlash, uReflect, uRainbow, uShaded;
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
@@ -71,6 +73,7 @@ const FRAG = /* glsl */ `
       float fade = smoothstep(-0.95, 0.0, vP.y);
       col *= fade * fade * 0.85;
     }
+    col = mix(col, mix(vec3(dot(col, vec3(0.3, 0.59, 0.11))) * vec3(0.8, 0.85, 1.2), col, 0.6) * 0.3, uShaded);
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
   }`;

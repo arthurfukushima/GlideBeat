@@ -80,7 +80,7 @@ export class Session {
     const end = o.chart.notes[o.chart.notes.length - 1].end;
     // Less movement for players who asked for less flashing.
     this.road = new Road(sections, this.spb, end, save.settings.reducedFlash ? 0.5 : 1);
-    this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic, this.road));
+    this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic, this.road, save.settings.reducedFlash));
     this.from = o.from ?? 0;
     if (this.from) this.logic.skipTo(this.from + 0.5);
     const { bot } = o;
@@ -114,7 +114,7 @@ export class Session {
     this.stage.dancer.baseMood = 'cool';
     this.stage.dancer.relax(this.from - LEAD_IN);
     this.stage.foes = this.brawl.foes;
-    this.stage.drive(this.road);
+    this.stage.drive(this.road, this.brawl);
     this.hud.show(true, this.song.tutorial);
     audio.play(this.buffer, this.from, LEAD_IN);
     // On a timer, not per frame: real touches also arrive while a frame is being drawn.
@@ -286,6 +286,10 @@ export class Session {
       case 'failed':
         this.state = 'failing';
         this.wait = 1.5;
+        this.brawl.over = true;
+        // The camera steps back, so the targets left no longer cover their enemies.
+        field.el.classList.add('gone');
+        stage.release();
         this.lastT = t;
         audio.windDown(1);
         stage.setFever(false);
@@ -376,6 +380,8 @@ export class Session {
     const { board } = this.logic;
     this.stage.setFever(false);
     this.field.fever = 0;
+    this.brawl.over = true;
+    this.stage.release();
     this.stage.dancer.goTo(0, 0);
     this.stage.dancer.faceTo(0);
     this.stage.dancer.trigger('victory', { t: this.time, spb: this.spb, tier: 1 });

@@ -22,8 +22,12 @@ const CONTACT = 0.05;
 const DASH = 0.1;
 /** Seconds without a note that a somersault needs, and how long she stays in a blow before the next thing. */
 const STUNT = 0.5;
-/** Seconds before its beat that she minds an enemy. */
+/** Seconds before its beat that she minds an enemy, and the metres she keeps from one that isn't due yet. */
 const SOON = 0.9;
+const CLEAR = 0.72;
+/** Metres per second at which she can sidestep, and the furthest the camera strays from the middle of the street. */
+const SIDESTEP = 2.2;
+const ASIDE = 0.8;
 const POSED = 0.07;
 
 /** Where something stands, in metres: +x is screen right, +z towards the camera. */
@@ -94,14 +98,22 @@ export interface Ground {
   spot(l: LiveNote, t: number): Spot;
   /** Where it comes from. */
   entry(l: LiveNote): Spot;
-  /** Where the hero lands to strike an enemy from `gap` metres away. */
-  post(l: LiveNote, spot: Spot, gap: number, hero: Spot): Spot;
+  /** Where the hero lands to strike an enemy from `gap` metres away, with the ones that come `next` in mind. */
+  post(l: LiveNote, spot: Spot, gap: number, hero: Spot, next: readonly LiveNote[], t: number): Spot;
 
   /** Where she looks when nobody is near, and how fast the ground slides by, in metres per second. */
   readonly rest: number;
   speed(t: number): number;
+  /** Where she waits at the camera's side: clear of the enemies that come next. */
+  home(next: readonly LiveNote[], t: number, from: Spot): Spot;
+  /** How much of her way back to that place the camera takes sideways, from 0 to 1. */
+  readonly follow: number;
   /** The closest place that is on screen. */
   inside(spot: Spot): Spot;
+  /** Fades from 1 to 0 for whoever would block the camera. */
+  clear(spot: Spot): number;
+  /** How much of the hero is behind the targets that come next, from 0 to 1. */
+  behind(next: readonly LiveNote[], t: number, hero: Spot): number;
   /** Speed of a beaten enemy, in metres per second. */
   fling(l: LiveNote, foe: Spot, hero: Spot): { x: number; y: number; z: number };
 }
@@ -138,12 +150,24 @@ export class Brawl {
   private target: Foe | null = null;
   private gap = 0.6;
   private landing: Spot = { x: 0, z: 0 };
+  /** Where she was last told to be. */
+  private readonly stand: Spot;
+  /** Metres per second at which the camera is coming up to her, while she holds her ground after a blow. */
+  falling = 0;
+  /** Metres the street has moved to the right of the screen, because the camera moved left. And in the last frame. */
+  aside = 0;
+  private slid = 0;
+  /** How much of her is behind targets, from 0 to 1. */
+  shaded = 0;
+  /** The song is over, won or lost: she no longer follows the fight. */
+  over = false;
 
   constructor(logic: GameLogic, hero: Hero, fx: Effects, ground: Ground) {
     this.logic = logic;
     this.hero = hero;
     this.fx = fx;
     this.ground = ground;
+    this.stand = { ...hero.position };
     this.strikes = planStrikes(logic.notes.map((l) => l.n));
   }
 
@@ -199,7 +223,7 @@ export class Brawl {
     if (chance(foe.note.index, 9) > 0.5) places.reverse();
     // Never down on the next enemy, nor next to it: she still has to leap at that one.
     const spot = next && this.ground.spot(next, next.n.t);
-    const found = places.find((p) => apart(p.to, { x, z }) > 0.5 && (!spot || apart(p.to, spot) > 1.15));
+    const found = places.find((p) => apart(p.to, { x, z }) > 0.5 && (!spot || (apart(p.to, spot) > 1.15 && this.ground.behind([next], next.n.t - 0.3, p.to) < 0.3)));
     if (!found) return;
     this.stunt = { at, ...found, seconds: Math.min(0.5, free - POSED - 0.05), c };
     if (found.move === 'flipOver' && foe.note.n.type !== 'flick') {
@@ -221,7 +245,7 @@ export class Brawl {
       const mid = { x: mates.reduce((s, f) => s + f.x, 0) / mates.length, z: mates.reduce((s, f) => s + f.z, 0) / mates.length };
       this.target = null;
       this.last = 'split';
-      this.turn(0);
+      this.turn(this.ground.rest);
       this.splitLands = c.t + this.leap({ x: mid.x, z: mid.z - 0.02 }, c.t);
       // Too far apart for her arms: the blow leaves her fists and flies the rest of the way.
       for (const f of mates) if (apart(f, mid) > 0.8) this.fx.streak(mid, f, f.tint);
@@ -242,12 +266,19 @@ export class Brawl {
     this.target = foe;
     this.last = move.slice(0, -1);
     this.gap = blowOf(move).reach + 0.1;
-    const at = this.ground.post(foe.note, foe, this.gap, p);
+    const at = this.ground.post(foe.note, foe, this.gap, p, this.coming(c.t, foe), c.t);
     this.turn(angle(at, foe));
     const seconds = this.leap(at, c.t);
     this.hero.trigger(move, { ...c, judge, accent, hold });
     this.busyAt = c.t;
     return seconds;
+  }
+
+  /** The notes of the enemies that are about to have their turn. */
+  private coming(t: number, but: Foe | null = null) {
+    const list: LiveNote[] = [];
+    for (const f of this.foes) if (f?.state === 'coming' && f !== but && f.note.n.t - t < SOON + 0.2) list.push(f.note);
+    return list;
   }
 
   private turn(yaw: number) {
@@ -264,13 +295,18 @@ export class Brawl {
     }
     const far = apart(at, this.hero.position);
     this.landing = at;
-    if (far < 0.25) {
-      this.hero.goTo(at.x, at.z);
-      return CONTACT;
-    }
+    this.send(at, far < 0.25);
+    if (far < 0.25) return CONTACT;
     const seconds = Math.min(0.14, 0.07 + 0.03 * far);
     this.hero.leap(at.x, at.z, t, seconds);
     return seconds;
+  }
+
+  /** `walk` is false when a leap takes her there. */
+  private send({ x, z }: Spot, walk = true) {
+    this.stand.x = x;
+    this.stand.z = z;
+    if (walk) this.hero.goTo(x, z);
   }
 
   private grab(foe: Foe, judge: Judge, c: BlowContext) {
@@ -297,7 +333,7 @@ export class Brawl {
       // One in each hand, out of reach of each other: she stays in the middle and strikes from afar.
       const mid = { x: (foe.x + mate.x) / 2, z: (foe.z + mate.z) / 2 };
       this.target = null;
-      this.hero.goTo(mid.x, mid.z);
+      this.send(mid);
       this.turn(angle(mid, foe));
       this.fx.streak(mid, foe, foe.tint);
       if (c.t - this.busyAt > 0.2) this.hero.trigger(foe.poses % 2 ? 'jabR' : 'jabL', { ...c, judge: undefined });
@@ -346,6 +382,7 @@ export class Brawl {
       const l = notes[this.next];
       if (l.state !== 'done' && !this.foes.some((f) => f?.note === l)) this.enter(l, t);
     }
+    this.falling = 0;
     this.foes.forEach((f, i) => {
       if (!f) return;
       f.flash *= Math.exp(-dt * 9);
@@ -354,9 +391,16 @@ export class Brawl {
       else if (f.state === 'flying') this.fly(f, dt);
       else if (f.state === 'leaving') this.leave(f, dt);
       // The fight moves on: whoever is beaten stays behind on the street.
-      if ((f.state === 'flying' && f.age > 0) || (f.state === 'leaving' && !f.dash)) f.z += this.ground.speed(t) * dt * (f.y > 0.05 ? 0.6 : 1);
+      if ((f.state === 'flying' && f.age > 0) || (f.state === 'leaving' && !f.dash)) {
+        f.z += this.ground.speed(t) * dt * (f.y > 0.05 ? 0.6 : 1);
+        f.x += this.slid;
+        f.solid = Math.min(f.solid, this.ground.clear(f));
+      }
       if (f.solid <= 0 && (f.state === 'flying' || f.state === 'leaving')) this.foes[i] = null;
     });
+    this.slid = 0;
+    this.shaded = this.ground.behind(this.coming(t), t, this.hero.position);
+    if (this.over) return;
     const { stunt, combo } = this;
     if (combo && t >= combo.at) {
       const { foe, c } = combo;
@@ -366,42 +410,57 @@ export class Brawl {
     }
     if (stunt && t >= stunt.at) {
       this.stunt = null;
+      this.send(stunt.to, false);
       this.hero.leap(stunt.to.x, stunt.to.z, t, stunt.seconds);
       this.hero.trigger(stunt.move, { ...stunt.c, t, seconds: stunt.seconds });
       this.busyAt = t + stunt.seconds - 0.2;
-    } else if (!stunt && t - this.busyAt > 0.24) this.wait(t);
+    } else if (!stunt && t - this.busyAt > 0.18) this.wait(t, dt);
   }
 
-  /** Between blows she stays where she is and turns to the next enemy in line. Only a tap makes her go there. */
-  private wait(t: number) {
+  /** Between blows she turns to the next enemy in line, while the camera catches up. Only a tap makes her go there. */
+  private wait(t: number, dt: number) {
     let next: Foe | null = null;
     for (const f of this.foes) {
       if (!f || (f.state !== 'coming' && f.state !== 'held')) continue;
       if (f.state === 'held' && f.note.holding) return;
       if (!next || f.note.n.t < next.note.n.t) next = f;
     }
-    if (next && next.note.n.t - t < SOON) this.turn(angle(this.room(t), this.ground.spot(next.note, t)));
+    this.fallBack(t, dt);
+    if (next && next.note.n.t - t < SOON) this.turn(angle(this.stand, this.ground.spot(next.note, t)));
     else if (!next || next.note.n.t - t > 1.1) this.turn(this.ground.rest);
   }
 
-  /** Steps out of the way when an enemy is about to stand on her toes. Returns where she stands. */
-  private room(t: number): Spot {
-    const { ground, hero: { position } } = this;
-    const spots = this.foes.filter((f) => f?.state === 'coming' && f.note.n.t - t < SOON).map((f) => ground.spot(f!.note, t));
-    const clear = (at: Spot) => Math.min(...spots.map((s) => apart(at, s)));
-    const taken = spots.find((s) => apart(position, s) < 0.6);
-    if (!taken) return position;
-    let best: Spot = position;
-    let least = Infinity;
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const at = ground.inside({ x: taken.x + Math.sin(a) * 0.85, z: taken.z + Math.cos(a) * 0.85 });
-      // As few steps as possible, but not onto somebody else's toes, and rather behind an enemy than in front.
-      const cost = apart(at, position) + Math.max(0, 0.75 - clear(at)) * 9 + (at.z > taken.z ? 0.25 : 0);
-      if (cost < least) [best, least] = [at, cost];
+  /** She holds her ground and the street carries her back to the camera's side, round any enemy on the way. */
+  private fallBack(t: number, dt: number) {
+    const { ground, stand } = this;
+    const coming = this.coming(t);
+    const home = ground.home(coming, t, stand);
+    const limit = (v: number, max: number) => Math.max(-max, Math.min(max, v));
+    // The further ahead she is, the faster the camera follows.
+    const back = Math.max(ground.speed(t) * 1.1 + 0.4, Math.min(4, (home.z - stand.z) * 2.4));
+    const to = { x: stand.x + limit((home.x - stand.x) * 6, SIDESTEP) * dt, z: stand.z + limit((home.z - stand.z) * 8, back) * dt };
+    const spots = coming.map((l) => ground.spot(l, t));
+    for (const spot of spots) {
+      const d = apart(to, spot);
+      if (d >= CLEAR) continue;
+      const side = Math.sign(stand.x - spot.x || home.x - spot.x || 1);
+      const out = d > 0.05 ? { x: (to.x - spot.x) / d, z: (to.z - spot.z) / d } : { x: side, z: 0 };
+      // Out of its way, and round it when it stands between her and the camera.
+      to.x = spot.x + out.x * CLEAR + (to.z < spot.z && Math.abs(out.x) < 0.8 ? side * SIDESTEP * dt : 0);
+      to.z = spot.z + out.z * CLEAR;
     }
-    this.hero.goTo(best.x, best.z);
-    return best;
+    const far = apart(stand, to);
+    const k = Math.min(1, (4.5 * dt) / (far || 1));
+    let x = mix(stand.x, to.x, k);
+    let z = mix(stand.z, to.z, k);
+    // Between two of them there may be no way through: then she stays until one is beaten.
+    const clear = (at: Spot) => Math.min(...spots.map((s) => apart(at, s)));
+    if (clear({ x, z }) < Math.min(CLEAR - 0.04, clear(stand))) ({ x, z } = stand);
+    if (dt > 0) this.falling = Math.max(0, (z - stand.z) / dt);
+    const aside = limit(this.aside * (1 - 0.3 * dt) + (x - stand.x) * ground.follow, ASIDE);
+    this.slid = aside - this.aside;
+    this.aside = aside;
+    this.send({ x, z });
   }
 
   private enter(l: LiveNote, t: number): Foe {
@@ -482,8 +541,8 @@ export class Brawl {
     }
     // She keeps up with an enemy that is dragged along.
     if (this.target === f && f.note.holding) {
-      const at = this.ground.post(f.note, spot, this.gap, this.hero.position);
-      this.hero.goTo(at.x, at.z);
+      const at = this.ground.post(f.note, spot, this.gap, this.hero.position, this.coming(t), t);
+      this.send(at);
       this.turn(angle(at, spot));
     }
     const p = this.hero.position;

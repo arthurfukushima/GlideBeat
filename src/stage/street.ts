@@ -1,24 +1,28 @@
-// The street she fights her way down: an endless loop of wet asphalt, shop fronts, lamps and signs.
-// Nothing here moves by itself. The camera stays with her, so the street slides by underneath, and
-// `travel` says how far. Everything painted on it is worked out from the distance along the road.
+// The street she fights her way down: an endless loop of wet asphalt, shop fronts, lamps and signs, with
+// the city behind it. Nothing here moves by itself. The camera stays with her, so the street slides by,
+// and `update` says how far. Everything painted on it is worked out from the distance along the road.
 
 import * as THREE from 'three';
+import { BACK, FOV, HIGH, PITCH } from '../fight/shoulder.ts';
 import { glow } from './shaders.ts';
 
-/** Metres from the middle of the road to the kerb and to the shop fronts. */
+/** Metres from the middle of the road to the kerb and to the shop fronts, and how tall the houses are. */
 const KERB = 1.72;
 const FRONT = 2.12;
+const TALL = 17;
 /** Length of one shop, and metres between two lamps. */
 const SHOP = 3.4;
 const LAMP = 6.8;
 /** Half the width of a street that crosses this one. */
 const SIDE = 2.3;
-/** The stretch of road in view: from behind the camera's feet to the top of the screen. */
-const NEAR = 5;
-const LENGTH = 34;
+/** The stretch of road in view: from behind the camera to where it is lost in the haze. */
+const NEAR = 4;
+const LENGTH = 92;
+
+const f = (x: number) => x.toFixed(4);
 
 const COMMON = /* glsl */ `
-  uniform float uTravel;
+  uniform float uTravel, uAside;
   uniform vec2 uCross;
   uniform sampler2D uNoise;
   /** Smooth random spots, about one per unit. */
@@ -26,12 +30,18 @@ const COMMON = /* glsl */ `
     vec2 i = floor(p - 0.5), f = fract(p - 0.5);
     return texture2D(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 64.0).r;
   }
-  /** Colour comes alive towards the top of the screen, far from the targets. */
-  float far() { return smoothstep(-2.2, -6.5, vW.z); }
+  /** Step without jagged edges, however far away. */
+  float edge(float a, float v) { float w = fwidth(v) * 0.7 + 0.0005; return smoothstep(a - w, a + w, v); }
+  /** Colour comes alive above the highest target. Below that line the targets have it to themselves. */
+  float far() {
+    float dy = vW.y - ${f(HIGH)}, dz = vW.z - ${f(BACK)};
+    float up = (dy * ${f(Math.cos(PITCH))} - dz * ${f(Math.sin(PITCH))}) / max(0.1, -dy * ${f(Math.sin(PITCH))} - dz * ${f(Math.cos(PITCH))});
+    return smoothstep(0.45, 0.37, 0.5 - up / ${f(2 * Math.tan((FOV * Math.PI) / 360))});
+  }
   /** 1 where another street crosses. */
   float crossing(float z) {
     float d = min(abs(z - uCross.x), abs(z - uCross.y));
-    return smoothstep(${(SIDE + 0.1).toFixed(2)}, ${(SIDE - 0.1).toFixed(2)}, d);
+    return smoothstep(${f(SIDE + 0.05)}, ${f(SIDE - 0.05)}, d);
   }
   /** The colour a shop throws on the street. Some are closed. */
   vec3 shop(float side, float n) {
@@ -39,89 +49,106 @@ const COMMON = /* glsl */ `
     vec3 c = r < 0.4 ? uA : r < 0.8 ? uB : uLight;
     return neon(c, r) * (hash(vec2(n + 3.0, side)) < 0.22 ? 0.12 : 1.0);
   }
+  /** Night air, lit by the city. */
+  vec3 haze(vec3 c, float reach) {
+    float d = ${f(BACK)} - vW.z;
+    vec3 air = uBg * 0.75 + mix(uA, uB, 0.5 + 0.5 * sin(vW.x * 0.2)) * 0.05 + uLight * 0.07;
+    return mix(c, air, (1.0 - exp(-max(0.0, d - 9.0) / reach)) * 0.92);
+  }
+  float box(vec2 p, vec2 lo, vec2 hi) {
+    vec2 s = smoothstep(lo - 0.012, lo + 0.012, p) * smoothstep(hi + 0.012, hi - 0.012, p);
+    return s.x * s.y;
+  }
+  /** Rows of flats: x is whether a window is lit, y its outline. */
+  vec2 flats(vec2 p, float side) {
+    vec2 w = vec2(fract(p.x / 1.13), fract((p.y - 2.5) / 1.3));
+    float win = step(2.5, p.y) * box(w, vec2(0.24, 0.22), vec2(0.76, 0.8));
+    return vec2(step(0.6, hash(vec2(floor(p.x / 1.13), floor((p.y - 2.5) / 1.3) + side * 3.0))), win);
+  }
 `;
 
 const ROAD = /* glsl */ `
   ${COMMON}
   void main() {
     float z = vW.z - uTravel;
-    float x = vW.x;
+    float x = vW.x - uAside;
     float ax = abs(x);
     float side = sign(x);
+    float d = ${f(BACK)} - vW.z;
+    float close = smoothstep(26.0, 8.0, d);
     float open = crossing(z);
-    float walk = smoothstep(${(KERB - 0.02).toFixed(2)}, ${(KERB + 0.02).toFixed(2)}, ax) * (1.0 - open);
-    float grain = noise(vec2(x, z) * 2.1) * 0.6 + noise(vec2(x, z) * 13.0) * 0.4;
+    float walk = edge(${f(KERB)}, ax) * (1.0 - open);
+    float grain = mix(0.5, noise(vec2(x, z) * 2.1) * 0.6 + noise(vec2(x, z) * 13.0) * 0.4, close);
     vec3 col = (uBg * 0.42 + vec3(0.012, 0.012, 0.026)) * (0.6 + 0.6 * grain);
 
     // Paint: edge lines, a broken line in the middle, zebra crossings and stop lines.
-    float edge = smoothstep(0.035, 0.02, abs(ax - 1.52));
-    float dash = smoothstep(0.045, 0.03, ax) * step(fract(z / 2.6), 0.46);
+    float line = 1.0 - edge(0.028, abs(ax - 1.52));
+    float dash = (1.0 - edge(0.04, ax)) * edge(0.27, abs(fract(z / 2.6) - 0.5));
     float c = min(abs(z - uCross.x), abs(z - uCross.y));
-    float zebra = step(abs(c - 1.55), 0.42) * step(fract(x / 0.52 + 0.25), 0.52) * step(ax, 1.58);
-    float stopLine = step(abs(c - 2.3), 0.07) * step(ax, 1.58);
-    float paint = max(max(edge, dash) * (1.0 - step(c, 2.5)), max(zebra, stopLine));
-    float worn = 0.45 + 0.55 * smoothstep(0.2, 0.6, noise(vec2(x, z) * 9.0 + 40.0));
+    float road = 1.0 - edge(1.58, ax);
+    float zebra = (1.0 - edge(0.42, abs(c - 1.55))) * edge(0.24, abs(fract(x / 0.52 + 0.25) - 0.5)) * road;
+    float stopLine = (1.0 - edge(0.07, abs(c - 2.3))) * road;
+    float paint = max(max(line, dash) * edge(2.5, c), max(zebra, stopLine));
+    float worn = mix(0.8, 0.45 + 0.55 * smoothstep(0.2, 0.6, noise(vec2(x, z) * 9.0 + 40.0)), close);
     col += (uLight * 0.1 + 0.06) * paint * worn * (1.0 - walk);
 
     // Manholes and patched asphalt.
     float cell = floor(z / 4.3);
     vec2 hole = vec2((hash(vec2(cell, 5.0)) - 0.5) * 2.2, (cell + 0.3 + 0.4 * hash(vec2(cell, 9.0))) * 4.3);
-    float d = length(vec2(x, z) - hole);
-    col *= 1.0 - 0.5 * smoothstep(0.27, 0.25, d) + 0.75 * smoothstep(0.03, 0.0, abs(d - 0.25));
+    float r = length(vec2(x, z) - hole);
+    col *= 1.0 - 0.45 * (1.0 - edge(0.26, r)) + 0.5 * close * (1.0 - edge(0.02, abs(r - 0.25)));
     vec2 patchAt = abs(vec2(x - hole.x * -0.8, z - hole.y - 2.0)) - vec2(0.45, 0.62);
-    col *= 1.0 - 0.28 * step(max(patchAt.x, patchAt.y), 0.0);
+    col *= 1.0 - 0.28 * (1.0 - edge(0.0, max(patchAt.x, patchAt.y)));
 
     // Pavement: slabs, and a kerb that catches the light.
     vec2 slab = abs(fract(vec2(ax / 0.42, z / 0.62)) - 0.5);
-    vec3 pave = (uBg * 0.5 + vec3(0.03, 0.03, 0.05)) * (0.8 + 0.3 * hash(floor(vec2(ax / 0.42, z / 0.62)) + side)) * (1.0 - 0.5 * smoothstep(0.46, 0.5, max(slab.x, slab.y)));
+    vec3 pave = (uBg * 0.5 + vec3(0.03, 0.03, 0.05)) * (0.8 + 0.3 * close * (hash(floor(vec2(ax / 0.42, z / 0.62)) + side) - 0.5)) * (1.0 - 0.5 * close * smoothstep(0.46, 0.5, max(slab.x, slab.y)));
     col = mix(col, pave, walk);
-    col += uLight * 0.16 * smoothstep(0.035, 0.0, abs(ax - ${KERB.toFixed(2)})) * (1.0 - open);
+    col += uLight * 0.16 * (1.0 - edge(0.03, abs(ax - ${f(KERB)}))) * (1.0 - open);
 
-    // Wet: the shops shine back in long smears, more so in puddles.
+    // Wet: the shop fronts shine back where a glance off the road would meet them, broken up by the asphalt.
     float puddle = smoothstep(0.42, 0.72, noise(vec2(x * 1.3, z * 0.6) + 11.0) * 0.7 + noise(vec2(x, z) * 3.1) * 0.3);
-    float n = floor(z / ${SHOP.toFixed(1)});
-    float in1 = abs(fract(z / ${SHOP.toFixed(1)}) - 0.5) * 2.0;
-    float soft = smoothstep(1.0, 0.15, in1 + 0.5 * (noise(vec2(x * 7.0, z * 0.5) + 23.0) - 0.5));
-    float smear = 0.25 + 0.75 * noise(vec2(x * 11.0, z * 0.7)) * noise(vec2(x * 4.0 + 9.0, z * 0.4)) * 2.0;
-    float away = smoothstep(${(SIDE - 0.1).toFixed(2)}, ${(SIDE + 1.3).toFixed(2)}, c);
-    float pulse = mix(1.0 - 0.35 * fract(uBeat), 0.8, uCalm);
-    for (int i = 0; i < 2; i++) {
-      float s = i == 0 ? -1.0 : 1.0;
-      float reach = clamp(1.0 - (${FRONT.toFixed(2)} - x * s) / 2.7, 0.0, 1.0);
-      col += shop(s, n) * soft * reach * reach * smear * (0.14 + 0.24 * puddle + 0.1 * walk) * pulse * (0.7 + 0.6 * uEnergy) * away * (1.0 + 1.3 * far());
-    }
+    vec3 ray = normalize(vW - cameraPosition);
+    float on = sign(ray.x);
+    float reach = (${f(FRONT)} - x * on) / max(abs(ray.x), 0.001);
+    float rough = (noise(vec2(x * 9.0, z * 1.1)) - 0.5) * mix(1.0, 0.35, puddle);
+    float hitZ = z + ray.z * reach + rough * 1.6;
+    float hitY = -ray.y * reach * (1.0 + rough * 0.7);
+    float in1 = fract(hitZ / ${f(SHOP)});
+    float front = smoothstep(2.7, 2.1, hitY) * (0.3 + 0.7 * smoothstep(1.3, 1.9, hitY)) * smoothstep(0.0, 0.22, in1) * smoothstep(1.0, 0.78, in1) * (1.0 - crossing(hitZ));
+    float glance = pow(1.0 - max(0.0, -ray.y), 4.0);
+    float pulse = mix(1.0 - 0.3 * fract(uBeat), 0.85, uCalm);
+    col += shop(on, floor(hitZ / ${f(SHOP)})) * front * glance * (0.3 + 0.7 * puddle) * (1.0 - 0.6 * walk) * pulse * (0.5 + 0.5 * uEnergy) * mix(0.3, 1.1, far());
 
     // Pools of light under the lamps, left and right in turn.
-    float k = floor(z / ${LAMP.toFixed(1)} + 0.5);
-    vec2 lamp = vec2(mod(k, 2.0) < 0.5 ? -1.25 : 1.25, k * ${LAMP.toFixed(1)});
+    float k = floor(z / ${f(LAMP)} + 0.5);
+    vec2 lamp = vec2(mod(k, 2.0) < 0.5 ? -1.25 : 1.25, k * ${f(LAMP)});
     vec2 off = vec2(x, z) - lamp;
-    float pool = exp(-dot(off, off) * 0.62);
-    col += (uLight * 0.2 + 0.03) * pool * (0.55 + 0.45 * grain) * (1.0 + 0.6 * puddle);
+    col += (uLight * 0.2 + 0.03) * exp(-dot(off, off) * 0.62) * (0.55 + 0.45 * grain) * (1.0 + 0.6 * puddle);
 
-    // Fades into the night far ahead.
-    col = mix(col, uBg * 0.3, smoothstep(-9.0, -19.0, vW.z) * 0.6);
-    float a = 0.84 - 0.14 * puddle * (1.0 - walk) + 0.16 * walk;
-    gl_FragColor = vec4(quiet(col, 0.9 + 0.3 * far(), 0.5 + 0.5 * far()), mix(a, 1.0, smoothstep(1.8, 2.05, ax)));
+    col = haze(col, 26.0);
+    // Fighters shine through where it is wet.
+    float a = 0.9 - 0.14 * puddle * (1.0 - walk) + 0.1 * walk;
+    gl_FragColor = vec4(quiet(col, 0.9 + 0.3 * far(), 0.45 + 0.55 * far()), mix(a, 1.0, max(smoothstep(1.8, 2.05, ax), smoothstep(12.0, 20.0, d))));
   }`;
 
 const FACADE = /* glsl */ `
   ${COMMON}
-  float box(vec2 p, vec2 lo, vec2 hi) {
-    vec2 s = smoothstep(lo - 0.012, lo + 0.012, p) * smoothstep(hi + 0.012, hi - 0.012, p);
-    return s.x * s.y;
-  }
   void main() {
     float z = vW.z - uTravel;
     if (crossing(z) > 0.5) discard;
-    float side = sign(vW.x);
-    float n = floor(z / ${SHOP.toFixed(1)});
-    vec2 p = vec2(fract(z / ${SHOP.toFixed(1)}) * ${SHOP.toFixed(1)}, vW.y);
+    float side = sign(vW.x - uAside);
+    float n = floor(z / ${f(SHOP)});
+    vec2 p = vec2(fract(z / ${f(SHOP)}) * ${f(SHOP)}, vW.y);
     float r = hash(vec2(n, side * 3.0 + 1.0));
     vec3 tint = shop(side, n);
     float isOpen = step(0.3, max(tint.r, max(tint.g, tint.b)));
+    // Houses of two shops each, in different heights.
+    float top = 7.0 + 9.0 * hash(vec2(floor(n / 2.0), side + 5.0));
+    if (vW.y > top) discard;
     // Bricks, a shop window with goods in it, a door, and a sign over both.
     vec2 brick = vec2(z / 0.3 + 0.5 * mod(floor(vW.y / 0.12), 2.0), vW.y / 0.12);
-    vec3 col = (uBg * 0.36 + vec3(0.02, 0.016, 0.03)) * (0.75 + 0.35 * hash(floor(brick)));
+    vec3 col = (uBg * 0.36 + vec3(0.02, 0.016, 0.03)) * (0.75 + 0.35 * hash(floor(brick))) * (0.8 + 0.4 * hash(vec2(floor(n / 2.0), side)));
     float glass = box(p, vec2(0.25, 0.42), vec2(2.1, 1.62));
     float goods = step(0.42, hash(vec2(floor(p.x / 0.23), n))) * step(p.y, 0.55 + 0.7 * hash(vec2(floor(p.x / 0.23), n + 4.0)));
     float bars = smoothstep(0.03, 0.015, abs(p.x - 1.17));
@@ -135,20 +162,39 @@ const FACADE = /* glsl */ `
     float flick = mix(step(0.08, hash(vec2(floor(uTime * 9.0), n))) * 0.3 + 0.7, 1.0, max(uCalm, step(0.2, r)));
     col = mix(col, uBg * 0.18, board);
     col += tint * letters * (0.75 + 0.35 * uEnergy) * flick;
-    // Flats above, some with the light on.
-    vec2 w = vec2(fract(z / 1.13), fract((vW.y - 2.5) / 1.3));
-    float win = step(2.5, vW.y) * box(w, vec2(0.24, 0.22), vec2(0.76, 0.8));
-    float lit = step(0.62, hash(vec2(floor(z / 1.13), floor((vW.y - 2.5) / 1.3) + side)));
-    col = mix(col, mix(uBg * 0.2, mix(uLight, vec3(1.0, 0.75, 0.45), 0.5) * 0.4, lit), win);
+    // Flats above, some with the light on, and neon tubes along some of the roofs and corners.
+    vec2 w = flats(vec2(z, vW.y), side);
+    col = mix(col, mix(uBg * 0.2, mix(uLight, vec3(1.0, 0.75, 0.45), 0.5) * 0.42, w.x), w.y);
+    float edgeAt = fract(z / ${f(2 * SHOP)}) * ${f(2 * SHOP)};
+    float tube = step(0.5, hash(vec2(floor(n / 2.0), side + 9.0))) * max(1.0 - edge(0.05, abs(vW.y - top + 0.25)), (1.0 - edge(0.05, abs(edgeAt - 0.2))) * step(2.6, vW.y));
+    col += neon(r < 0.5 ? uB : uA, r) * tube * (0.7 + 0.5 * uBands.x) * (0.8 + 0.2 * uEnergy);
+    // Light of the shop on the wall above it.
+    col += tint * isOpen * 0.1 * exp(-max(0.0, vW.y - 2.2) * 1.1) * step(2.24, vW.y);
     col *= 1.0 - 0.6 * smoothstep(0.12, 0.0, p.y);
-    col = mix(col, uBg * 0.3, smoothstep(-11.0, -22.0, vW.z) * 0.6);
-    gl_FragColor = vec4(quiet(col, 1.0, 1.0), 1.0);
+    col = haze(col, 34.0);
+    gl_FragColor = vec4(quiet(col, 0.4 + 0.6 * far(), 0.3 + 0.7 * far()), 1.0);
+  }`;
+
+/** The side of a corner house, seen across a street that joins this one. */
+const CORNER = /* glsl */ `
+  ${COMMON}
+  void main() {
+    float x = abs(vW.x - uAside) - ${f(FRONT)};
+    float side = sign(vW.x - uAside);
+    vec2 w = flats(vec2(x + vId * 7.0, vW.y), side + 2.0);
+    vec3 col = (uBg * 0.3 + vec3(0.016, 0.012, 0.024)) * (0.8 + 0.3 * hash(floor(vec2(x / 0.3, vW.y / 0.12))));
+    col = mix(col, mix(uBg * 0.2, mix(uLight, vec3(1.0, 0.75, 0.45), 0.5) * 0.36, w.x), w.y);
+    // A big poster in the colours of the new part of the song.
+    float poster = box(vec2(x, vW.y), vec2(0.35, 2.7), vec2(2.4, 5.4));
+    vec2 q = vec2(x - 1.37, vW.y - 4.05);
+    float art = smoothstep(0.02, -0.02, abs(length(q) - 0.62) - 0.12) + smoothstep(0.02, -0.02, abs(q.y + q.x * 0.6) - 0.07);
+    col = mix(col, uBg * 0.25 + neon(side > 0.0 ? uA : uB, 0.3) * (0.12 + 0.85 * min(1.0, art)), poster);
+    gl_FragColor = vec4(quiet(haze(col, 34.0), 0.4 + 0.6 * far(), 0.3 + 0.7 * far()), 1.0);
   }`;
 
 /** Upright neon signs that stick out over the pavement. */
 const SIGN = /* glsl */ `
   ${COMMON}
-
   void main() {
     vec3 tint = neon(hash(vec2(vId, 2.0)) < 0.5 ? uA : uB, hash(vec2(vId, 8.0)));
     vec2 p = vUv * vec2(0.42, 1.5);
@@ -159,7 +205,9 @@ const SIGN = /* glsl */ `
     float glyph = step(0.42, hash(floor(q) + vId * 1.7)) * step(0.0, q.x) * step(q.x, 4.0) * step(mod(q.y, 5.0), 4.0) * step(0.0, q.y) * step(row, 3.5);
     float on = mix(0.72 + 0.28 * step(fract(uBeat * 0.5 + vId * 0.5), 0.5), 0.9, uCalm);
     vec3 col = uBg * 0.16 + tint * (frame * 0.9 + glyph) * on * (0.8 + 0.4 * uEnergy);
-    gl_FragColor = vec4(quiet(col, 1.0, 1.0), 1.0);
+    // Dimmer when it comes by close to the camera, behind the score.
+    float near = smoothstep(17.0, 8.5, ${f(BACK)} - vW.z);
+    gl_FragColor = vec4(quiet(haze(col, 40.0), (0.5 + 0.5 * far()) * (1.0 - 0.72 * near), 1.0 - 0.45 * near), 1.0);
   }`;
 
 const HALO = /* glsl */ `
@@ -167,6 +215,33 @@ const HALO = /* glsl */ `
     float d = length(vUv * 2.0 - 1.0);
     vec3 c = mix(uLight, vec3(1.0, 0.92, 0.8), 0.5);
     gl_FragColor = vec4(quiet(c * (smoothstep(0.2, 0.0, d) + pow(max(0.0, 1.0 - d), 3.0) * 0.5), 0.6, 0.8), 1.0);
+  }`;
+
+/** The end of the street: towers in the haze whose windows move with the music, and a big moon. */
+const SKY = /* glsl */ `
+  ${COMMON}
+  void main() {
+    float y = vW.y;
+    float glowAt = exp(-max(0.0, y) / 13.0);
+    vec3 col = uBg * 0.3 + (uBg * 0.6 + mix(uA, uB, 0.5 + 0.5 * sin(vW.x * 0.09)) * (0.1 + 0.12 * uEnergy) + uLight * 0.08) * glowAt;
+    col += step(0.9965, hash(floor(vW.xy * 2.2))) * smoothstep(14.0, 40.0, y) * 0.4;
+    float moon = length(vec2(vW.x - 1.6, y - 20.5));
+    col = mix(col, mix(uLight, vec3(1.0), 0.35) * (0.5 + 0.2 * noise(vW.xy * 0.9)), 1.0 - edge(3.3, moon));
+    col += uLight * 0.16 * exp(-max(0.0, moon - 3.3) / 3.0);
+    for (int i = 0; i < 2; i++) {
+      float s = float(i);
+      float wide = 3.4 - s * 0.9;
+      float n = floor(vW.x / wide + s * 0.37);
+      float band = mix(uBands.x, uBands.z, hash(vec2(n, s)));
+      float top = 7.0 + 15.0 * hash(vec2(n, 3.0 + s)) * (1.0 - 0.35 * s);
+      float body = 1.0 - edge(top, y);
+      vec2 cell = vec2(fract(vW.x / wide + s * 0.37) * 6.0, y / 0.9);
+      float win = box(fract(cell), vec2(0.22, 0.25), vec2(0.78, 0.7)) * step(0.55, hash(floor(cell) + n * 7.0 + s));
+      vec3 wall = uBg * (0.5 - 0.2 * s);
+      vec3 lit = neon(hash(vec2(n, 6.0)) < 0.5 ? uA : uB, hash(vec2(n, 2.0))) * (0.18 + 0.5 * step(y, top * (0.25 + 0.75 * band)));
+      col = mix(col, wall + lit * win, body);
+    }
+    gl_FragColor = vec4(quiet(col, 0.85, 0.9), 1.0);
   }`;
 
 /** Reading random numbers from a picture is much cheaper than working them out for every pixel. */
@@ -186,11 +261,13 @@ const mod = (a: number, n: number) => ((a % n) + n) % n;
 
 export class Street {
   readonly group = new THREE.Group();
-  private readonly u = { uTravel: { value: 0 }, uCross: { value: new THREE.Vector2(1e4, 1e4) }, uNoise: { value: noiseTexture() } };
+  private readonly u = { uTravel: { value: 0 }, uAside: { value: 0 }, uCross: { value: new THREE.Vector2(1e4, 1e4) }, uNoise: { value: noiseTexture() } };
   private readonly posts: THREE.InstancedMesh;
   private readonly halos: THREE.InstancedMesh;
   private readonly signs: THREE.InstancedMesh;
   private readonly signId: THREE.InstancedBufferAttribute;
+  private readonly corners: THREE.InstancedMesh;
+  private readonly sky: THREE.Mesh;
   private readonly m = new THREE.Matrix4();
   /** Metres along the road where other streets cross. */
   crossings: readonly number[] = [];
@@ -203,13 +280,18 @@ export class Street {
       this.group.add(o);
       return o;
     };
+    this.sky = add(new THREE.Mesh(new THREE.PlaneGeometry(130, 70), glow(SKY, { uniforms: this.u })));
+    this.sky.position.set(0, 24, NEAR - LENGTH);
     const road = add(new THREE.Mesh(new THREE.PlaneGeometry(16, LENGTH).rotateX(-Math.PI / 2), glow(ROAD, { transparent: true, uniforms: this.u })), 1);
     road.position.z = middle;
     for (const s of [-1, 1]) {
-      const wall = add(new THREE.Mesh(new THREE.PlaneGeometry(LENGTH, 7), glow(FACADE, { uniforms: this.u })));
+      const wall = add(new THREE.Mesh(new THREE.PlaneGeometry(LENGTH, TALL), glow(FACADE, { uniforms: this.u })));
       wall.rotation.y = (-s * Math.PI) / 2;
-      wall.position.set(s * FRONT, 3.5, middle);
+      wall.position.set(s * FRONT, TALL / 2, middle);
     }
+    const side = new THREE.PlaneGeometry(9, 11).translate(0, 5.5, 0);
+    side.setAttribute('aId', new THREE.InstancedBufferAttribute(new Float32Array([0, 1, 2, 3]), 1));
+    this.corners = add(new THREE.InstancedMesh(side, glow(CORNER, { uniforms: this.u }), 4));
     const lamps = Math.ceil(LENGTH / LAMP) + 1;
     const pole = new THREE.CylinderGeometry(0.03, 0.045, 3.3, 8).translate(0, 1.65, 0);
     this.posts = add(new THREE.InstancedMesh(pole, new THREE.MeshBasicMaterial({ color: '#0a0918' }), lamps));
@@ -219,16 +301,24 @@ export class Street {
     this.signId = new THREE.InstancedBufferAttribute(new Float32Array(signs), 1);
     plate.setAttribute('aId', this.signId);
     this.signs = add(new THREE.InstancedMesh(plate, glow(SIGN, { uniforms: this.u }), signs));
-    this.update(0);
+    this.update(0, 0);
   }
 
-  /** How far down the street the camera is, in metres. */
-  update(travel: number) {
+  /** How far down the street the camera is, in metres, and how far the street has moved to the right of it. */
+  update(travel: number, aside: number) {
     this.u.uTravel.value = travel;
+    this.u.uAside.value = aside;
+    this.group.position.x = aside;
+    this.sky.position.x = -aside * 0.9;
     const near = this.crossings.filter((c) => travel - c < NEAR + SIDE && c - travel < LENGTH);
     this.u.uCross.value.set(-(near[0] ?? 1e4), -(near[1] ?? near[0] ?? 1e4));
     const open = (z: number) => near.some((c) => Math.abs(z + c) < SIDE + 0.4);
     const { m } = this;
+    for (let i = 0; i < 4; i++) {
+      const c = near[i >> 1];
+      const s = i % 2 ? 1 : -1;
+      this.corners.setMatrixAt(i, c === undefined ? m.makeScale(0, 0, 0) : m.makeTranslation(s * (FRONT + 4.5), 0, travel - c - SIDE));
+    }
     const last = Math.floor((NEAR - travel) / LAMP);
     for (let i = 0; i < this.posts.count; i++) {
       const k = last - i;
@@ -243,11 +333,12 @@ export class Street {
       const s = i % 2 ? 1 : -1;
       const n = first - (i >> 1);
       const z = (n + 0.93) * SHOP;
-      const size = open(z) || mod(n * 7 + s, 3) === 0 ? 0 : 1;
-      this.signs.setMatrixAt(i, m.makeScale(size, size, size).setPosition(s * (FRONT - 0.23), 2.15, z + travel));
+      const size = open(z) || mod(n * 7 + s, 3) === 0 ? 0 : 1 + 0.35 * mod(n * 5 + s, 3);
+      // Never lower than the horizon, where the targets begin.
+      this.signs.setMatrixAt(i, m.makeScale(size, size, size).setPosition(s * (FRONT - 0.23 * size), 2.6 + 0.9 * mod(n * 3 + s, 4) + 0.4 * size, z + travel));
       this.signId.setX(i, mod(n * 2 + (s > 0 ? 1 : 0), 97));
     }
-    this.posts.instanceMatrix.needsUpdate = this.halos.instanceMatrix.needsUpdate = this.signs.instanceMatrix.needsUpdate = this.signId.needsUpdate = true;
+    for (const o of [this.posts, this.halos, this.signs, this.corners]) o.instanceMatrix.needsUpdate = true;
+    this.signId.needsUpdate = true;
   }
 }
-

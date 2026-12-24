@@ -1,33 +1,40 @@
 // Where the fight takes place when the enemies themselves are the targets: each one stands exactly
-// under its note, and the hero leaps from one to the next.
+// behind its note, and the hero leaps from the camera's side to one after the other.
 
 import { toPx } from '../game/layout.ts';
 import type { GameLogic, LiveNote } from '../game/logic.ts';
 import type { Ground, Spot } from './brawl.ts';
-import { type Overhead, overhead } from './overhead.ts';
 import type { Road } from './road.ts';
+import { BACK, shoulder, type View } from './shoulder.ts';
 import { chance } from './strikes.ts';
 
 /** Metres from the middle of the street to where the shops leave no more room. */
 const WALL = 1.85;
+/** Places where she can wait, in halves of the screen from its middle, and what each one costs. */
+const PLACES = [[-0.5, 0], [0.5, 0], [-0.62, 0.08], [0.62, 0.08], [0, 0.12]] as const;
+/** Half her width while she waits, in metres. */
+const BODY = 0.25;
 
 export class Floor implements Ground {
 
   // Enemies are in place early, so there is time to aim at them.
   readonly ready = 0.5;
   readonly short = 0.12;
-  // Seen from above, an enemy in front of her would only show its back.
-  readonly maxTurn = 1.2;
+  // Seen from behind her, an enemy that faces her faces the camera too.
+  readonly maxTurn = 0.9;
   // She faces the way the fight is going.
   readonly rest = Math.PI;
+  readonly follow: number;
   private readonly logic: GameLogic;
   private readonly road: Road | null;
-  private view!: Overhead;
+  private view!: View;
   private key = '';
 
-  constructor(logic: GameLogic, road: Road | null = null) {
+  /** `calm` keeps the camera in the middle of the street, for players who want less movement. */
+  constructor(logic: GameLogic, road: Road | null = null, calm = false) {
     this.logic = logic;
     this.road = road;
+    this.follow = calm ? 0 : 0.6;
   }
 
   speed(t: number) {
@@ -40,74 +47,117 @@ export class Floor implements Ground {
     const key = `${width}:${top + height}`;
     if (key !== this.key) {
       this.key = key;
-      this.view = overhead(width, top + height);
+      this.view = shoulder(width, top + height);
     }
     return this.view;
   }
 
-  /** Half the metres in view at a distance from the camera, less a little room at the edge. */
-  private edge(z: number) {
-    const { camera, logic: { layout } } = this;
-    const [, py] = camera.pixel(0, 0.85, z);
-    return camera.spot(layout.width, py).x - 0.2;
+  /** The pixel where a note is, or the ball that travels along a ribbon. */
+  private at(l: LiveNote, t: number) {
+    return l.n.type === 'slider' ? this.logic.ball(l, t) : toPx(this.logic.layout, l.n.x, l.n.y);
   }
 
-  /** Under the note, or under the ball that travels along a ribbon. */
   spot(l: LiveNote, t: number): Spot {
-    const { layout } = this.logic;
-    const [x, y] = l.n.type === 'slider' ? this.logic.ball(l, t) : toPx(layout, l.n.x, l.n.y);
-    return this.camera.spot(x, y);
+    const { x, z } = this.camera.spot(...this.at(l, t));
+    return { x, z };
   }
 
   entry(l: LiveNote): Spot {
     const to = this.spot(l, l.n.t);
     const r = chance(l.index, 1);
     const side = Math.abs(to.x) > 0.25 ? Math.sign(to.x) : r > 0.5 ? 1 : -1;
-    // From further down the street, or from the pavement for a place near the front.
-    if (to.z < 0.2) return { x: Math.max(-WALL, Math.min(WALL, to.x * 1.25 + side * r * 0.4)), z: to.z - 1.9 };
-    return { x: side * (this.edge(to.z) + 0.5), z: to.z - 0.5 - r * 0.5 };
+    // From further down the street, or from the pavement for a place close by.
+    if (to.z < -2) return { x: Math.max(-WALL, Math.min(WALL, to.x * 1.3 + side * r * 0.5)), z: to.z - 3 };
+    return { x: side * (this.camera.half(to.z - 1) + 0.35), z: to.z - 1 - r * 0.6 };
   }
 
-  /** On screen, the direction of a swipe: +x right, +z towards the player. */
-  private swipe(l: LiveNote): Spot | null {
+  home(next: readonly LiveNote[], t: number, from: Spot): Spot {
+    const { camera, logic: { layout, board } } = this;
+    const half = camera.half(0);
+    const noteR = (layout.noteR / layout.width) * 2;
+    const head = camera.pixel(0, 1.7, 0)[1] - layout.noteR;
+    let best = 0;
+    let least = Infinity;
+    for (const [x, price] of PLACES) {
+      // Changing sides takes time: only when it clears the view.
+      let cost = price + Math.abs(x * half - from.x) * 0.12;
+      for (const l of next) {
+        const [px, py] = this.at(l, t);
+        const over = BODY / half + noteR - Math.abs((px / layout.width) * 2 - 1 - x);
+        if (over > 0) cost += over * (py > head ? 1 : 0.2) * (1.3 - Math.min(1, l.n.t - t));
+      }
+      // And on the way there.
+      if (from.z < -0.5) cost += this.behind(next, t, { x: x * half, z: from.z }) * 0.4;
+      if (cost < least) [best, least] = [x * half, cost];
+    }
+    // During Fever the camera comes a little closer.
+    return { x: best, z: this.follow && board.feverUntil > t ? 0.18 : 0 };
+  }
+
+  /** On screen, the direction of a swipe: +x right, +y up. */
+  private swipe(l: LiveNote) {
     const { dir } = l.n;
     if (dir === undefined) return null;
-    return { x: Math.cos(dir) * (this.logic.layout.mirror ? -1 : 1), z: Math.sin(dir) };
+    return { x: Math.cos(dir) * (this.logic.layout.mirror ? -1 : 1), y: -Math.sin(dir) };
   }
 
-  private stand(spot: Spot, gap: number, side: number, depth: number): Spot {
-    if (Math.abs(spot.x + side * gap) > this.edge(spot.z)) side = -side;
-    return { x: spot.x + side * gap * Math.sqrt(1 - depth * depth), z: spot.z + gap * depth };
-  }
-
-  /** On the side she comes from, but never in front of the enemy, so she doesn't hide it. */
-  private beside(spot: Spot, gap: number, hero: Spot): Spot {
-    const [dx, dz] = [hero.x - spot.x, hero.z - spot.z];
-    return this.stand(spot, gap, dx <= 0 ? -1 : 1, Math.max(-0.5, Math.min(-0.15, dz / (Math.hypot(dx, dz) || 1))));
-  }
-
-  post(l: LiveNote, spot: Spot, gap: number, hero: Spot): Spot {
+  post(l: LiveNote, spot: Spot, gap: number, hero: Spot, next: readonly LiveNote[], t: number): Spot {
     const swipe = this.swipe(l);
-    if (!swipe) return this.beside(spot, gap, hero);
-    // Kicks come from the far side of a swipe. To kick an enemy away from the camera she has to stand a
-    // little in front of it.
-    const side = Math.abs(swipe.x) > 0.5 ? -Math.sign(swipe.x) : hero.x <= spot.x ? -1 : 1;
-    return this.stand(spot, gap, side, swipe.z < -0.5 ? 0.35 : swipe.z > 0.5 ? -0.55 : -0.3);
+    // Kicks come from the far side of a swipe. Other blows from the side she is on, unless that puts her
+    // in front of the next target, on somebody's toes or out of view.
+    const kick = swipe && Math.abs(swipe.x) > 0.5 ? -Math.sign(swipe.x) : 0;
+    const here = hero.x <= spot.x ? -1 : 1;
+    const edge = this.camera.half(spot.z) - 0.2;
+    let best = spot;
+    let least = Infinity;
+    for (const side of kick ? [kick] : [here, -here]) {
+      for (const depth of [0.25, 0.75, -0.4]) {
+        const at = { x: spot.x + side * gap * Math.sqrt(1 - depth * depth), z: spot.z + gap * depth };
+        let cost = (side === here ? 0 : 0.18) + (depth === 0.25 ? 0 : 0.12) + Math.min(1, Math.hypot(at.x - hero.x, at.z - hero.z)) * 0.3 + Math.max(0, Math.abs(at.x) - edge) * 7 + this.behind(next, t, at);
+        for (const n of next) {
+          const s = this.spot(n, t);
+          cost += Math.max(0, 0.75 - Math.hypot(at.x - s.x, at.z - s.z)) * 1.4;
+        }
+        if (cost < least) [best, least] = [at, cost];
+      }
+    }
+    return best;
   }
 
   inside({ x, z }: Spot): Spot {
     const { camera, logic: { layout } } = this;
-    const at = Math.max(camera.spot(0, layout.top).z, Math.min(camera.spot(0, layout.top + layout.height - 40).z, z));
-    const edge = this.edge(at);
+    const at = Math.max(camera.spot(0, layout.top).z, Math.min(0, z));
+    const edge = Math.min(WALL, camera.half(at)) - 0.28;
     return { x: Math.max(-edge, Math.min(edge, x)), z: at };
+  }
+
+  behind(next: readonly LiveNote[], t: number, { x, z }: Spot) {
+    const { camera, logic: { layout } } = this;
+    const [left, head] = camera.pixel(x - BODY, 1.7, z);
+    const [right, feet] = camera.pixel(x + BODY, 0, z);
+    let most = 0;
+    for (const l of next) {
+      // Only targets that are easy to see by now.
+      const seen = Math.min(1, (0.9 + t - l.n.t) / 0.25);
+      if (seen <= 0) continue;
+      const [px, py] = this.at(l, t);
+      const over = Math.min(px + layout.noteR - left, right - (px - layout.noteR), py + layout.noteR - head, feet - (py - layout.noteR));
+      most = Math.max(most, Math.min(1, over / layout.noteR) * seen);
+    }
+    return most;
+  }
+
+  clear({ z }: Spot) {
+    return Math.min(1, Math.max(0, (BACK - z - 1.5) / 0.7));
   }
 
   fling(l: LiveNote, foe: Spot, hero: Spot) {
     const swipe = this.swipe(l);
-    if (swipe) return { x: swipe.x * 5, y: 2.6, z: swipe.z * 4.4 };
+    // Up launches it, down slams it into the street.
+    if (swipe) return { x: swipe.x * 5, y: swipe.y > 0.5 ? 6.4 : swipe.y < -0.5 ? -5 : 2.6, z: -0.8 - Math.abs(swipe.y) };
     const d = Math.hypot(foe.x - hero.x, foe.z - hero.z) || 1;
     const r = 1.5 + chance(l.index, 2) * 1.2;
-    // Away from her, and always a bit to the back, clear of the next targets near the front.
-    return { x: ((foe.x - hero.x) / d) * r, y: 3.2 + chance(l.index, 3), z: ((foe.z - hero.z) / d) * r - 1.2 };
+    // Away from her, and always down the street, clear of the next targets close by.
+    return { x: ((foe.x - hero.x) / d) * r, y: 3.2 + chance(l.index, 3), z: ((foe.z - hero.z) / d) * r - 2.4 };
   }
 }

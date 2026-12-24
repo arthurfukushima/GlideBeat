@@ -39,6 +39,7 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 #stage.swap { opacity: 0; transition: none; }
 #field { width: 100%; height: 100%; touch-action: none; pointer-events: none; }
 #field.live { pointer-events: auto; }
+#field.gone { opacity: 0; transition: opacity 0.3s 0.25s; }
 #shade { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.35s; background: linear-gradient(#070926b0 0, #05040f00 17%, #05040f00 34%, #070926d9 56%, #070926f2 72%); }
 #shade.on { opacity: 1; }
 #screens { position: absolute; inset: 0; pointer-events: none; }
