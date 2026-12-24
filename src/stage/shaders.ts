@@ -14,15 +14,22 @@ export const lights = {
   uBands: { value: new THREE.Vector3() },
   uFlash: { value: 0 },
   uCalm: { value: 0 },
+  /** 1 during play: the set steps back, so that only targets are bright and colourful. */
+  uQuiet: { value: 0 },
   /** Middle of the arena on the floor, along z. */
   uMid: { value: -0.2 },
 };
 
 const COMMON = /* glsl */ `
-  uniform float uTime, uBeat, uEnergy, uRainbow, uFlash, uCalm;
+  uniform float uTime, uBeat, uEnergy, uRainbow, uFlash, uCalm, uQuiet;
   uniform vec3 uA, uB, uLight, uBg, uBands;
   vec3 hue(float h) { return 0.5 + 0.5 * cos(6.28318 * (h + vec3(0.0, 0.33, 0.67))); }
   vec3 neon(vec3 c, float h) { return mix(c, hue(h - uTime * 0.25), uRainbow); }
+  /** Darker, and part of the way to a cold grey-blue. */
+  vec3 quiet(vec3 c, float light, float color) {
+    float l = dot(c, vec3(0.3, 0.59, 0.11));
+    return mix(c, mix(l * vec3(0.62, 0.78, 1.3), c, color) * light, uQuiet);
+  }
   float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 `;
 const VERT = /* glsl */ `
@@ -73,7 +80,7 @@ export const BACKDROP = /* glsl */ `
     float cell = step(0.18, fract(vUv.x * n)) * step(0.25, fract(vUv.y * 110.0));
     float bar = step(0.285, vUv.y) * step(vUv.y, h) * cell;
     col += neon(mix(uA, uB, mid), mid) * bar * (0.13 + 0.2 * uEnergy) * mix(0.45, 1.0, smoothstep(0.05, 0.4, mid));
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(quiet(col, 0.62, 0.8), 1.0);
   }`;
 
 export const FLOOR = /* glsl */ `
@@ -93,18 +100,20 @@ export const FLOOR = /* glsl */ `
     // Ripple that leaves the dancer on every beat.
     float wave = smoothstep(0.32, 0.0, abs(r - beat * 3.2)) * (1.0 - beat) * (0.25 + 0.5 * uEnergy) * (1.0 - 0.6 * uCalm);
     vec3 col = uBg * 0.55 + uLight * 0.1 * smoothstep(2.6, 0.0, r);
+    lit *= 1.0 - 0.86 * uQuiet;
+    wave *= 1.0 - 0.9 * uQuiet;
     col += tile * lit * fade * (0.42 + 0.4 * uEnergy) * smoothstep(3.6, 1.0, r) * smoothstep(0.25, 0.7, r);
     col += neon(uLight, r * 0.3) * wave * 0.5;
     col += neon(uA, r) * line * (0.1 + 0.16 * wave);
     float ring = smoothstep(0.035, 0.0, abs(r - 2.35));
-    col += neon(uA, atan(vW.z - uMid, vW.x) / 6.283) * ring * (1.0 + uBands.x);
+    col += neon(uA, atan(vW.z - uMid, vW.x) / 6.283) * ring * (1.0 + uBands.x) * (1.0 - 0.8 * uQuiet);
     // Streaks of light from the LED panels.
     float streak = smoothstep(0.55, 0.0, abs(abs(vW.x) - 1.55)) * smoothstep(1.4, -2.2, vW.z);
     col += neon(uB, 0.3) * streak * (0.12 + 0.2 * uBands.y);
     float a = 0.8 + 0.2 * clamp(lit * fade + ring + line * 0.3, 0.0, 1.0);
     col = mix(col, uBg * 0.12, smoothstep(2.4, 4.6, r));
     a = mix(a, 1.0, smoothstep(1.4, 2.6, r));
-    gl_FragColor = vec4(col, a);
+    gl_FragColor = vec4(quiet(col, 0.62, 0.3), a);
   }`;
 
 export const PANEL = /* glsl */ `
@@ -123,7 +132,7 @@ export const PANEL = /* glsl */ `
     float amp = (0.35 + 0.65 * uEnergy) * mix(1.0 - 0.45 * b, 0.7, uCalm);
     vec3 c = neon(mix(uB, uA, id.y / n.y), id.y / n.y);
     vec3 col = c * (dotMask + halo) * (0.1 + level * amp * 1.35);
-    gl_FragColor = vec4(col + vec3(0.006, 0.006, 0.02), 1.0);
+    gl_FragColor = vec4(quiet(col, 0.45, 0.75) + vec3(0.006, 0.006, 0.02), 1.0);
   }`;
 
 export const BEAM = /* glsl */ `
@@ -136,7 +145,7 @@ export const BEAM = /* glsl */ `
     float dust = 0.85 + 0.15 * sin(vW.y * 9.0 + uTime * 0.7 + uPhase * 5.0) * sin(vW.x * 7.0 - uTime * 0.4);
     float pulse = mix(0.72 + 0.4 * (1.0 - fract(uBeat)), 0.85, uCalm);
     vec3 c = neon(mix(uLight, uTint < 0.5 ? uA : uB, 0.45), uPhase * 0.13);
-    gl_FragColor = vec4(c * edge * fall * dust * pulse * (0.13 + 0.3 * uEnergy), 1.0);
+    gl_FragColor = vec4(quiet(c * edge * fall * dust * pulse * (0.13 + 0.3 * uEnergy), 0.5, 0.75), 1.0);
   }`;
 
 export const TUBE = /* glsl */ `
@@ -156,5 +165,5 @@ export const FLARE = /* glsl */ `
     float halo = pow(max(0.0, 1.0 - d), 3.0) * 0.55;
     float streak = pow(max(0.0, 1.0 - abs(p.y) * 9.0), 2.0) * pow(max(0.0, 1.0 - abs(p.x)), 2.0) * 0.6;
     vec3 c = mix(neon(uLight, uTint), vec3(1.0), core);
-    gl_FragColor = vec4(c * (core + halo + streak) * (0.4 + 0.75 * uEnergy), 1.0);
+    gl_FragColor = vec4(quiet(c * (core + halo + streak) * (0.4 + 0.75 * uEnergy), 0.3, 0.75), 1.0);
   }`;

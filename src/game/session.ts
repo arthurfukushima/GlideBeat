@@ -247,7 +247,7 @@ export class Session {
         field.hit(e.note, e.judge, e.x, e.y, { target, part: e.part });
         const { n } = e.note;
         if (e.judge === 'miss') {
-          audio.sfx('hurt', { gain: 0.8 });
+          audio.sfx('hurt', { gain: 1.2 });
           this.hud.hurt(field.calm);
           this.lastMilestone = 0;
           break;

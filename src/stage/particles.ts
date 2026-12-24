@@ -202,7 +202,6 @@ export class Impacts {
     this.c.set(color);
     const at: [number, number, number] = [x, y, z];
     this.put(1, at, [0, 0, 0], (calm ? 0.5 : 0.72) * power, 0.16);
-    this.put(2, at, [0, 0, 0], 0.95 * power, 0.3);
     for (let i = 0; i < (calm ? 4 : 11) * power; i++) {
       const a = Math.random() * Math.PI * 2;
       const s = 1.2 + Math.random() * 3.2 * power;

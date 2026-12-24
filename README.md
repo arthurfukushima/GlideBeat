@@ -81,7 +81,8 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 - Which blow answers which note: `src/fight/strikes.ts`.
 - Where enemies come from, where she stands and how they fly off: `src/fight/floor.ts`.
 - The camera: `src/fight/overhead.ts`. The stage and the rules share it, so an enemy is always exactly where it is touched. The touched part of the screen is set in `src/game/layout.ts`.
-- How enemies look: `src/fight/shadows.ts`.
+- How enemies look: `src/fight/shadows.ts`. They stay dark until their turn is near (`heat` in `src/fight/brawl.ts`).
+- How targets look: `src/game/playfield.ts`. During play the stage turns down its light and colour (`quiet` in `src/stage/shaders.ts`), so that only targets are bright.
 
 ## Change the fighter
 

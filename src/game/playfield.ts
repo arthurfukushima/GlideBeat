@@ -6,13 +6,15 @@ import type { GameLogic, LiveNote } from './logic.ts';
 import type { Judge } from './scoring.ts';
 
 const TAU = Math.PI * 2;
-const HUES = { cyan: '#4fe6ff', pink: '#ff5fc4', gold: '#ffc44d', grey: '#8d8fb5' } as const;
+const HUES = { cyan: '#4fe6ff', pink: '#ff5fc4', gold: '#ffc44d', red: '#ff3352' } as const;
+/** Behind and around everything that has to be read. */
+const INK = '#05061a';
 type Hue = keyof typeof HUES;
 const RAINBOW = ['#ff5f7e', '#ffb14d', '#f7ff6a', '#5dffa0', '#4fd8ff', '#a978ff', '#ff6fd0'];
 export const JUDGE_TEXT: Record<Judge, string> = { perfect: 'PERFECT!', great: 'GREAT!', good: 'GOOD', miss: 'MISS' };
 
 interface Particle {
-  k: 'spark' | 'ring' | 'text' | 'orb' | 'dust';
+  k: 'spark' | 'ring' | 'text' | 'orb' | 'cross';
   x: number; y: number; vx: number; vy: number;
   age: number; life: number; size: number;
   hue: string;
@@ -114,27 +116,26 @@ export class Playfield {
       const g = c.getContext('2d')!;
       g.scale(dpr, dpr);
       g.translate(s / 2, s / 2);
-      // Hollow, so the enemy shows through. A little shade in the middle keeps the number readable.
-      const shade = g.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 0.92);
-      shade.addColorStop(0, '#070921a8');
-      shade.addColorStop(0.6, '#07092166');
-      shade.addColorStop(1, '#07092122');
-      g.fillStyle = shade;
+      // A dark surround cuts it out of whatever is behind it.
+      const dark = g.createRadialGradient(0, 0, r * 0.9, 0, 0, r * 1.7);
+      dark.addColorStop(0, `${INK}e6`);
+      dark.addColorStop(0.35, `${INK}99`);
+      dark.addColorStop(1, `${INK}00`);
+      g.fillStyle = dark;
+      g.fillRect(-s / 2, -s / 2, s, s);
+      // Solid and bright: nothing else on screen looks like this.
+      const body = g.createRadialGradient(0, -r * 0.3, r * 0.1, 0, 0, r);
+      body.addColorStop(0, '#ffffff');
+      body.addColorStop(0.45, col);
+      body.addColorStop(1, col);
+      g.fillStyle = body;
       g.beginPath();
-      g.arc(0, 0, r * 0.92, 0, TAU);
+      g.arc(0, 0, r, 0, TAU);
       g.fill();
-      g.shadowColor = col;
-      g.shadowBlur = 12 * dpr;
-      g.strokeStyle = col;
-      g.lineWidth = r * 0.15;
+      g.strokeStyle = '#fff';
+      g.lineWidth = r * 0.13;
       g.beginPath();
-      g.arc(0, 0, r * 0.92, 0, TAU);
-      g.stroke();
-      g.shadowBlur = 0;
-      g.strokeStyle = 'rgba(255,255,255,.92)';
-      g.lineWidth = r * 0.055;
-      g.beginPath();
-      g.arc(0, 0, r * 0.92, 0, TAU);
+      g.arc(0, 0, r * 0.94, 0, TAU);
       g.stroke();
       this.notes.set(hue, c);
     }
@@ -143,10 +144,11 @@ export class Playfield {
       ['perfect', ['#fff3b8', '#ffb347', '#ff5f9e'], '#7a1550'],
       ['great', ['#e8fbff', '#6fe9ff', '#4f8bff'], '#12276b'],
       ['good', ['#f0ffe6', '#9dff8a', '#3fc98a'], '#0d4a3a'],
-      ['miss', ['#d8d8ee', '#9a9cc4', '#6d6f9c'], '#23244a'],
+      ['miss', ['#ffffff', '#ff8a9c', '#ff3352'], '#4a0014'],
     ];
-    const size = Math.round(this.layout.noteR * 0.82);
     for (const [j, stops, ink] of texts) {
+      // A hit is easy to feel. A miss has to be told.
+      const size = Math.round(this.layout.noteR * (j === 'miss' ? 1.05 : 0.6));
       const c = canvas(size * 6.4 * dpr, size * 2 * dpr);
       const g = c.getContext('2d')!;
       g.scale(dpr, dpr);
@@ -158,10 +160,8 @@ export class Playfield {
       const fill = g.createLinearGradient(0, y - size * 0.45, 0, y + size * 0.4);
       stops.forEach((s, i) => fill.addColorStop(i / (stops.length - 1), s));
       g.lineJoin = 'round';
-      if (j !== 'miss') {
-        g.shadowColor = stops[1];
-        g.shadowBlur = 12 * dpr;
-      }
+      g.shadowColor = j === 'miss' ? INK : stops[1];
+      g.shadowBlur = 8 * dpr;
       g.lineWidth = size * 0.24;
       g.strokeStyle = ink;
       g.strokeText(JUDGE_TEXT[j], x, y);
@@ -215,7 +215,7 @@ export class Playfield {
     const half = this.layout.noteR * 2.2;
     // With two hands the text also stays on its own side of the line.
     const [left, right] = this.layout.hands === 1 ? [0, this.w] : x < mid ? [0, mid] : [mid, this.w];
-    this.add({ k: 'text', x: Math.max(left + half, Math.min(right - half, x)), y: Math.max(this.layout.top + 30, y - this.layout.noteR * 1.75), life: j === 'miss' ? 0.55 : 0.6, hue: '#fff', text: j });
+    this.add({ k: 'text', x: Math.max(left + half, Math.min(right - half, x)), y: Math.max(this.layout.top + 30, y - this.layout.noteR * 1.6), life: j === 'miss' ? 0.8 : 0.45, hue: '#fff', text: j });
   }
 
   hit(l: LiveNote, j: Judge, x: number, y: number, o: { target: [number, number]; part: string }) {
@@ -223,13 +223,13 @@ export class Playfield {
     this.popup(j, x, y);
     if (j === 'miss') {
       this.shake = this.calm ? 0 : 0.5;
-      for (let i = 0; i < 6; i++) this.add({ k: 'dust', x, y, vx: (Math.random() - 0.5) * 90, vy: 40 + Math.random() * 60, life: 0.5, hue: HUES.grey, size: 5 });
+      this.add({ k: 'cross', x, y, life: 0.6, hue: HUES.red, size: this.layout.noteR });
       return;
     }
     const power = j === 'perfect' ? 1 : j === 'great' ? 0.7 : 0.4;
     const r = this.layout.noteR;
-    this.add({ k: 'ring', x, y, life: 0.42, hue, size: r, power });
-    if (j === 'perfect') this.add({ k: 'ring', x, y, life: 0.58, hue: '#ffffff', size: r * 1.35, power: 0.45 });
+    // Short and tight, so it is never taken for the ring that closes on a target.
+    this.add({ k: 'ring', x, y, life: 0.16, hue: '#ffffff', size: r * 0.8, power });
     // Few sparks: the blow itself is right here to see.
     const n = Math.round((this.calm ? 3 : 7) * power) + 2;
     const base = l.n.type === 'flick' && l.n.dir !== undefined ? (this.layout.mirror ? Math.PI - l.n.dir : l.n.dir) : null;
@@ -242,13 +242,12 @@ export class Playfield {
   }
 
   private orb(x: number, y: number, [tx, ty]: [number, number], hue: string, power: number) {
-    const side = x < this.w / 2 ? -1 : 1;
-    this.add({ k: 'orb', x, y, tx, ty, cx: (x + tx) / 2 + side * 70, cy: (y + ty) / 2 + 20, life: 0.36, hue, size: 11 + 7 * power, power });
+    this.add({ k: 'orb', x, y, tx, ty, cx: (x + tx) / 2, cy: (y + ty) / 2 - 30, life: 0.22, hue, size: 5 + 3 * power, power });
   }
 
   tick(x: number, y: number, ok: boolean, l: LiveNote) {
     if (!ok) return;
-    this.add({ k: 'ring', x, y, life: 0.3, hue: this.hueOf(l), size: this.layout.noteR * 0.7, power: 0.5 });
+    this.add({ k: 'ring', x, y, life: 0.16, hue: '#ffffff', size: this.layout.noteR * 0.7, power: 0.5 });
   }
 
   stray(x: number, y: number) {
@@ -310,6 +309,10 @@ export class Playfield {
     g.clearRect(0, 0, this.w, this.hgt);
     if (game) {
       if (L.hands === 2) this.middle(dt);
+      this.drawTrail(dt);
+      // Effects lie under the targets, so nothing ever hides one.
+      this.drawParts(dt);
+      g.globalCompositeOperation = 'source-over';
       g.save();
       if (this.shake > 0.01) {
         g.translate(Math.sin(this.time * 70) * this.shake * 5, 0);
@@ -317,9 +320,7 @@ export class Playfield {
       }
       this.drawNotes(game, t, beat, approach);
       g.restore();
-      this.drawTrail(dt);
-    }
-    this.drawParts(dt);
+    } else this.drawParts(dt);
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
   }
@@ -406,8 +407,9 @@ export class Playfield {
     if (l.state === 'done') alpha = 1 - clamp01((t - l.doneAt) / 0.22);
     const missed = l.state === 'active' && !l.touched;
     const R = this.layout.noteR;
+    alpha *= 0.7 + 0.3 * this.turnOf(l, t);
     let stroke: string | CanvasGradient = l.n.color ? HUES.pink : HUES.cyan;
-    if (missed) stroke = HUES.grey;
+    if (missed || (l.state === 'active' && !l.holding)) stroke = HUES.red;
     else if (this.fever > 0.5) {
       const a = toPx(this.layout, l.n.x, l.n.y);
       const b = toPx(this.layout, ...l.n.path![l.n.path!.length - 1]);
@@ -418,22 +420,22 @@ export class Playfield {
     g.lineCap = 'round';
     g.lineJoin = 'round';
     g.setLineDash([Math.max(0.01, len * 1.05 * grow), 9999]);
-    g.strokeStyle = stroke;
-    g.globalAlpha = alpha * (l.holding ? 0.4 : 0.26);
-    g.lineWidth = R * 1.3;
+    g.strokeStyle = INK;
+    g.globalAlpha = alpha * 0.75;
+    g.lineWidth = R * 1.25;
     g.stroke(path);
-    g.strokeStyle = '#0c1036';
-    g.globalAlpha = alpha * 0.4;
-    g.lineWidth = R * 0.62;
+    g.strokeStyle = '#fff';
+    g.globalAlpha = alpha * 0.9;
+    g.lineWidth = R * 0.9;
     g.stroke(path);
     g.strokeStyle = stroke;
-    g.globalAlpha = alpha * (l.holding ? 0.95 : 0.7);
-    g.lineWidth = R * 0.36;
+    g.globalAlpha = alpha;
+    g.lineWidth = R * 0.7;
     g.stroke(path);
     if (grow >= 1) {
       g.setLineDash([1, 12]);
       g.lineDashOffset = -this.time * 40;
-      g.strokeStyle = '#fff';
+      g.strokeStyle = INK;
       g.globalAlpha = alpha * 0.85;
       g.lineWidth = 3.4;
       g.stroke(path);
@@ -441,11 +443,10 @@ export class Playfield {
       // End marker.
       const [ex, ey] = toPx(this.layout, ...l.n.path![l.n.path!.length - 1]);
       g.setLineDash([]);
-      g.lineWidth = 2.5;
-      g.globalAlpha = alpha * 0.9;
+      g.fillStyle = '#fff';
       g.beginPath();
-      g.arc(ex, ey, R * 0.42, 0, TAU);
-      g.stroke();
+      g.arc(ex, ey, R * 0.3, 0, TAU);
+      g.fill();
     }
     g.setLineDash([]);
   }
@@ -454,22 +455,34 @@ export class Playfield {
     const { g } = this;
     const [x, y] = game.ball(l, t);
     const R = this.layout.noteR;
-    const hue = l.touched ? this.hueOf(l) : HUES.grey;
-    g.globalCompositeOperation = 'lighter';
-    this.blob(x, y, R * (l.holding ? 2 : 1.4), hue, l.holding ? 0.4 : 0.25);
-    g.globalCompositeOperation = 'source-over';
+    // Red as soon as nobody holds it: it can still be caught.
+    const s = R * 4 * (l.holding ? 0.9 : 1 + Math.sin(this.time * 16) * 0.06);
     g.globalAlpha = 1;
-    g.strokeStyle = hue;
-    g.lineWidth = 5;
+    g.drawImage(this.notes.get(l.holding ? (l.n.color ? 'pink' : 'cyan') : 'red')!, x - s / 2, y - s / 2, s, s);
+    // Wide enough to show around a thumb.
+    this.halo(x, y, this.layout.hitR * (l.holding ? 1.22 + Math.sin(this.time * 18) * 0.03 : 1), l.holding ? '#fff' : HUES.red, 3, 1);
+  }
+
+  /** A ring with dark edges, readable on any background. */
+  private halo(x: number, y: number, r: number, col: string, width: number, alpha: number) {
+    const { g } = this;
     g.beginPath();
-    g.arc(x, y, R * 0.92, 0, TAU);
+    g.arc(x, y, r, 0, TAU);
+    g.strokeStyle = INK;
+    g.globalAlpha = alpha * 0.7;
+    g.lineWidth = width + 4;
     g.stroke();
-    g.globalAlpha = l.holding ? 0.95 : 0.4;
-    g.strokeStyle = l.holding ? '#fff' : hue;
-    g.lineWidth = 2.5;
-    g.beginPath();
-    g.arc(x, y, this.layout.hitR * (l.holding ? 1.22 + Math.sin(this.time * 18) * 0.03 : 1), 0, TAU);
+    g.strokeStyle = col;
+    g.globalAlpha = alpha;
+    g.lineWidth = width;
     g.stroke();
+  }
+
+  /** 1 when it is this note's turn, for its thumb. Later notes wait at 0, but always light up in time. */
+  private turnOf(l: LiveNote, t: number) {
+    const near = clamp01(1 - (l.n.t - t - 0.3) / 0.3);
+    if (l.prev && l.prev.state !== 'done') return near;
+    return Math.max(near, l.prev ? clamp01((t - l.prev.doneAt) / 0.12) : 1);
   }
 
   private drawHead(l: LiveNote, t: number, beat: number, approach: number) {
@@ -483,50 +496,40 @@ export class Playfield {
     if (l.state === 'done' || l.state === 'active') {
       const age = t - (l.state === 'active' ? n.t : l.doneAt);
       if (l.judge === 'miss') {
-        alpha = 1 - clamp01(age / 0.22);
-        y += age * 70;
+        alpha = 1 - clamp01((l.state === 'active' ? age - 0.15 : age) / 0.25);
       } else {
-        alpha = 1 - clamp01(age / 0.14);
-        scale = 1 + clamp01(age / 0.14) * 0.45;
+        alpha = 0.8 * (1 - clamp01(age / 0.1));
+        scale = 1 + clamp01(age / 0.1) * 0.3;
       }
       if (alpha <= 0) return;
     }
     if (l.state === 'armed') scale = 1.1;
     const shaking = t - l.earlyAt;
     if (shaking < 0.22) x += Math.sin(shaking * 60) * 6 * (1 - shaking / 0.22);
-    const hue: Hue = l.judge === 'miss' ? 'grey' : n.type === 'flick' ? 'gold' : n.color ? 'pink' : 'cyan';
+    const turn = this.turnOf(l, t);
+    // The next one stands out; the ones after it are smaller and wait in the shade.
+    scale *= 0.8 + 0.3 * turn;
+    alpha *= 0.74 + 0.26 * turn;
+    const hue: Hue = l.judge === 'miss' ? 'red' : n.type === 'flick' ? 'gold' : n.color ? 'pink' : 'cyan';
     const dist = n.t - t;
     // Gentle bounce on the beat right before it should be hit.
     if (l.state === 'idle' && dist < 0.12 && dist > -0.05) scale *= 1.05;
     const s = R * 4 * scale;
     g.globalAlpha = alpha;
     g.drawImage(this.notes.get(hue)!, x - s / 2, y - s / 2, s, s);
-    g.fillStyle = '#fff';
+    g.fillStyle = INK;
+    // Hit or missed: it only fades, and must not look like something still to touch.
+    if (l.state === 'done' || l.state === 'active') return;
     if (n.type === 'flick') this.arrow(x, y, R * scale, alpha, n.dir!, beat);
     else {
-      g.font = `italic 800 ${Math.round(R * 0.95 * scale)}px Kanit, sans-serif`;
+      g.font = `italic 800 ${Math.round(R * 1.1 * scale)}px Kanit, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.lineJoin = 'round';
-      g.lineWidth = R * 0.2;
-      g.strokeStyle = '#0a0d2acc';
-      g.strokeText(String(n.num), x - R * 0.04, y + R * 0.06);
       g.fillText(String(n.num), x - R * 0.04, y + R * 0.06);
     }
     if (l.state === 'idle' && dist > -0.15) {
       const u = clamp01(dist / approach);
-      g.globalAlpha = alpha * (0.45 + 0.55 * (1 - u));
-      g.strokeStyle = this.fever > 0.5 ? RAINBOW[l.index % 7] : HUES[hue];
-      g.lineWidth = 2.4 + 2 * (1 - u);
-      g.beginPath();
-      g.arc(x, y, R * (1 + 2.1 * u), 0, TAU);
-      g.stroke();
-      if (dist < 0.06) {
-        g.strokeStyle = '#fff';
-        g.lineWidth = 3;
-        g.globalAlpha = alpha * 0.9;
-        g.stroke();
-      }
+      this.halo(x, y, R * (scale + 2 * u), dist < 0.08 ? '#fff' : HUES[hue], 3 + 2.5 * turn, alpha * (0.35 + 0.65 * turn));
     }
   }
 
@@ -538,7 +541,7 @@ export class Playfield {
     g.rotate(a);
     g.lineCap = 'round';
     g.lineJoin = 'round';
-    g.strokeStyle = '#fff';
+    g.strokeStyle = INK;
     const chevron = (cx: number, w: number, al: number, lw: number) => {
       g.globalAlpha = alpha * al;
       g.lineWidth = lw;
@@ -548,14 +551,16 @@ export class Playfield {
       g.lineTo(cx - w * 0.5, w);
       g.stroke();
     };
-    chevron(-R * 0.14, R * 0.36, 0.95, R * 0.17);
-    chevron(R * 0.2, R * 0.36, 0.95, R * 0.17);
+    chevron(-R * 0.2, R * 0.4, 1, R * 0.21);
+    chevron(R * 0.22, R * 0.4, 1, R * 0.21);
     // Two more chevrons sail out of the note to show the swipe.
     const ph = (beat * 2) % 1;
-    g.strokeStyle = HUES.gold;
     for (const k of [0, 1]) {
       const u = (ph + k * 0.5) % 1;
-      chevron(R * (1.15 + u * 0.9), R * 0.32, Math.sin(Math.PI * u) * 0.95, R * 0.13);
+      for (const [col, w] of [[INK, 0.34], [HUES.gold, 0.18]] as const) {
+        g.strokeStyle = col;
+        chevron(R * (1.3 + u * 0.9), R * 0.36, Math.sin(Math.PI * u), R * w);
+      }
     }
     g.restore();
   }
@@ -592,12 +597,11 @@ export class Playfield {
             const a = Math.random() * TAU;
             keep.push({ k: 'spark', x: p.tx!, y: p.ty!, vx: Math.cos(a) * 160, vy: Math.sin(a) * 160, age: 0, life: 0.25, size: 2, hue: p.hue });
           }
-          keep.push({ k: 'ring', x: p.tx!, y: p.ty!, vx: 0, vy: 0, age: 0, life: 0.3, size: 16, hue: p.hue, power: 0.5 });
         }
         continue;
       }
       keep.push(p);
-      g.globalCompositeOperation = p.k === 'text' || p.k === 'dust' ? 'source-over' : 'lighter';
+      g.globalCompositeOperation = p.k === 'text' || p.k === 'cross' ? 'source-over' : 'lighter';
       switch (p.k) {
         case 'spark': {
           const drag = Math.exp(-dt * 3.4);
@@ -615,13 +619,22 @@ export class Playfield {
           g.stroke();
           break;
         }
-        case 'dust':
-          p.x += p.vx * dt;
-          p.y += p.vy * dt;
-          g.globalAlpha = (1 - u) * 0.7;
-          g.fillStyle = p.hue;
-          g.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+        case 'cross': {
+          const r = p.size * (0.62 + 0.25 * Math.max(0, 1 - u * 6));
+          g.globalAlpha = Math.min(1, (1 - u) * 2);
+          g.lineCap = 'round';
+          for (const [col, w] of [[INK, 0.52], [p.hue, 0.3]] as const) {
+            g.strokeStyle = col;
+            g.lineWidth = p.size * w;
+            g.beginPath();
+            for (const s of [-1, 1]) {
+              g.moveTo(p.x - r, p.y - r * s);
+              g.lineTo(p.x + r, p.y + r * s);
+            }
+            g.stroke();
+          }
           break;
+        }
         case 'ring':
           g.globalAlpha = (1 - u) * (p.power ?? 1);
           g.strokeStyle = p.hue;

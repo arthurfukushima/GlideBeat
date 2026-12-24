@@ -10,9 +10,8 @@ import { figure, J, JOINTS } from './figure.ts';
 const TINTS = ['#4fe6ff', '#ff5fc4', '#ffc44d'].map((c) => new THREE.Color(c));
 
 const VERT = /* glsl */ `
-  attribute vec2 fx;
-  varying vec3 vN, vP, vO, vTint;
-  varying vec2 vFx;
+  attribute vec3 fx;
+  varying vec3 vN, vP, vO, vTint, vFx;
   void main() {
     mat3 m = mat3(instanceMatrix);
     vec3 s2 = vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]));
@@ -27,8 +26,7 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   uniform vec3 uKey;
-  varying vec3 vN, vP, vO, vTint;
-  varying vec2 vFx;
+  varying vec3 vN, vP, vO, vTint, vFx;
   void main() {
     // Enemies form out of, and fall apart into, scraps of shadow.
     float n = 0.5 + 0.5 * sin(vO.x * 61.0 + sin(vO.y * 47.0) * 2.0) * sin(vO.z * 53.0 + vO.y * 39.0);
@@ -42,9 +40,9 @@ const FRAG = /* glsl */ `
       float d = dot(N, L);
       float nv = clamp(dot(N, V), 0.0, 1.0);
       vec3 col = mix(vec3(0.004, 0.002, 0.014), vec3(0.02, 0.012, 0.055) * uKey, smoothstep(-0.02, 0.08, d) * 0.6 + smoothstep(0.5, 0.58, d) * 0.4);
-      col += vTint * (smoothstep(0.34, 0.8, 1.0 - nv) * 1.15 + 0.045);
+      col += vTint * (smoothstep(0.34, 0.8, 1.0 - nv) + 0.045) * mix(0.3, 1.15, vFx.z);
       col = mix(col, mix(vTint, vec3(1.0), 0.25), vFx.y * vFx.y * 0.75);
-      col += vTint * 1.3 * step(vFx.x, 0.99) * smoothstep(0.16, 0.0, vFx.x - n);
+      col += vTint * 0.45 * step(vFx.x, 0.99) * smoothstep(0.16, 0.0, vFx.x - n);
     #endif
     // Below the floor it is a reflection.
     if (vP.y < 0.0) {
@@ -69,7 +67,7 @@ class Batch {
   constructor(geo: THREE.BufferGeometry, mat: THREE.Material, perBody: number) {
     // Twice: once for the body and once for its reflection.
     const max = perBody * BODIES * 2;
-    this.fx = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2).setUsage(THREE.DynamicDrawUsage);
+    this.fx = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3).setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('fx', this.fx);
     this.mesh = new THREE.InstancedMesh(geo, mat, max);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -85,7 +83,7 @@ class Batch {
     for (const mirrored of [false, true]) {
       this.mesh.setMatrixAt(this.n, mirrored ? flat.multiplyMatrices(MIRROR, m) : m);
       this.mesh.setColorAt(this.n, TINTS[f.tint]);
-      this.fx.setXY(this.n, f.solid, Math.min(1, f.flash));
+      this.fx.setXYZ(this.n, f.solid, Math.min(1, f.flash), f.heat);
       this.n++;
     }
   }
@@ -140,6 +138,7 @@ class Rig {
   }
 }
 
+const glowOf = new THREE.Color();
 const MIRROR = new THREE.Matrix4().makeScale(1, -1, 1);
 const flat = new THREE.Matrix4(), root = new THREE.Matrix4(), part = new THREE.Matrix4(), spin = new THREE.Matrix4();
 const X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), P = new THREE.Vector3(), hint = new THREE.Vector3();
@@ -182,7 +181,7 @@ export class Shadows {
   static sample(): Foe[] {
     return ['guard', 'runA', 'runAR', 'windup', 'windupR', 'cross', 'crossR', 'hurt', 'hurtR', 'flung', 'powerFists'].map((pose, i) => ({
       note: null!, state: 'watching', x: (i - 5) * 0.2, y: 0, z: 0, yaw: 0, tilt: 0, size: 1, tint: 0, pose, blend: 0.1, poses: 0,
-      solid: 1, flash: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null,
+      solid: 1, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null,
     }));
   }
 
@@ -195,7 +194,7 @@ export class Shadows {
       rig.update(f, dt);
       this.body(f, rig.now);
       const s = f.size * f.solid * (1 - 0.6 * Math.min(1, f.y));
-      this.blobs.setColorAt(blobs, TINTS[f.tint]);
+      this.blobs.setColorAt(blobs, glowOf.copy(TINTS[f.tint]).multiplyScalar(0.12 + 0.5 * f.heat));
       this.blobs.setMatrixAt(blobs++, part.makeScale(1.1 * s, 1, 0.85 * s).setPosition(f.x, 0.006, f.z));
     });
     for (const b of this.batches) b.end();

@@ -183,10 +183,10 @@ export class Stage implements Effects {
     if (kind !== this.kind) {
       this.kind = kind;
       if (kind === 'drop' || kind === 'finale') {
-        this.confettiFx.burst(70);
-        this.sparks.fire(1.6);
+        this.confetti(70);
+        this.sparks.fire(this.shot === 'play' ? 0.5 : 1.6);
         this.punch = 1;
-        this.flash = this.calm ? 0.1 : 0.5;
+        this.flash = this.calm ? 0.1 : 0.25;
       }
     }
   }
@@ -214,9 +214,9 @@ export class Stage implements Effects {
   setFever(on: boolean) {
     this.fever = on;
     if (on) {
-      this.sparks.fire(1.8);
-      this.confettiFx.burst(80);
-      this.flash = this.calm ? 0.1 : 0.55;
+      this.sparks.fire(0.6);
+      this.confetti(80);
+      this.flash = this.calm ? 0.1 : 0.3;
     }
   }
 
@@ -228,7 +228,8 @@ export class Stage implements Effects {
   }
 
   confetti(n: number, rain = false) {
-    this.confettiFx.burst(n, rain);
+    // During play a lot of it would hide the targets.
+    this.confettiFx.burst(this.shot === 'play' ? Math.round(n * 0.25) : n, rain);
   }
 
   fireworks(seconds: number) {
@@ -301,6 +302,7 @@ export class Stage implements Effects {
     const play = this.shot === 'play';
     for (const o of this.ceiling) o.visible = !play;
     lights.uMid.value = play ? 0.9 : -0.2;
+    lights.uQuiet.value = play ? 1 : 0;
     if (play) return this.above();
     const slow = 1 - Math.exp(-dt * 1.6);
     this.camPitch += (0.03 - this.camPitch) * slow;

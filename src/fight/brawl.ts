@@ -42,6 +42,8 @@ export interface Foe {
   solid: number;
   /** White flash and shudder when struck, 0 to 1. */
   flash: number;
+  /** How brightly it glows, 0 to 1: rises as its turn comes near. */
+  heat: number;
   /** Seconds since it was hit or got through. */
   age: number;
   vx: number;
@@ -274,7 +276,7 @@ export class Brawl {
       note: l, state: 'coming', ...at, y: 0, yaw: 0, tilt: 0,
       size: n.type === 'flick' ? 1.05 : n.type === 'slider' ? 0.96 : 0.87,
       tint: n.type === 'flick' ? 2 : n.color,
-      pose: 'guard', blend: 0.01, poses: 0, solid: 0, flash: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null,
+      pose: 'guard', blend: 0.01, poses: 0, solid: 0, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null,
     };
     let i = this.foes.indexOf(null);
     if (i < 0) {
@@ -314,6 +316,7 @@ export class Brawl {
     f.x = mix(from.x, mix(spot.x, from.x, short), run);
     f.z = mix(from.z, mix(spot.z, from.z, short), run);
     f.solid = clamp01((LEAD - left) / 0.3);
+    f.heat = smooth(clamp01(1 - (left - 0.15) / 0.5));
     this.face(f);
     if (left > ready + 0.06) {
       const swift = 0.17;
@@ -361,6 +364,7 @@ export class Brawl {
     const before = f.age;
     f.age += dt;
     if (f.age < 0) return;
+    f.heat = 0;
     if (before < 0) {
       f.flash = 1;
       this.set(f, 'flung', 0.09);
@@ -381,6 +385,7 @@ export class Brawl {
 
   private leave(f: Foe, dt: number) {
     f.age += dt;
+    f.heat = 0;
     if (f.age > 0.16) {
       this.set(f, 'guard', 0.16);
       const p = this.hero.position;
