@@ -122,6 +122,8 @@ Rules:
 
 A piece is a **closed solid** that is cut open. That keeps it smooth and lets openings have a real inner side.
 
+A variation of a piece can reuse its shape with another cut. Knee-length pants, tried as a test, were the shape of the pants with the cut at row 1085.
+
 ### 1. Shape (`clothes.py`)
 
 - Measure half widths in the front view and front and back columns in the side view, row by row, into a table. `slices` turns the table into a shape whose outline in both views is exactly the table's.
@@ -140,10 +142,11 @@ A piece is a **closed solid** that is cut open. That keeps it smooth and lets op
    - `follow(v, f, cut + distance)` with `seam` sews lines along an opening;
    - `drawn(name, (name,))` adds the folds from `ink.py`.
 4. The order matters: `harden('<piece>')` makes a surface available for lines, so call it before drawing on it.
+5. Add its shape and cut to the check at the end of the file, the one that logs `skin comes through the …`.
 
 ### 3. Folds (`ink.py`)
 
-`mark(piece, 'lines', view, points, width)` and `mark(piece, 'shades', view, runs)`. Each run of a shade is a smooth curve, and runs meet in corners. Front and back marks are mirrored unless you pass `both=False`. Use few: folds that are fine on paper look messy on a moving body.
+Add the piece's name to `CLOTHES`, then `mark(piece, 'lines', view, points, width)` and `mark(piece, 'shades', view, runs)`. Each run of a shade is a smooth curve, and runs meet in corners. Front and back marks are mirrored unless you pass `both=False`. Use few: folds that are fine on paper look messy on a moving body.
 
 ### 4. How it moves (`rig.py`)
 
@@ -156,7 +159,7 @@ A piece is a **closed solid** that is cut open. That keeps it smooth and lets op
 Skin under clothes is a mesh of its own (`skin_top`, `skin_bottom`, `skin_shoes`) that is switched off with the piece, so it can't poke through.
 - These are cut to fit the first clothes: T-shirt, long pants, sneakers.
 - A piece that **covers at least as much** can use them as they are.
-- A piece that **shows more skin** (tank top, shorts, sandals) needs a further cut: split the mesh in `split(...)` and list the part that stays visible in the `meshes` of that piece and of `none`. The new mesh also goes into `NAMES`, `BARE` and `MARKS` in `build.py`, and into `LOOKS` in `model.ts`.
+- A piece that **shows more skin** (tank top, shorts, sandals) needs a further cut: split the mesh in `split(...)` and list the part that stays visible in the `meshes` of that piece and of `none`. In `split`, each triangle goes to the first part whose test it passes, so list the smaller part first. The new mesh also goes into `NAMES`, `BARE` and `MARKS` in `build.py`, and into `LOOKS` in `model.ts`.
 
 ### 6. Add it to the game
 
