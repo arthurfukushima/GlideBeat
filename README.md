@@ -75,14 +75,26 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 ## Change the dancer
 
-**Style your dancer** on the title screen changes hair, face, clothes, shoes and accessories. The choice is saved on the device.
+She is a 3D model, `src/dancer/dancer.glb`, built by a script that follows the drawing in `art/dancer/sheet.jpg`. To rebuild it after a change you need [Blender](https://www.blender.org) 5.3; nothing else depends on it.
 
-- Items and colours: `src/dancer/wardrobe.ts`. Add a line to a list and it appears on the style screen. Clothes, hairstyles and colours are pure data; new headwear and glasses also need a shape in `wear()` in `src/dancer/dancer.ts`.
-- Every item is unlocked. To lock some, change `isUnlocked` in the same file: locked items can't be picked, and a saved look that uses one goes back to the default.
+```
+blender -b --factory-startup -P art/dancer/build.py     # under a minute, longer the first time
+```
+
+| File in `art/dancer` | Contents |
+|---|---|
+| `build.py` | Puts everything together, colours, export |
+| `body.py`, `head.py`, `hair.py` | Shapes, measured on the sheet in its own pixels |
+| `ink.py` | Drawn lines, blush, folds and highlights |
+| `rig.py` | Bones, and which bone moves which part of the surface |
+| `shapes.py`, `pack.py` | Geometry helpers and mesh thinning |
+
+- Face (eyes, mouth, expressions): `src/dancer/face.ts`. It is painted while the game runs, so it needs no rebuild.
+- Shading, outline and stage light on her: `src/dancer/materials.ts`.
 - Poses: `src/dancer/poses.ts`. Write the left version; the right one is mirrored for you.
 - Moves (pose sequences, jumps, spins): `src/dancer/moves.ts`.
 - Which notes trigger which moves: `src/charts/moveNames.ts`, then `npm run charts`.
-- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=point,kick` enlarges some of them, `?style=hair:bob,top:hoodie` dresses the dancer, and `?each=hair` shows every item of one kind.
+- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=point,kick` enlarges some of them, `&yaw=90` turns the camera, `&zoom=5&bone=handL` looks at one part, and `?turnaround` shows her like the sheet does.
 
 ## Tests
 

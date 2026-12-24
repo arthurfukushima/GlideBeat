@@ -1,23 +1,16 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Judge } from '../game/scoring.ts';
-import { Face, type Mood } from './face.ts';
-import { bridgeGeometry, brimGeometry, capGeometry, earGeometry, faceGeometry, glassesGeometry, hairGeometry, skullGeometry } from './head.ts';
-import { Loft, tube } from './loft.ts';
-import { look, outline, toon, type ToonOptions } from './materials.ts';
+import type { Mood } from './face.ts';
+import { look } from './materials.ts';
+import { type DancerFile, DancerModel } from './model.ts';
 import { MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
-import { type Cloth, type DancerStyle, DEFAULT_STYLE, type Profile, type Tail, worn } from './wardrobe.ts';
+import { type Ball, Strand } from './strand.ts';
 
 const DEG = Math.PI / 180;
-const HIP_Y = 0.85;
-const ANKLE = 0.085;
-const THIGH = 0.378;
-const SHIN = 0.373;
-const UPPER = 0.225;
-const FORE = 0.215;
-const ARM = UPPER + FORE;
-/** The head is modelled at 1 and worn slightly smaller. */
+/** Middle of the head above its joint. */
+const HEAD_MIDDLE = 0.127;
+/** Hand positions in the poses are given for a head of this size. */
 const HEAD_S = 0.92;
 
 const vec = (v?: V3) => new THREE.Vector3(...(v ?? [0, 0, 0]));
@@ -47,68 +40,6 @@ function copyBody(to: Body, from: Body) {
   }
 }
 
-const TAIL_R = [0.028, 0.06, 0.084, 0.09, 0.086, 0.074, 0.056, 0.034, 0.004];
-
-/** Springy strand simulated in world space, used for tails of hair. */
-class Strand {
-  readonly pts: THREE.Vector3[] = [];
-  private readonly old: THREE.Vector3[] = [];
-  private readonly seg: number;
-  private started = false;
-  readonly tail: Tail;
-  readonly loft: Loft;
-  readonly radii: number[];
-  constructor(n: number, tail: Tail, loft: Loft) {
-    this.tail = tail;
-    this.loft = loft;
-    this.radii = TAIL_R.map((r) => r * tail.width * HEAD_S);
-    this.seg = tail.seg * HEAD_S;
-    for (let i = 0; i < n; i++) {
-      this.pts.push(vec());
-      this.old.push(vec());
-    }
-  }
-  step(anchor: THREE.Vector3, dir: THREE.Vector3, dt: number, spheres: [THREE.Vector3, number][]) {
-    const { pts, old, seg } = this;
-    if (!this.started || pts[0].distanceTo(anchor) > 0.9) {
-      pts.forEach((p, i) => { p.copy(anchor).addScaledVector(dir, seg * i); old[i].copy(p); });
-      this.started = true;
-    }
-    const steps = Math.min(4, Math.max(1, Math.round(dt * 120)));
-    const h = Math.min(dt, 1 / 30) / steps;
-    const prev = pts[0].clone();
-    for (let s = 1; s <= steps; s++) {
-      pts[0].lerpVectors(prev, anchor, s / steps);
-      for (let i = 1; i < pts.length; i++) {
-        const p = pts[i];
-        const vx = (p.x - old[i].x) * 0.985, vy = (p.y - old[i].y) * 0.985, vz = (p.z - old[i].z) * 0.985;
-        old[i].copy(p);
-        p.x += vx; p.y += vy - 8.5 * h * h; p.z += vz;
-      }
-      for (let it = 0; it < 3; it++) {
-        // The first link is stiff so the tail springs up and back before it falls.
-        pts[1].lerp(tmpA.copy(pts[0]).addScaledVector(dir, seg), 0.5);
-        for (let i = 1; i < pts.length; i++) {
-          tmpA.subVectors(pts[i], pts[i - 1]);
-          const d = tmpA.length() || 1e-4;
-          tmpA.multiplyScalar((d - seg) / d);
-          if (i === 1) pts[i].sub(tmpA);
-          else { pts[i].addScaledVector(tmpA, -0.6); pts[i - 1].addScaledVector(tmpA, 0.4); }
-        }
-        pts[0].lerpVectors(prev, anchor, s / steps);
-        for (const [c, r] of spheres) {
-          for (let i = 2; i < pts.length; i++) {
-            tmpA.subVectors(pts[i], c);
-            const d = tmpA.length();
-            if (d < r) pts[i].copy(c).addScaledVector(tmpA, r / (d || 1e-4));
-          }
-        }
-        for (const p of pts) if (p.y < 0.03) p.y = 0.03;
-      }
-    }
-  }
-}
-
 const tmpA = vec(), tmpB = vec(), tmpC = vec(), tmpD = vec();
 const eul = new THREE.Euler(0, 0, 0, 'YXZ');
 const quat = (v: THREE.Vector3, out: THREE.Quaternion) => out.setFromEuler(eul.set(v.x * DEG, v.y * DEG, v.z * DEG));
@@ -127,110 +58,46 @@ function solve(from: THREE.Vector3, to: THREE.Vector3, a: number, b: number, pol
   mid.copy(from).addScaledVector(tmpA, along).addScaledVector(tmpB, off);
 }
 
-const LIMB = 19;
-const LIMB_U = [0, 0.06, 0.14, 0.28, 0.45, 0.62, 0.76, 0.88, 0.95, 1, 1.05, 1.12, 1.24, 1.42, 1.6, 1.76, 1.84, 1.92, 2];
-/** Points along a bent limb with a rounded joint. */
-function limbPoints(a: THREE.Vector3, m: THREE.Vector3, b: THREE.Vector3, out: THREE.Vector3[]) {
-  const us = LIMB_U;
-  for (let i = 0; i < LIMB; i++) {
-    const u = us[i];
-    if (u <= 1) out[i].lerpVectors(a, m, u);
-    else out[i].lerpVectors(m, b, u - 1);
-  }
-  // Two smoothing passes around the joint turn the corner into a curve.
-  for (let pass = 0; pass < 2; pass++) for (let i = 7; i <= 11; i++) out[i].lerp(tmpC.lerpVectors(out[i - 1], out[i + 1], 0.5), 0.55);
-}
-/** Samples a radius profile given as [position 0-2, radius] pairs at every limb ring. */
-const profile = (list: Profile) => LIMB_U.map((u) => {
-  let i = 1;
-  while (i < list.length - 1 && list[i][0] < u) i++;
-  const [a, ra] = list[i - 1];
-  const [b, rb] = list[i];
-  return mix(ra, rb, smooth(clamp01((u - a) / (b - a))));
-});
-/** How many limb rings a garment covers when it ends at position `to`. */
-const ringsTo = (to: number) => LIMB_U.findLastIndex((u) => u <= to) + 1;
-const BARE_LEG_R = profile([[0, 0.046], [0.12, 0.08], [0.5, 0.071], [0.95, 0.053], [1.3, 0.057], [1.8, 0.04], [2, 0.038]]);
-const BARE_ARM_R = profile([[0, 0.04], [0.12, 0.05], [0.4, 0.045], [0.95, 0.034], [1.25, 0.036], [1.8, 0.026], [2, 0.025]]);
-
-/** Undershirt, visible in open jackets. */
-const UNDER = '#1c1538';
-/** Material for cloth: holographic foil, or plain colours painted per ring. */
-const fabric = (c: Cloth): ToonOptions => (c.holo ? { color: '#cfe6ff', ringColors: true, iridescent: 0.85 } : { color: '#fff', ringColors: true });
-
-/** A sleeve or leg: a tube over the first few rings of a limb. */
-interface Cover { loft: Loft; radii: number[]; points: THREE.Vector3[] }
-interface Part { key: string; pieces: [THREE.Mesh, THREE.Mesh | null, THREE.Mesh][] }
-
-function capsule(r: number, len: number, x: number, y: number, z: number, rz = 0, rx = 0) {
-  const g = new THREE.CapsuleGeometry(r, len, 4, 8);
-  g.translate(0, len / 2, 0).rotateX(rx).rotateZ(rz).translate(x, y, z);
-  return g;
+const axisX = vec(), axisY = vec(), axisZ = vec();
+const basis = new THREE.Matrix4();
+/** Orientation of a leg bone that points along `dir` with its front towards `front`. */
+function facing(dir: THREE.Vector3, front: THREE.Vector3, out: THREE.Quaternion) {
+  axisY.copy(dir).normalize().negate();
+  axisZ.copy(front).addScaledVector(axisY, -front.dot(axisY)).normalize();
+  axisX.crossVectors(axisY, axisZ);
+  return out.setFromRotationMatrix(basis.makeBasis(axisX, axisY, axisZ));
 }
 
-function handGeometry(s: HandShape, side: number) {
-  const palm = new THREE.SphereGeometry(0.036, 14, 10).scale(0.95, 1.15, 0.62).translate(0, 0.036, 0);
-  const parts: THREE.BufferGeometry[] = [palm];
-  const fingers = [-0.024, -0.008, 0.008, 0.024];
-  const straight = s === 'open' ? [1, 1, 1, 1] : s === 'point' ? [0, 0, 0, 0] : s === 'peace' ? [0, 0, 0, 0] : [0, 0, 0, 0];
-  if (s === 'point') straight[side > 0 ? 0 : 3] = 1;
-  if (s === 'peace') { straight[side > 0 ? 0 : 3] = 1; straight[side > 0 ? 1 : 2] = 1; }
-  fingers.forEach((x, i) => {
-    if (straight[i]) parts.push(capsule(0.0098, 0.05, x, 0.062, 0, -x * (s === 'open' ? 9 : 14)));
-    else parts.push(capsule(0.0115, 0.02, x, 0.062, 0.012, 0, 1.9));
-  });
-  parts.push(s === 'open' ? capsule(0.0105, 0.036, -side * 0.03, 0.026, 0.004, side * 0.85) : capsule(0.0115, 0.026, -side * 0.026, 0.034, 0.018, side * -0.5));
-  return mergeGeometries(parts.map((g) => { const q = g.index ? g.toNonIndexed() : g; q.deleteAttribute('uv'); return q; }));
-}
+const FINGERS = ['thumb', 'index', 'middle', 'ring', 'little'] as const;
+/** The back as balls that hair rests on: x, y, z from the chest bone, and radius. */
+const BACK = [-0.09, 0, 0.12, 0.22].flatMap((y) => [-0.07, 0, 0.07].map((x) => [x, y, y > 0.2 ? 0.02 : 0, x ? 0.088 : 0.1]));
+/** How far each finger is bent at the knuckle and at the middle joint, in radians. */
+const CURL: Record<HandShape, [number, number][]> = {
+  open: [[0, 0], [0.02, 0.05], [0.05, 0.1], [0.08, 0.14], [0.1, 0.18]],
+  fist: [[0.12, 1], [1.45, 1.6], [1.5, 1.6], [1.5, 1.6], [1.45, 1.6]],
+  point: [[0.12, 1], [0, 0], [1.5, 1.6], [1.5, 1.6], [1.45, 1.6]],
+  peace: [[0.12, 1], [0, 0], [0, 0], [1.5, 1.6], [1.45, 1.6]],
+};
 
-function shoeGeometries() {
-  // Built around the ankle, pointing towards +z, sole on y = -ANKLE.
-  const sole = new Loft(6, 18);
-  const upper = new Loft(8, 18);
-  const X = vec([1, 0, 0]);
-  const Z = vec([0, 0, 1]);
-  sole.begin();
-  const base = -ANKLE;
-  for (const [y, rx, rz] of [[0, 0.01, 0.02], [0.001, 0.05, 0.108], [0.012, 0.056, 0.117], [0.028, 0.056, 0.117], [0.036, 0.051, 0.11], [0.0365, 0.01, 0.02]]) sole.ring(vec([0, base + y, 0.048]), X, Z, rx, rz);
-  sole.end();
-  upper.begin();
-  for (const [y, z, rx, rz] of [[0.03, 0.045, 0.05, 0.106], [0.046, 0.044, 0.05, 0.104], [0.062, 0.032, 0.046, 0.09], [0.078, 0.012, 0.042, 0.066], [0.098, 0, 0.041, 0.053], [0.122, -0.004, 0.044, 0.053], [0.13, -0.004, 0.045, 0.054], [0.131, -0.004, 0.02, 0.02]]) upper.ring(vec([0, base + y, z]), X, Z, rx, rz);
-  upper.end();
-  const strap = new THREE.TorusGeometry(0.047, 0.009, 8, 20).rotateX(Math.PI / 2 - 0.35).scale(1.02, 1, 1.35).translate(0, base + 0.075, 0.014);
-  return { sole: sole.geo, upper: upper.geo, strap };
+interface Finger { bones: [THREE.Bone, THREE.Bone]; /** From the wrist, then from the knuckle. */ at: [THREE.Vector3, THREE.Vector3]; axis: [THREE.Vector3, THREE.Vector3]; bend: [number, number] }
+interface Arm {
+  arm: THREE.Bone; fore: THREE.Bone; twist: THREE.Bone; hand: THREE.Bone; fingers: Finger[];
+  shoulder: THREE.Vector3;
+  /** Turns the arm as modelled straight out to the side. */
+  toSide: THREE.Quaternion;
+  foreDir: THREE.Vector3;
+  palm: THREE.Vector3;
+  shape: HandShape;
 }
-
-const HAND_SHAPES: HandShape[] = ['open', 'fist', 'point', 'peace'];
-const pair = <T>(fn: (side: number) => T): [T, T] => [fn(-1), fn(1)];
-const topRings = (body: [number, number, number, number, string][]) => body.map(([y, rx, rz, z]) => ({ y, rx, rz, z }));
-
-function starGeometry(r: number) {
-  const s = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 + Math.PI / 2;
-    const d = i % 2 ? r * 0.46 : r;
-    if (i) s.lineTo(Math.cos(a) * d, Math.sin(a) * d);
-    else s.moveTo(Math.cos(a) * d, Math.sin(a) * d);
-  }
-  s.closePath();
-  return new THREE.ExtrudeGeometry(s, { depth: 0.006, bevelEnabled: false });
+interface Leg {
+  thigh: THREE.Bone; shin: THREE.Bone; foot: THREE.Bone; toe: THREE.Bone;
+  hip: THREE.Vector3;
+  thighRest: THREE.Quaternion; shinRest: THREE.Quaternion;
+  /** Ball of the foot and heel, seen from the ankle. */
+  ball: THREE.Vector3; heel: THREE.Vector3;
 }
-
-/** A coil of hair: a ball with a swirl of the lighter colour. */
-function bunGeometry(root: string, mid: string) {
-  const g = new THREE.SphereGeometry(0.064, 24, 18).scale(1, 1, 0.86);
-  const p = g.attributes.position;
-  const a = new THREE.Color(root);
-  const b = new THREE.Color(mid);
-  const c = new THREE.Color();
-  const col = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) {
-    const turn = Math.atan2(p.getY(i), p.getX(i)) + p.getZ(i) * 70;
-    c.lerpColors(a, b, 0.5 + 0.5 * Math.sin(turn * 2)).toArray(col, i * 3);
-  }
-  g.setAttribute('ringColor', new THREE.BufferAttribute(col, 3));
-  return g;
-}
+/** A strand and the bones it moves. */
+interface Lock { strand: Strand; bones: THREE.Bone[]; root: THREE.Vector3 }
 
 export interface TriggerOptions {
   judge?: Judge;
@@ -244,12 +111,12 @@ export interface TriggerOptions {
 }
 
 export class Dancer {
-  readonly group = new THREE.Group();
-  readonly reflection = new THREE.Group();
-  readonly face = new Face();
+  readonly group: THREE.Group;
+  readonly reflection: THREE.Group;
   /** World position of the chest, target for energy orbs. */
   readonly heart = vec();
-  private readonly pairs = new Set<[THREE.Mesh, THREE.Mesh]>();
+  /** Where she is watched from. The sheet draws the face a little differently in profile. */
+  readonly viewer = vec([0, 1, 5]);
 
   private readonly from = newBody();
   private readonly cur = newBody();
@@ -283,42 +150,67 @@ export class Dancer {
   /** When set, the dancer stays in this pose instead of grooving (results, fail). */
   holdPose: string | null = null;
 
-  private readonly torso = {} as { loft: Loft };
-  private readonly neck = new Loft(4, 12);
-  private readonly jacket = {} as { loft: Loft; body: ReturnType<typeof topRings> };
-  private readonly belt = new Loft(4, 20);
-  private readonly wrists: [Loft, Loft] = [new Loft(3, 10), new Loft(3, 10)];
-  private arms: [Cover[], Cover[]] = [[], []];
-  private legs: [Cover[], Cover[]] = [[], []];
-  private strands: Strand[] = [];
-  private readonly head = new THREE.Group();
-  /** Follows the chest: hood, prints. */
-  private readonly chest = new THREE.Group();
-  private readonly hands: [THREE.Group, THREE.Group] = [new THREE.Group(), new THREE.Group()];
-  private readonly handShape: [HandShape, HandShape] = ['open', 'open'];
-  private readonly shoes: [THREE.Group, THREE.Group] = [new THREE.Group(), new THREE.Group()];
+  readonly model: DancerModel;
+  private readonly arms: [Arm, Arm];
+  private readonly legs: [Leg, Leg];
+  private readonly locks: Lock[];
+  private readonly upper: number;
+  private readonly fore: number;
+  private readonly thigh: number;
+  private readonly shin: number;
+  private readonly balls: Ball[] = [];
   private readonly shadows: THREE.Mesh[] = [];
-  private readonly parts = new Map<string, Part>();
-  private pieces: Part['pieces'] = [];
-  /** Turns the whole dancer, in radians. Used on the style screen. */
-  turn = 0;
-  private turned = 0;
 
-  constructor() {
-    this.head.scale.setScalar(HEAD_S);
-    for (const hand of this.hands) {
-      for (const s of HAND_SHAPES) {
-        const holder = new THREE.Group();
-        holder.name = s;
-        hand.add(holder);
-      }
-    }
-    this.group.add(this.head, this.chest, ...this.hands, ...this.shoes);
-    this.add(this.group, this.belt.geo, { color: '#7ff0ff', iridescent: 0.8 });
-    const faceMesh = new THREE.Mesh(faceGeometry(), new THREE.MeshBasicMaterial({ map: this.face.texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-    faceMesh.renderOrder = 3;
-    this.head.add(faceMesh);
-    this.wear(DEFAULT_STYLE);
+  constructor(file: DancerFile) {
+    const model = this.model = new DancerModel(file);
+    this.group = model.group;
+    this.reflection = model.reflection;
+    const at = (name: string) => model.rest.get(name)!;
+    const between = (a: string, b: string) => at(b).clone().sub(at(a));
+    this.upper = between('armL', 'foreL').length();
+    this.fore = between('foreL', 'handL').length();
+    this.thigh = between('thighL', 'shinL').length();
+    this.shin = between('shinL', 'footL').length();
+
+    this.arms = (['L', 'R'] as const).map((s, i): Arm => {
+      const side = i ? 1 : -1;
+      const along = between(`hand${s}`, `middle${s}1`).normalize();
+      const palm = between(`little${s}1`, `index${s}1`).cross(along).multiplyScalar(-side).normalize();
+      const across = between(`index${s}1`, `little${s}1`).normalize();
+      const fingers = FINGERS.map((f): Finger => {
+        const dir = between(`${f}${s}1`, `${f}${s}2`).normalize();
+        // Fingers close onto the palm. The thumb lifts off it, then folds over them.
+        const over = f === 'thumb' ? across.clone().addScaledVector(palm, -0.8) : palm;
+        const axis = [palm, over].map((to) => dir.clone().cross(to).normalize()) as Finger['axis'];
+        return { bones: [model.bone(`${f}${s}1`), model.bone(`${f}${s}2`)], at: [between(`hand${s}`, `${f}${s}1`), between(`${f}${s}1`, `${f}${s}2`)], axis, bend: [0, 0] };
+      });
+      return {
+        arm: model.bone(`arm${s}`), fore: model.bone(`fore${s}`), twist: model.bone(`twist${s}`), hand: model.bone(`hand${s}`), fingers,
+        shoulder: between('chest', `arm${s}`),
+        toSide: new THREE.Quaternion().setFromUnitVectors(between(`arm${s}`, `fore${s}`).normalize(), vec([side, 0, 0])),
+        foreDir: between(`fore${s}`, `hand${s}`).normalize(), palm, shape: 'open',
+      };
+    }) as [Arm, Arm];
+    const front = vec([0, 0, 1]);
+    this.legs = ['L', 'R'].map((s): Leg => ({
+      thigh: model.bone(`thigh${s}`), shin: model.bone(`shin${s}`), foot: model.bone(`foot${s}`), toe: model.bone(`toe${s}`),
+      hip: between('hips', `thigh${s}`),
+      thighRest: facing(between(`thigh${s}`, `shin${s}`), front, new THREE.Quaternion()).invert(),
+      shinRest: facing(between(`shin${s}`, `foot${s}`), front, new THREE.Quaternion()).invert(),
+      ball: between(`foot${s}`, `toe${s}`), heel: vec([0, -at(`foot${s}`).y, -0.03]),
+    })) as [Leg, Leg];
+
+    const chain = (name: string, tip: number, o: ConstructorParameters<typeof Strand>[1]): Lock => {
+      const names = [...model.rest.keys()].filter((n) => n.startsWith(name));
+      const shape = names.map(at);
+      const [a, b] = shape.slice(-2);
+      return { strand: new Strand([...shape, b.clone().sub(a).multiplyScalar(tip).add(b)], o), bones: names.map((n) => model.bone(n)), root: shape[0].clone().sub(at('head')) };
+    };
+    this.locks = [
+      ...Array.from({ length: 7 }, (_, i) => chain(`hair${i}_`, 1.2, { pull: [260, 55], drag: 5.5, hang: 1, bend: 0.6 })),
+      ...['lockL', 'lockR'].map((n) => chain(n, 1, { pull: [700, 260], drag: 9, hang: 0.6, bend: 0.5 })),
+      chain('ahoge', 1, { pull: [700, 240], drag: 5, hang: 0, bend: 0.3 }),
+    ];
 
     // Soft contact shadows.
     const blob = new THREE.ShaderMaterial({
@@ -333,180 +225,6 @@ export class Dancer {
     }
     this.setPose('groove', 0, 0.01, 0);
     this.update(0, 0, 1 / 60, 0.3);
-  }
-
-  // ---------------------------------------------------------------- wardrobe
-
-  /** Adds a mesh with its contour line and its reflection in the floor. */
-  private add(parent: THREE.Object3D, geo: THREE.BufferGeometry, o: ToonOptions, ink = true) {
-    const mesh = new THREE.Mesh(geo, toon(o));
-    mesh.frustumCulled = false;
-    parent.add(mesh);
-    let line: THREE.Mesh | null = null;
-    if (ink) {
-      line = new THREE.Mesh(geo, outline);
-      line.frustumCulled = false;
-      parent.add(line);
-    }
-    const twin = new THREE.Mesh(geo, toon(o, true));
-    twin.frustumCulled = false;
-    twin.matrixAutoUpdate = false;
-    twin.matrixWorldAutoUpdate = false;
-    this.reflection.add(twin);
-    this.pairs.add([mesh, twin]);
-    this.pieces.push([mesh, line, twin]);
-  }
-
-  /** Builds one part of the look, or keeps it if nothing it depends on has changed. */
-  private part(name: string, depends: string[], build: () => void) {
-    const key = depends.join();
-    const old = this.parts.get(name);
-    if (old?.key === key) return;
-    this.pieces = [];
-    build();
-    this.parts.set(name, { key, pieces: this.pieces });
-    // The new meshes come first, so shared shader programs stay compiled.
-    for (const [mesh, line, twin] of old?.pieces ?? []) {
-      for (const m of [mesh, line, twin]) m?.removeFromParent();
-      for (const pair of this.pairs) if (pair[0] === mesh) this.pairs.delete(pair);
-      mesh.geometry.dispose();
-      (mesh.material as THREE.Material).dispose();
-      (twin.material as THREE.Material).dispose();
-    }
-  }
-
-  /** Dresses the dancer. Only what changed is rebuilt. */
-  wear(style: DancerStyle) {
-    const g = this.group;
-    const skinItem = worn(style, 'skin');
-    const skin: ToonOptions = { color: skinItem.color, shade: skinItem.shade, soft: 0.85 };
-    const hairColor = worn(style, 'hairColor');
-    this.face.setColors(skinItem, worn(style, 'eyes'), hairColor.brow);
-
-    this.part('skin', [style.skin], () => {
-      this.add(this.head, skullGeometry(), skin);
-      this.add(g, this.neck.geo, skin, false);
-      for (const i of [0, 1] as const) {
-        this.add(g, this.wrists[i].geo, skin, false);
-        for (const holder of this.hands[i].children) this.add(holder, handGeometry(holder.name as HandShape, i ? 1 : -1), skin);
-      }
-    });
-
-    this.part('torso', [style.skin, style.bottomColor], () => {
-      const hips = worn(style, 'bottomColor').main;
-      this.torso.loft = new Loft(10, 20, { colors: [hips, hips, hips, hips, UNDER, UNDER, UNDER, UNDER, UNDER, skinItem.color] });
-      this.add(g, this.torso.loft.geo, { color: '#fff', ringColors: true });
-    });
-
-    this.part('top', [style.top, style.topColor, style.skin], () => {
-      const top = worn(style, 'top');
-      const c = worn(style, 'topColor');
-      const o = fabric(c);
-      this.jacket.body = topRings(top.body);
-      this.jacket.loft = new Loft(top.body.length, 26, { arc: top.open ? [Math.PI / 2 + top.open, Math.PI * 2.5 - top.open] : undefined, colors: top.body.map((r) => c[r[4]]) });
-      this.add(g, this.jacket.loft.geo, { ...o, double: true });
-      const { sleeve } = top;
-      const n = sleeve ? ringsTo(sleeve.to) : 0;
-      this.arms = pair(() => {
-        const covers: Cover[] = [];
-        if (n < LIMB) covers.push(this.cover(new Loft(LIMB, 14), BARE_ARM_R, LIMB, skin));
-        if (sleeve) {
-          const cuffAt = n === LIMB ? n - 3 : n - 1;
-          const colors = Array.from({ length: n }, (_, i) => c[i >= cuffAt ? sleeve.cuff ?? sleeve.color : sleeve.color]);
-          covers.push(this.cover(new Loft(n, 18, { colors }), profile(sleeve.shape), n, { ...o, double: n < LIMB }));
-        }
-        return covers;
-      });
-      if (top.detail === 'hood') {
-        this.add(this.chest, new THREE.TorusGeometry(0.083, 0.03, 10, 28).scale(1, 0.92, 0.95).rotateX(Math.PI / 2 + 0.42).translate(0, 0.306, -0.022), { ...o, color: c.holo ? o.color : c.main, ringColors: false });
-        for (const s of [-1, 1]) this.add(this.chest, capsule(0.0045, 0.075, s * 0.032, 0.18, 0.137, 0, -0.1), { color: c.trim }, false);
-      }
-      if (top.detail === 'star') this.add(this.chest, starGeometry(0.044).rotateX(-0.03).translate(0, 0.165, 0.1115), { color: c.trim, glow: 0.35 }, false);
-    });
-
-    this.part('bottom', [style.bottom, style.bottomColor, style.skin], () => {
-      const bottom = worn(style, 'bottom');
-      const c = worn(style, 'bottomColor');
-      const n = ringsTo(bottom.to);
-      this.legs = pair((side) => {
-        const covers: Cover[] = [];
-        if (n < LIMB) covers.push(this.cover(new Loft(LIMB, 16), BARE_LEG_R, LIMB, skin));
-        const stripe = bottom.stripe ? { at: side > 0 ? 0.085 : 0.415, color: c.trim } : undefined;
-        covers.push(this.cover(new Loft(n, 24, { colors: [c.main], stripe }), profile(bottom.shape), n, { ...fabric(c), double: true }));
-        return covers;
-      });
-    });
-
-    this.part('shoes', [style.shoes], () => {
-      const c = worn(style, 'shoes');
-      for (const shoe of this.shoes) {
-        const { sole, upper, strap } = shoeGeometries();
-        this.add(shoe, sole, { color: c.sole, glow: 0.75 });
-        this.add(shoe, upper, { color: c.upper, shade: '#c9b4ff', gloss: 0.3 });
-        this.add(shoe, strap, { color: c.strap }, false);
-      }
-    });
-
-    const cap = style.headwear === 'cap';
-    this.part('hair', [style.hair, style.hairColor, String(cap)], () => {
-      const hair = worn(style, 'hair');
-      const { root, mid, tip } = hairColor;
-      const o: ToonOptions = { color: '#fff', shade: '#8f7bff', gloss: 0.32 };
-      this.add(this.head, hairGeometry(hair, hairColor, cap), { ...o, ringColors: true, double: true });
-      const tie: ToonOptions = { color: '#ff6fc4', glow: 0.5 };
-      const [r, m, t] = [root, mid, tip].map((x) => new THREE.Color(x));
-      const fade = Array.from({ length: 9 }, (_, i) => (i < 5 ? r.clone().lerp(m, i / 5) : m.clone().lerp(t, (i - 5) / 3)));
-      this.strands = ((cap && hair.capTails) || hair.tails || []).map((tail) => {
-        const strand = new Strand(9, tail, new Loft(9, 18, { colors: fade }));
-        this.add(g, strand.loft.geo, { ...o, ringColors: true });
-        this.add(this.head, new THREE.TorusGeometry(0.036, 0.014, 10, 20).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(vec([0, 0, 1]), vec(tail.dir).normalize())).translate(...tail.at), tie);
-        return strand;
-      });
-      for (const at of (cap && hair.capBuns) || hair.buns || []) {
-        const out = vec(at).normalize();
-        const facing = new THREE.Quaternion().setFromUnitVectors(vec([0, 0, 1]), out);
-        this.add(this.head, bunGeometry(root, mid).applyQuaternion(facing).translate(...at), { ...o, ringColors: true });
-        this.add(this.head, new THREE.TorusGeometry(0.04, 0.012, 10, 20).applyQuaternion(facing).translate(...at).translate(out.x * -0.026, out.y * -0.026, out.z * -0.026), tie);
-      }
-    });
-
-    this.part('headwear', [style.headwear, style.headwearColor], () => {
-      if (style.headwear === 'none') return;
-      const c = worn(style, 'headwearColor');
-      if (cap) {
-        this.add(this.head, capGeometry(), { color: c.main, double: true });
-        this.add(this.head, brimGeometry(), { color: c.cup });
-        this.add(this.head, new THREE.SphereGeometry(0.012, 10, 8).scale(1, 0.6, 1).translate(0, 0.186, -0.04), { color: c.cup }, false);
-        this.add(this.head, starGeometry(0.028).rotateX(-0.6).translate(0, 0.137, 0.127), { color: c.glow, glow: 0.6 }, false);
-        return;
-      }
-      this.add(this.head, new THREE.TorusGeometry(0.186, 0.0125, 10, 40, Math.PI).scale(1, 1.03, 1).translate(0, 0, -0.012), { color: c.main, gloss: 0.4 });
-      for (const s of [-1, 1]) {
-        this.add(this.head, new THREE.CylinderGeometry(0.052, 0.058, 0.042, 24).rotateZ(Math.PI / 2).translate(s * 0.178, -0.005, -0.01), { color: c.cup, gloss: 0.3 });
-        this.add(this.head, new THREE.TorusGeometry(0.036, 0.008, 8, 28).rotateY(Math.PI / 2).translate(s * 0.2, -0.005, -0.01), { color: c.glow, glow: 0.95 }, false);
-        if (style.headwear !== 'cat-ears') continue;
-        this.add(this.head, earGeometry(s), { color: c.main, gloss: 0.3 });
-        this.add(this.head, earGeometry(s, 0.66), { color: c.glow, glow: 0.95 }, false);
-      }
-    });
-
-    this.part('glasses', [style.glasses], () => {
-      if (style.glasses === 'none') return;
-      const round = style.glasses === 'round';
-      const frame: ToonOptions = round ? { color: '#ffd27a', gloss: 0.6 } : { color: '#1b1530', gloss: 0.5 };
-      for (const side of [-1, 1]) {
-        const { lens, rim, arm } = glassesGeometry(side, round);
-        if (!round) this.add(this.head, lens, { color: '#2a2148', gloss: 0.8 }, false);
-        this.add(this.head, rim, frame, false);
-        this.add(this.head, arm, frame, false);
-      }
-      this.add(this.head, bridgeGeometry(), frame, false);
-    });
-  }
-
-  private cover(loft: Loft, radii: number[], rings: number, o: ToonOptions): Cover {
-    this.add(this.group, loft.geo, o);
-    return { loft, radii, points: pts.slice(0, rings) };
   }
 
   get shadowMeshes() {
@@ -582,12 +300,6 @@ export class Dancer {
     this.airT = this.spinT = this.travelEnd = this.moveT = -99;
   }
 
-  /** Undoes `turn` the short way round. */
-  faceFront() {
-    this.turn = 0;
-    this.turned = Math.atan2(Math.sin(this.turned), Math.cos(this.turned));
-  }
-
   pulse(v: number) {
     this.flash = Math.max(this.flash, v);
   }
@@ -621,7 +333,7 @@ export class Dancer {
   /** Converts a hand target to an offset from the shoulder, in metres. */
   private resolveHand(h: HandPose, shoulder: THREE.Vector3, hipC: THREE.Vector3, qh: THREE.Quaternion, chest: THREE.Vector3, head: THREE.Vector3, out: THREE.Vector3) {
     out.set(...h.at);
-    if (h.from === 'sh') out.multiplyScalar(ARM);
+    if (h.from === 'sh') out.multiplyScalar(this.upper + this.fore);
     else if (h.from === 'hip') out.applyQuaternion(qh).add(hipC).sub(shoulder);
     else if (h.from === 'head') out.multiplyScalar(HEAD_S).add(head).sub(shoulder);
     else if (h.from === 'chest') out.add(chest).sub(shoulder);
@@ -650,8 +362,7 @@ export class Dancer {
     const air = clamp01((t - this.airT) / this.airDur);
     const airY = air > 0 && air < 1 ? 4 * air * (1 - air) * this.airH : 0;
     const spin = clamp01((t - this.spinT) / this.spinDur);
-    this.turned += (this.turn - this.turned) * (1 - Math.exp(-dt * 14));
-    group.rotation.y = this.turned + (spin > 0 && spin < 1 ? smooth(spin) * Math.PI * 2 * this.spinTurns : 0);
+    group.rotation.y = spin > 0 && spin < 1 ? smooth(spin) * Math.PI * 2 * this.spinTurns : 0;
     this.rootX += ((t < this.travelEnd ? this.travelX : 0) - this.rootX) * (1 - Math.exp(-dt * (t < this.travelEnd ? 9 : 4)));
     group.position.set(this.rootX, airY, 0);
 
@@ -676,29 +387,48 @@ export class Dancer {
     }
 
     // Pelvis, lowered when a leg would otherwise be over-stretched.
-    const hip = tmpD.set(cur.hip.x + sway, HIP_Y + cur.hip.y - amp * dip, cur.hip.z);
-    const maxLeg = (THIGH + SHIN) * 0.994;
+    const { model, legs } = this;
+    const rest = (name: string) => model.rest.get(name)!;
+    const hip = tmpD.set(cur.hip.x + sway, rest('hips').y + cur.hip.y - amp * dip, cur.hip.z);
+    const maxLeg = (this.thigh + this.shin) * 0.994;
     for (const i of [0, 1] as const) {
-      const dx = ankles[i].x - (hip.x + (i ? 0.082 : -0.082));
-      const dz = ankles[i].z - hip.z;
-      hip.y = Math.min(hip.y, ankles[i].y + Math.sqrt(Math.max(0.02, maxLeg * maxLeg - dx * dx - dz * dz)) + 0.035);
+      const j = legs[i].hip;
+      const dx = ankles[i].x - (hip.x + j.x);
+      const dz = ankles[i].z - (hip.z + j.z);
+      hip.y = Math.min(hip.y, ankles[i].y + Math.sqrt(Math.max(0.02, maxLeg * maxLeg - dx * dx - dz * dz)) - j.y);
     }
     const qh = quat(tmpA.copy(cur.hipR).setZ(cur.hipR.z + sway * 120), qHip);
     const qc = quat(tmpA.set(cur.chest.x + dip * 2.5 * energy, cur.chest.y, cur.chest.z), qChest).premultiply(qh);
-    const pivot = P.pivot.set(0, 0.1, 0).applyQuaternion(qh).add(hip);
+    /** Where a joint ends up when it is carried by another one. */
+    const carried = (name: string, by: string, pos: THREE.Vector3, q: THREE.Quaternion, out: THREE.Vector3) => out.copy(rest(name)).sub(rest(by)).applyQuaternion(q).add(pos);
+    const pivot = carried('chest', 'hips', hip, qh, P.pivot);
     const chestC = P.chest.set(0, 0.18, 0).applyQuaternion(qc).add(pivot);
-    const neck = P.neck.set(0, 0.33, 0).applyQuaternion(qc).add(pivot);
+    const neck = carried('neck', 'chest', pivot, qc, P.neck);
     qHead.copy(qc).slerp(qIdent, 0.45);
     qHead.multiply(quat(tmpA.set(cur.head.x + dip * 5 * energy, cur.head.y, cur.head.z), qTmp));
-    const headC = P.head.set(0, 0.155, 0.012).applyQuaternion(qHead).add(neck);
+    qNeck.copy(qc).slerp(qHead, 0.5);
+    const skull = carried('head', 'neck', neck, qNeck, P.skull);
+    const headC = P.head.set(0, HEAD_MIDDLE, 0.004).applyQuaternion(qHead).add(skull);
+    const put = (name: string, pos: THREE.Vector3, q: THREE.Quaternion) => {
+      const b = model.bone(name);
+      b.position.copy(pos);
+      b.quaternion.copy(q);
+    };
+    put('hips', hip, qh);
+    put('chest', pivot, qc);
+    // The waist follows half of both.
+    carried('waist', 'hips', hip, qh, tmpA).add(carried('waist', 'chest', pivot, qc, tmpB)).multiplyScalar(0.5);
+    put('waist', tmpA, qTmp.copy(qh).slerp(qc, 0.5));
+    put('neck', neck, qNeck);
+    put('head', skull, qHead);
 
     // Arms.
     for (const i of [0, 1] as const) {
       const side = i ? 1 : -1;
       const h = i ? pose.hr : pose.hl;
       const n = i ? N.hr : N.hl;
-      const raise = clamp01(cur.hand[i].y / ARM);
-      const sh = P.sh[i].set(side * (0.132 - raise * 0.012), 0.275 + raise * 0.035, 0).applyQuaternion(qc).add(pivot);
+      const raise = clamp01(cur.hand[i].y / (this.upper + this.fore));
+      const sh = P.sh[i].set(side * -0.012 * raise, 0.035 * raise, 0).add(this.arms[i].shoulder).applyQuaternion(qc).add(pivot);
       this.resolveHand(h, sh, hip, qh, chestC, headC, tmpA);
       if (s < 1) { this.resolveHand(n, sh, hip, qh, chestC, headC, tmpB); tmpA.lerp(tmpB, 1 - s); }
       const a = from.hand[i];
@@ -710,49 +440,36 @@ export class Dancer {
       if (out.lengthSq() > 1e-5) out.setLength(len);
       cur.elbow[i].lerpVectors(from.elbow[i], tmpC.set(...h.elbow), kc);
       tmpC.addVectors(sh, out);
-      solve(sh, tmpC, UPPER, FORE, cur.elbow[i], P.el[i], P.wr[i]);
-      this.placeArm(i, side);
+      solve(sh, tmpC, this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
+      // Fingers take the new shape once most of the way into the pose.
+      if (x > 0.35) this.arms[i].shape = h.shape;
+      this.placeArm(i, dt);
     }
 
     // Legs: knees point the way the feet do.
     for (const i of [0, 1] as const) {
-      const side = i ? 1 : -1;
-      const j = P.leg.set(side * 0.082, -0.035, 0).applyQuaternion(qh).add(hip);
+      const L = legs[i];
+      const j = P.leg.copy(L.hip).applyQuaternion(qh).add(hip);
       const yaw = cur.foot[i].yaw * DEG;
-      solve(j, tmpC.copy(ankles[i]), THIGH, SHIN, tmpD2.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw)), P.knee, P.ankle);
-      limbPoints(j, P.knee, P.ankle, pts);
-      for (const c of this.legs[i]) tube(c.loft, c.points, c.radii, tmpD2.set(1, 0, 0));
+      const front = P.front.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw));
+      solve(j, tmpC.copy(ankles[i]), this.thigh, this.shin, front, P.knee, P.ankle);
+      L.thigh.position.copy(j);
+      facing(tmpA.subVectors(P.knee, j), front, L.thigh.quaternion).multiply(L.thighRest);
+      L.shin.position.copy(P.knee);
+      facing(tmpA.subVectors(P.ankle, P.knee), front, L.shin.quaternion).multiply(L.shinRest);
     }
 
-    this.shapeTorso(hip, qh, qc, pivot, neck, headC);
-    this.head.position.copy(headC);
-    this.head.quaternion.copy(qHead);
-    this.chest.position.copy(pivot);
-    this.chest.quaternion.copy(qc);
-
-    // Hands: pick a shape once most of the way into the pose.
-    for (const i of [0, 1] as const) {
-      const want = x > 0.35 ? (i ? pose.hr : pose.hl).shape : null;
-      if (want) this.handShape[i] = want;
-      for (const c2 of this.hands[i].children) c2.visible = c2.name === this.handShape[i];
-    }
-
-    // Tails of hair in world space, so spins and jumps throw it around.
+    // Hair, simulated in world space, so spins and jumps throw it around.
     group.updateMatrixWorld(true);
-    const headW = P.c.copy(headC).applyMatrix4(group.matrixWorld);
-    const chestW = this.heart.copy(chestC).applyMatrix4(group.matrixWorld);
-    inv.copy(group.matrixWorld).invert();
-    for (const strand of this.strands) {
-      const anchor = P.a.set(...strand.tail.at).multiplyScalar(HEAD_S).applyQuaternion(qHead).add(headC).applyMatrix4(group.matrixWorld);
-      const dir = P.b.set(...strand.tail.dir).applyQuaternion(qHead).transformDirection(group.matrixWorld);
-      strand.step(anchor, dir, dt, [[headW, 0.185], [chestW, 0.19]]);
-      strand.pts.forEach((p, i) => tailPts[i].copy(p).applyMatrix4(inv));
-      tube(strand.loft, tailPts, strand.radii, tmpD2.set(1, 0, 0));
-    }
+    this.heart.copy(chestC).applyMatrix4(group.matrixWorld);
+    this.swingHair(dt, skull, headC, pivot, qc);
 
     // Face.
     const blinking = t % 3.7 < 0.11 || (t + 1.3) % 5.9 < 0.1;
-    this.face.draw(t < this.moodUntil ? this.mood : this.baseMood, blinking, clamp01(Math.abs(cur.head.y) / 30) * -Math.sign(cur.head.y));
+    const nose = tmpA.set(0, 0, 1).applyQuaternion(qHead).transformDirection(group.matrixWorld);
+    const eye = tmpB.copy(headC).applyMatrix4(group.matrixWorld).sub(this.viewer).negate();
+    const turned = Math.abs(Math.sin(Math.atan2(nose.x, nose.z) - Math.atan2(eye.x, eye.z)));
+    model.face.draw(t < this.moodUntil ? this.mood : this.baseMood, blinking, clamp01(Math.abs(cur.head.y) / 30) * -Math.sign(cur.head.y), clamp01(turned * 2 - 1));
 
     // Shadows and glow.
     const lift = 1 - clamp01(airY / 0.5);
@@ -767,84 +484,95 @@ export class Dancer {
     }
     this.flash *= Math.exp(-dt * 6);
     look.uFlash.value = this.flash;
-
     group.updateMatrixWorld(true);
-    for (const [src, twin] of this.pairs) {
-      twin.visible = src.visible && src.parent!.visible;
-      twin.matrixWorld.multiplyMatrices(MIRROR, src.matrixWorld);
-    }
   }
 
   private placeFoot(i: 0 | 1, o: Foot, lift: number, ankle: THREE.Vector3) {
-    const q = qFoot.setFromEuler(eul.set(o.toe * DEG, o.yaw * DEG, 0));
-    const yaw = o.yaw * DEG;
+    const L = this.legs[i];
+    const up = o.up + lift;
+    const q = L.foot.quaternion.setFromEuler(eul.set(o.toe * DEG, o.yaw * DEG, 0));
     // Pivot on the ball of the foot when the heel lifts, on the heel when the toes do.
-    const pz = o.toe >= 0 ? 0.09 : -0.04;
-    ankle.set(0, ANKLE, -pz).applyQuaternion(q);
-    ankle.x += o.x + Math.sin(yaw) * pz;
-    ankle.y += o.up + lift;
-    ankle.z += o.z + Math.cos(yaw) * pz;
-    this.shoes[i].position.copy(ankle);
-    this.shoes[i].quaternion.copy(q);
+    const pivot = o.toe >= 0 ? L.ball : L.heel;
+    ankle.copy(pivot).applyQuaternion(qTmp.setFromEuler(eul.set(0, o.yaw * DEG, 0))).sub(tmpA.copy(pivot).applyQuaternion(q));
+    ankle.x += o.x;
+    ankle.y += up - L.heel.y;
+    ankle.z += o.z;
+    L.foot.position.copy(ankle);
+    // On the floor the toes stay flat under a lifted heel.
+    L.toe.position.copy(L.ball).applyQuaternion(q).add(ankle);
+    L.toe.quaternion.setFromEuler(eul.set(o.toe * DEG * (o.toe > 0 ? clamp01(up / 0.08) : 1), o.yaw * DEG, 0));
   }
 
-  private placeArm(i: 0 | 1, side: number) {
+  private placeArm(i: 0 | 1, dt: number) {
+    const A = this.arms[i];
+    const side = i ? 1 : -1;
     const sh = P.sh[i], el = P.el[i], wr = P.wr[i];
-    limbPoints(tmpD2.copy(sh).lerp(P.neck, 0.12), el, wr, pts);
-    for (const c of this.arms[i]) tube(c.loft, c.points, c.radii, tmpD2.set(0, 0, 1));
-    const dir = tmpA.subVectors(wr, el).normalize();
-    wristPts[0].copy(wr).addScaledVector(dir, -0.03);
-    wristPts[1].copy(wr).addScaledVector(dir, 0.004);
-    wristPts[2].copy(wr).addScaledVector(dir, 0.022);
-    tube(this.wrists[i], wristPts, [0.025, 0.024, 0.022], tmpD2.set(0, 0, 1));
-    // Hand: fingers along the forearm, back of the hand turned outwards.
-    const hand = this.hands[i];
-    hand.position.copy(wr).addScaledVector(dir, 0.006);
-    const zAxis = tmpB.set(side * -0.35, 0, 1).addScaledVector(dir, -(dir.x * side * -0.35 + dir.z));
-    if (zAxis.lengthSq() < 0.02) zAxis.set(0, 1, 0).addScaledVector(dir, -dir.y);
-    zAxis.normalize();
-    const xAxis = tmpC.crossVectors(dir, zAxis);
-    hand.quaternion.setFromRotationMatrix(mat.makeBasis(xAxis, dir, zAxis));
+    // Swung from straight out to the side, the way a shoulder turns, so the skin twists as little as possible.
+    tmpA.subVectors(el, sh).normalize().applyQuaternion(qTmp.copy(qChest).invert());
+    A.arm.position.copy(sh);
+    A.arm.quaternion.copy(qChest).multiply(qTmp.setFromUnitVectors(tmpB.set(side, 0, 0), tmpA)).multiply(A.toSide);
+    const dir = P.dir.subVectors(wr, el).normalize();
+    A.fore.position.copy(el);
+    A.fore.quaternion.setFromUnitVectors(tmpA.copy(A.foreDir).applyQuaternion(A.arm.quaternion), dir).multiply(A.arm.quaternion);
+    // Raised palms face the viewer, hanging ones the body, and hands held out in front face down.
+    const down = clamp01(-dir.y * 1.4 - 0.2);
+    const want = tmpB.set(side * mix(-0.35, -1, down), -1.3 * Math.max(0, dir.z) ** 2, mix(1, 0.2, down));
+    want.addScaledVector(dir, -want.dot(dir)).normalize();
+    const now = tmpA.copy(A.palm).applyQuaternion(A.fore.quaternion);
+    now.addScaledVector(dir, -now.dot(dir)).normalize();
+    const roll = Math.max(-2.4, Math.min(2.4, Math.atan2(tmpC.crossVectors(now, want).dot(dir), now.dot(want))));
+    A.twist.position.lerpVectors(el, wr, 0.5);
+    A.twist.quaternion.setFromAxisAngle(dir, roll * 0.5).multiply(A.fore.quaternion);
+    A.hand.position.copy(wr);
+    A.hand.quaternion.setFromAxisAngle(dir, roll).multiply(A.fore.quaternion);
+    const k = 1 - Math.exp(-dt * 22);
+    A.fingers.forEach((f, j) => {
+      const [a, b] = f.bones;
+      const goal = CURL[A.shape][j];
+      f.bend[0] += (goal[0] - f.bend[0]) * k;
+      f.bend[1] += (goal[1] - f.bend[1]) * k;
+      a.position.copy(f.at[0]).applyQuaternion(A.hand.quaternion).add(wr);
+      a.quaternion.copy(A.hand.quaternion).multiply(qTmp.setFromAxisAngle(f.axis[0], f.bend[0]));
+      b.position.copy(f.at[1]).applyQuaternion(a.quaternion).add(a.position);
+      b.quaternion.copy(a.quaternion).multiply(qTmp.setFromAxisAngle(f.axis[1], f.bend[1]));
+    });
   }
 
-  private shapeTorso(hip: THREE.Vector3, qh: THREE.Quaternion, qc: THREE.Quaternion, pivot: THREE.Vector3, neck: THREE.Vector3, head: THREE.Vector3) {
-    const at = (q: THREE.Quaternion, o: THREE.Vector3, y: number, z = 0) => ringP.set(0, y, z).applyQuaternion(q).add(o);
-    const axes = (q: THREE.Quaternion) => { rx.set(1, 0, 0).applyQuaternion(q); rz.set(0, 0, 1).applyQuaternion(q); };
-    qMid.copy(qh).slerp(qc, 0.5);
-    const T = this.torso.loft;
-    T.begin();
-    axes(qh);
-    T.ring(at(qh, hip, -0.105), rx, rz, 0.05, 0.05);
-    T.ring(at(qh, hip, -0.075), rx, rz, 0.128, 0.09);
-    T.ring(at(qh, hip, -0.03, -0.006), rx, rz, 0.148, 0.108);
-    T.ring(at(qh, hip, 0.03), rx, rz, 0.132, 0.098);
-    axes(qMid);
-    T.ring(at(qMid, pivot, 0.0), rx, rz, 0.106, 0.084);
-    axes(qc);
-    T.ring(at(qc, pivot, 0.09), rx, rz, 0.11, 0.086);
-    T.ring(at(qc, pivot, 0.18, 0.006), rx, rz, 0.126, 0.1);
-    T.ring(at(qc, pivot, 0.26), rx, rz, 0.12, 0.084);
-    T.ring(at(qc, pivot, 0.305), rx, rz, 0.082, 0.062);
-    T.ring(at(qc, pivot, 0.335), rx, rz, 0.045, 0.043);
-    T.end();
-
-    const B = this.belt;
-    B.begin();
-    qMid.copy(qh).slerp(qc, 0.25);
-    axes(qMid);
-    for (const [y, a, b] of [[-0.04, 0.119, 0.092], [-0.037, 0.126, 0.098], [-0.013, 0.12, 0.094], [-0.01, 0.112, 0.087]]) B.ring(at(qMid, pivot, y), rx, rz, a, b);
-    B.end();
-
-    const J = this.jacket.loft;
-    J.begin();
-    axes(qc);
-    for (const r of this.jacket.body) J.ring(at(qc, pivot, r.y, r.z), rx, rz, r.rx, r.rz);
-    J.end();
-
-    const K = this.neck;
-    K.begin();
-    for (const u of [-0.08, 0.2, 0.5, 0.75]) K.ring(ringP.lerpVectors(neck, head, u), rx, rz, 0.04, 0.04);
-    K.end();
+  private swingHair(dt: number, skull: THREE.Vector3, headC: THREE.Vector3, chest: THREE.Vector3, qc: THREE.Quaternion) {
+    const { matrixWorld } = this.group;
+    // Head, back, shoulders and arms are in the way.
+    let used = 0;
+    const ball = (r: number, set: (at: THREE.Vector3) => THREE.Vector3, push?: THREE.Vector3) => {
+      const b = this.balls[used++] ??= { at: vec(), r };
+      set(b.at).applyMatrix4(matrixWorld);
+      b.r = r;
+      b.push = push;
+    };
+    ball(0.11, (at) => at.copy(headC));
+    for (const [x, y, z, r] of BACK) ball(r, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest));
+    // Arms sweep it behind her: lifted from below, long hair would pile up on the shoulder. Bent over, it falls past them.
+    const upright = tmpA.set(0, 1, 0).applyQuaternion(qc).y > 0.88;
+    const behind = upright ? P.behind.set(0, 0, -1).applyQuaternion(qc).setY(0).transformDirection(matrixWorld) : undefined;
+    for (const i of [0, 1] as const) {
+      ball(0.07, (at) => at.copy(P.sh[i]), behind);
+      ball(0.052, (at) => at.lerpVectors(P.sh[i], P.el[i], 0.5), behind);
+      ball(0.05, (at) => at.copy(P.el[i]), behind);
+    }
+    const qGroup = P.qGroup.setFromRotationMatrix(matrixWorld);
+    const qWorld = P.qWorld.copy(qGroup).multiply(qHead);
+    tmpA.set(0, 0, 1).applyQuaternion(qWorld);
+    const heading = P.heading.setFromAxisAngle(tmpB.set(0, 1, 0), Math.atan2(tmpA.x, tmpA.z));
+    const toGroup = inv.copy(matrixWorld).invert();
+    for (const { strand, bones, root } of this.locks) {
+      strand.update(tmpA.copy(root).applyQuaternion(qHead).add(skull).applyMatrix4(matrixWorld), qWorld, heading, dt, this.balls);
+      const q = P.q.copy(qHead);
+      bones.forEach((b, k) => {
+        b.position.copy(strand.pts[k]).applyMatrix4(toGroup);
+        tmpB.copy(strand.pts[k + 1]).applyMatrix4(toGroup).sub(b.position).normalize();
+        q.premultiply(qTmp.setFromUnitVectors(tmpC.copy(strand.links[k]).normalize().applyQuaternion(q), tmpB));
+        b.quaternion.copy(q);
+      });
+    }
   }
 
   setLook(a: THREE.Color, b: THREE.Color, rainbow: number) {
@@ -854,16 +582,12 @@ export class Dancer {
   }
 }
 
-const MIRROR = new THREE.Matrix4().makeScale(1, -1, 1);
 const qIdent = new THREE.Quaternion();
-const qHip = new THREE.Quaternion(), qChest = new THREE.Quaternion(), qHead = new THREE.Quaternion(), qTmp = new THREE.Quaternion(), qFoot = new THREE.Quaternion(), qMid = new THREE.Quaternion();
+const qHip = new THREE.Quaternion(), qChest = new THREE.Quaternion(), qNeck = new THREE.Quaternion(), qHead = new THREE.Quaternion(), qTmp = new THREE.Quaternion();
 const ankles: [THREE.Vector3, THREE.Vector3] = [vec(), vec()];
 const P = {
-  pivot: vec(), chest: vec(), neck: vec(), head: vec(), leg: vec(), knee: vec(), ankle: vec(), a: vec(), b: vec(), c: vec(),
+  behind: vec(), pivot: vec(), chest: vec(), neck: vec(), skull: vec(), head: vec(), leg: vec(), knee: vec(), ankle: vec(), front: vec(), dir: vec(),
   sh: [vec(), vec()], el: [vec(), vec()], wr: [vec(), vec()],
+  q: new THREE.Quaternion(), qGroup: new THREE.Quaternion(), qWorld: new THREE.Quaternion(), heading: new THREE.Quaternion(),
 };
-const pts = Array.from({ length: LIMB }, () => vec());
-const tailPts = Array.from({ length: 9 }, () => vec());
-const wristPts = [vec(), vec(), vec()];
-const tmpD2 = vec(), ringP = vec(), rx = vec(), rz = vec();
-const mat = new THREE.Matrix4(), inv = new THREE.Matrix4();
+const inv = new THREE.Matrix4();

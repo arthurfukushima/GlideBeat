@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { Quality } from '../core/store.ts';
 import { Dancer } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
+import type { DancerFile } from '../dancer/model.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
 import { Confetti, Sparks } from './particles.ts';
@@ -13,7 +14,7 @@ import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shade
 
 type Level = 'high' | 'medium' | 'low';
 /** How the dancer is framed: top half while playing, or full height behind menus. */
-export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHead';
+export type Shot = 'play' | 'title' | 'select' | 'results';
 
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
 
@@ -21,7 +22,7 @@ const cA = new THREE.Color(), cB = new THREE.Color(), cL = new THREE.Color(), cG
 const v = new THREE.Vector3();
 
 export class Stage {
-  readonly dancer = new Dancer();
+  readonly dancer: Dancer;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(30, 1, 0.1, 40);
@@ -49,13 +50,11 @@ export class Stage {
   private wantPitch = 0.05;
   private camX = 0;
   private shot: Shot = 'title';
-  private readonly view = { dist: 5, y: 0.7 };
-  /** The camera glides between shots of the style screen and cuts between all others. */
-  private glide = false;
   private readonly freq = new Uint8Array(256);
   calm = false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, dancer: DancerFile) {
+    this.dancer = new Dancer(dancer);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#05040f');
     const { scene } = this;
@@ -134,8 +133,6 @@ export class Stage {
   }
 
   setShot(shot: Shot) {
-    if (shot === this.shot) return;
-    this.glide = shot.startsWith('style') && this.shot.startsWith('style');
     this.shot = shot;
   }
 
@@ -248,8 +245,8 @@ export class Stage {
 
     // Character lighting follows the stage.
     this.dancer.setLook(cA, cB, this.rainbow);
-    look.uKey.value.set('#ffffff').lerp(cL, 0.16);
-    look.uAmbient.value.copy(cL).lerp(cG, 0.25).multiplyScalar(0.72).addScalar(0.16);
+    look.uKey.value.set('#ffffff').lerp(cL, 0.06);
+    this.dancer.viewer.copy(this.camera.position);
     this.dancer.update(t, beat, dt, energy);
     this.confettiFx.update(dt);
     this.sparks.color.value.copy(cL).lerp(cB, 0.3);
@@ -272,13 +269,10 @@ export class Stage {
     const cam = this.camera;
     const aspect = this.width / this.height;
     // Metres that must stay visible, and where the dancer sits in the frame (0 = bottom, 1 = top).
-    const F = { play: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 }, style: { w: 1.35, h: 3.1, y: 0.4 }, styleHead: { w: 0.62, h: 1.16, y: 1.2 } }[this.shot];
+    const F = { play: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 } }[this.shot];
     const tan = Math.tan((cam.fov * Math.PI) / 360);
-    const move = this.glide ? 1 - Math.exp(-dt * 7) : 1;
-    this.view.dist += (Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) - this.view.dist) * move;
-    this.view.y += (F.y - this.view.y) * move;
-    const { y } = this.view;
-    const dist = this.view.dist * (1 - this.punch * (this.calm ? 0.015 : 0.045));
+    const { y } = F;
+    const dist = Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) * (1 - this.punch * (this.calm ? 0.015 : 0.045));
     const yaw = this.camYaw + Math.sin(beat * 0.098) * 0.07;
     const pitch = this.camPitch + Math.sin(beat * 0.061) * 0.02;
     // Follow the dancer sideways so slides and lunges stay in frame.

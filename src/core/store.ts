@@ -1,7 +1,6 @@
 // Settings and best results, saved on the device.
 
 import type { Difficulty, Hands } from '../charts/types.ts';
-import { cleanStyle, type DancerStyle, DEFAULT_STYLE } from '../dancer/wardrobe.ts';
 
 export type Quality = 'auto' | 'high' | 'medium' | 'low';
 
@@ -30,8 +29,6 @@ interface Save {
   lastSong: number;
   lastDifficulty: Difficulty;
   hands: Hands;
-  /** What the dancer wears. */
-  style: DancerStyle;
 }
 
 const KEY = 'glidebeat.v1';
@@ -44,13 +41,13 @@ const DEFAULTS: Save = {
   lastSong: 0,
   lastDifficulty: 'easy',
   hands: 1,
-  style: DEFAULT_STYLE,
 };
 
 function load(): Save {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Save>;
-    return { ...DEFAULTS, ...raw, settings: { ...DEFAULTS.settings, ...raw.settings }, best: raw.best ?? {}, style: cleanStyle(raw.style) };
+    // `style` is what the dancer wore when she could still be dressed.
+    const { style: _, ...raw } = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Save> & { style?: unknown };
+    return { ...DEFAULTS, ...raw, settings: { ...DEFAULTS.settings, ...raw.settings }, best: raw.best ?? {} };
   } catch {
     return structuredClone(DEFAULTS);
   }

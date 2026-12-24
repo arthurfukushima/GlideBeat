@@ -2,7 +2,8 @@
 //   - every song and difficulty from start to finish with a scripted thumb (real pointer events)
 //   - two-handed maps of a few songs with two scripted thumbs, and genuine touches with two fingers
 //   - a run without input, which has to fail
-//   - the menus, style screen, pause/resume, settings, calibration and a genuine touch
+//   - the menus, pause/resume, settings, calibration and a genuine touch
+//   - data saved by an older version, and a dancer that fails to download
 // Add words to run only the checks with one of them in the name:   npm run e2e -- duo menus
 // Set E2E_PORT to run it next to another copy of the project.
 // Up to MAX_GAMES run at the same time; more would make frames late and fail good maps.
@@ -28,10 +29,10 @@ const check = (ok: boolean, what: string) => {
   if (!ok) problems.push(what);
 };
 
-const open = async (b: Browser, name: string, query: string, size = { width: 360, height: 640 }) => {
+const open = async (b: Browser, name: string, query: string, size = { width: 360, height: 640 }, saved: object = {}) => {
   const ctx = await b.newContext({ viewport: size, hasTouch: true });
   // Low graphics: this suite checks behaviour, and many pages share one GPU.
-  await ctx.addInitScript(() => localStorage.setItem('glidebeat.v1', JSON.stringify({ settings: { quality: 'low' }, ...JSON.parse(localStorage.getItem('glidebeat.v1') ?? '{}') })));
+  await ctx.addInitScript((start) => localStorage.setItem('glidebeat.v1', JSON.stringify({ settings: { quality: 'low' }, ...start, ...JSON.parse(localStorage.getItem('glidebeat.v1') ?? '{}') })), saved);
   const p = await ctx.newPage();
   p.on('console', (m) => { if (m.type() === 'error') problems.push(`${name}: console error: ${m.text().slice(0, 200)}`); });
   p.on('pageerror', (e) => problems.push(`${name}: ${e.message.slice(0, 200)}`));
@@ -142,16 +143,6 @@ async function menus(b: Browser) {
   await p.tap('[data-act=enter]');
   await themePlaying();
 
-  // Style screen: picks show at once, and the theme plays on.
-  await p.tap('[data-act=style]');
-  await p.tap('[data-slot=hair][data-id=bob]');
-  await p.tap('[data-tab=top]');
-  await p.tap('[data-slot=topColor][data-id=cherry]');
-  check((await p.locator('.rack .on').count()) === 2, 'style: expected one selected item per row');
-  await p.tap('[data-act=close-style]');
-  await p.waitForSelector('[data-act=play-menu]');
-  check(await p.evaluate(() => !!(window.__gb.app as unknown as { menu: unknown }).menu && window.__gb.audio.playing), 'style: menu theme stopped');
-
   await p.tap('[data-act=play-menu]');
   await p.tap('[data-act=tutorial]');
   await p.waitForFunction(() => (window.__gb.app.session?.time ?? -9) > 1);
@@ -227,9 +218,37 @@ async function menus(b: Browser) {
   await p.waitForFunction(() => !!window.__gb);
   const kept = await p.evaluate(() => window.__gb.save);
   check(kept.settings.leftHanded && kept.settings.offset === offset && kept.lastDifficulty === 'hard', 'settings: not kept after reload');
-  check(kept.style.hair === 'bob' && kept.style.topColor === 'cherry' && kept.style.bottom === 'leggings', `style: not kept after reload (${JSON.stringify(kept.style)})`);
   console.log(`menus                  touch ${first.judge} (${first.err?.toFixed(0)} ms), calibration ${offset} ms, settings kept`);
   await p.context().close();
+}
+
+/** Data from when the dancer could still be dressed: the clothes go, the rest stays. */
+async function oldSave(b: Browser) {
+  const best = { score: 812345, rank: 'A', accuracy: 0.93, fullCombo: true };
+  const p = await open(b, 'old save', '', undefined, { style: { hair: 'bob', topColor: 'cherry' }, best: { 'neon-skyline:hard': best }, settings: { quality: 'low', offset: 25 }, lastDifficulty: 'hard', tutorialDone: true });
+  const kept = await p.evaluate(() => window.__gb.save);
+  check(!('style' in kept) && JSON.stringify(kept.best['neon-skyline:hard']) === JSON.stringify(best) && kept.settings.offset === 25 && kept.lastDifficulty === 'hard', `old save: ${JSON.stringify(kept)}`);
+  await p.tap('[data-act=enter]');
+  await p.tap('[data-act=play-menu]');
+  await p.waitForSelector('.select');
+  console.log('old save               scores and settings kept');
+  await p.context().close();
+}
+
+/** The dancer fails to download at first: "Try again" has to bring the game up. */
+async function failedDownload(b: Browser) {
+  const ctx = await b.newContext({ viewport: { width: 360, height: 640 }, hasTouch: true });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => problems.push(`failed download: ${e.message.slice(0, 200)}`));
+  await p.route('**/*.glb', (r) => r.abort());
+  await p.goto(base);
+  await p.waitForSelector('#boot-retry');
+  check(await p.evaluate(() => !window.__gb), 'failed download: the game started without a dancer');
+  await p.unroute('**/*.glb');
+  await p.tap('#boot-retry');
+  await p.waitForSelector('[data-act=enter]');
+  console.log('failed download        second try starts the game');
+  await ctx.close();
 }
 
 // One GPU process cannot keep this many games smooth, so spread them over several browsers.
@@ -246,6 +265,8 @@ const MAX_GAMES = Number(process.env.E2E_GAMES ?? 9);
 const DUO_SONGS = SONGS.filter((s) => ['hyperglide', 'last-bell', 'neon-skyline'].includes(s.id));
 const queue = [
   () => guard('menus', () => menus(next())),
+  () => guard('old save', () => oldSave(next())),
+  () => guard('failed download', () => failedDownload(next())),
   () => guard('no input', () => failRun(next())),
   () => guard('two fingers', () => twoFingers(next())),
   () => guard('duo keys', () => duoKeys(next())),

@@ -7,4 +7,7 @@
 </style>
 <canvas id="c"></canvas>
 <div id="labels"></div>
-<script type="module" src="/src/dev/poses.ts"></script>
+<script type="module">
+  if (new URLSearchParams(location.search).has('turnaround')) import('/src/dev/turnaround.ts');
+  else import('/src/dev/poses.ts');
+</script>

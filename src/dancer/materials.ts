@@ -5,34 +5,56 @@ export const look = {
   uTime: { value: 0 },
   uRimA: { value: new THREE.Color('#58e6ff') },
   uRimB: { value: new THREE.Color('#ff7ccd') },
+  /** Tint of the light on the dancer. She keeps the sheet's colours, so it stays close to white. */
   uKey: { value: new THREE.Color('#ffffff') },
-  uAmbient: { value: new THREE.Color('#5a5c9c') },
+  /** How much the stage lights show on her edges. */
+  uStage: { value: 1 },
   /** Short glow pulse when an energy orb arrives. */
   uFlash: { value: 0 },
   uRainbow: { value: 0 },
+  /** Contour width in metres. */
+  uWidth: { value: 0.0036 },
+  uInk: { value: new THREE.Color('#4d2b20') },
 };
 
+const SKIN = /* glsl */ `
+  #include <common>
+  #include <skinning_pars_vertex>
+  /** swung: 0 where the bones hang as modelled, 1 from about 45 degrees away. */
+  void place(out vec3 at, out vec3 n, out float swung) {
+    vec3 transformed = position;
+    vec3 objectNormal = normal;
+    #include <skinbase_vertex>
+    #include <skinnormal_vertex>
+    #include <skinning_vertex>
+    at = transformed;
+    n = objectNormal;
+    swung = smoothstep(0.08, 0.3, 1.0 - skinMatrix[1][1]);
+  }
+  void place(out vec3 at, out vec3 n) {
+    float swung;
+    place(at, n, swung);
+  }`;
+
 const VERT = /* glsl */ `
-  #ifdef USE_RING_COLOR
-    attribute vec3 ringColor;
-  #endif
+  ${SKIN}
+  attribute vec3 color;
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
   void main() {
-    vTint = vec3(1.0);
-    #ifdef USE_RING_COLOR
-      vTint = ringColor;
-    #endif
-    vec4 w = modelMatrix * vec4(position, 1.0);
+    vec3 at, n;
+    place(at, n);
+    vTint = color;
+    vec4 w = modelMatrix * vec4(at, 1.0);
     vP = w.xyz;
-    vN = normalize(mat3(modelMatrix) * normal);
+    vN = mat3(modelMatrix) * n;
     gl_Position = projectionMatrix * viewMatrix * w;
   }`;
 
 const FRAG = /* glsl */ `
-  uniform vec3 uColor, uShade, uRimA, uRimB, uKey, uAmbient;
-  uniform float uTime, uSoft, uGloss, uIri, uGlow, uFlash, uReflect, uRainbow;
+  uniform vec3 uShade, uRimA, uRimB, uKey;
+  uniform float uTime, uEdge, uFlash, uReflect, uRainbow, uStage, uFlat;
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
@@ -40,88 +62,126 @@ const FRAG = /* glsl */ `
   void main() {
     vec3 N = normalize(vN);
     vec3 V = normalize(cameraPosition - vP);
-    if (uReflect < 0.5 && !gl_FrontFacing) N = -N;
-    vec3 L = normalize(vec3(-0.35, 0.75, 0.75));
-    float d = dot(N, L);
-    float band = mix(smoothstep(-0.02, 0.07, d) * 0.66 + smoothstep(0.52, 0.6, d) * 0.34, 0.35 + 0.65 * smoothstep(-0.45, 0.35, d), uSoft);
-    vec3 base = uColor * vTint;
-    vec3 col = mix(base * uShade * uAmbient * 1.7, base * uKey, band);
-    float nv = clamp(dot(N, V), 0.0, 1.0);
-    if (uIri > 0.0) {
-      // Holographic foil: silver, sky blue, violet and pink bands that slide with the angle.
-      float f = fract(nv * 0.85 + N.y * 0.4 + N.x * 0.3 + vP.y * 0.5 + uTime * 0.05) * 4.0;
-      vec3 film = mix(vec3(0.78, 0.9, 1.0), vec3(0.24, 0.66, 1.0), smoothstep(0.0, 1.0, f));
-      film = mix(film, vec3(0.5, 0.36, 0.98), smoothstep(1.0, 2.0, f));
-      film = mix(film, vec3(1.0, 0.5, 0.86), smoothstep(2.0, 3.0, f));
-      film = mix(film, vec3(0.78, 0.9, 1.0), smoothstep(3.0, 4.0, f));
-      col = mix(col, film * vTint * (0.34 + 0.62 * band), uIri);
-      col += pow(max(0.0, dot(reflect(-L, N), V)), 18.0) * 0.75;
-    }
-    if (uGloss > 0.0) {
-      float s = pow(max(0.0, dot(reflect(-L, N), V)), 26.0);
-      col += smoothstep(0.25, 0.4, s) * uGloss;
-    }
-    float rim = smoothstep(0.55, 0.95, 1.0 - nv);
-    vec3 side = mix(uRimA, uRimB, smoothstep(-0.5, 0.5, N.x));
-    side = mix(side, hue(vP.y * 0.8 - uTime * 0.6), uRainbow);
-    col += side * rim * (0.62 + uFlash * 1.1);
-    col += side * uFlash * 0.12;
-    col = mix(col, base * 1.35, uGlow);
+    // Drawn shapes seen edge-on would only leave ragged bits.
+    if (uFlat > 0.5 && uReflect < 0.5 && abs(dot(N, V)) < 0.25) discard;
+    // Lit from beside the camera, as every view on the sheet is, in two flat tones.
+    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), V));
+    vec3 L = normalize(V * 0.85 - right * 0.22 + vec3(0.0, uReflect > 0.5 ? -0.5 : 0.5, 0.0));
+    float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, dot(N, L)));
+    vec3 col = vTint * mix(uShade, vec3(1.0), lit) * uKey;
+    float rim = smoothstep(0.62, 0.96, 1.0 - clamp(dot(N, V), 0.0, 1.0)) * (1.0 - uFlat);
+    // Skin stretched at a raised arm keeps odd normals; the surface itself tells whether this really is an edge.
+    rim *= 1.0 - smoothstep(0.4, 0.7, abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), V)));
+    vec3 side = mix(mix(uRimA, uRimB, smoothstep(-0.5, 0.5, N.x)), hue(vP.y * 0.8 - uTime * 0.6), uRainbow);
+    col += side * rim * uStage * (0.16 + uFlash * 0.7 + uRainbow * 0.3);
+    col += side * uFlash * uStage * 0.08;
     if (uReflect > 0.5) {
       float fade = smoothstep(-0.95, 0.0, vP.y);
-      col *= fade * fade * 0.85;
+      col *= fade * fade * 0.8;
     }
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
   }`;
 
 export interface ToonOptions {
-  color: THREE.ColorRepresentation;
+  /** Multiplied in where the shape turns away from the light. */
   shade?: THREE.ColorRepresentation;
-  gloss?: number;
-  iridescent?: number;
-  glow?: number;
-  ringColors?: boolean;
-  double?: boolean;
-  /** 0 = hard cel shading, 1 = soft (skin). */
-  soft?: number;
+  /** Where the shadow starts: -1 is never, 1 is everywhere. */
+  edge?: number;
+  /** Drawn lines and highlights: one tone, and pulled towards the camera so they never sink into the surface. */
+  flat?: boolean;
 }
 
+/** Two-tone shading for skinned meshes with vertex colours. */
 export function toon(o: ToonOptions, reflect = false) {
   return new THREE.ShaderMaterial({
     vertexShader: VERT,
     fragmentShader: FRAG,
-    defines: o.ringColors ? { USE_RING_COLOR: '' } : {},
-    side: o.double ? THREE.DoubleSide : THREE.FrontSide,
+    polygonOffset: !!o.flat,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
     uniforms: {
       ...look,
-      uColor: { value: new THREE.Color(o.color) },
-      uShade: { value: new THREE.Color(o.shade ?? '#b9b0ff') },
-      uSoft: { value: o.soft ?? 0 },
-      uGloss: { value: o.gloss ?? 0 },
-      uIri: { value: o.iridescent ?? 0 },
-      uGlow: { value: o.glow ?? 0 },
+      uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
+      uEdge: { value: o.edge ?? 0 },
+      uFlat: { value: o.flat ? 1 : 0 },
       uReflect: { value: reflect ? 1 : 0 },
     },
   });
 }
 
-/** Dark contour drawn by inflating the back faces of a mesh. */
-export const outline = new THREE.ShaderMaterial({
+/** Brown contour drawn by inflating the back faces of a mesh. The colour's fourth channel says how much of it a point gets.
+ *  Faces turned further away than `from` (0 edge-on, 1 fully) are no contour but the inner side of cloth or flying hair, and get
+ *  the colour `inside`. The rounder and thinner a shape, the further round its contour reaches.
+ *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well. */
+export const outline = (inside: THREE.ColorRepresentation, from: number, hair = false) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  uniforms: { uWidth: { value: 0.0062 }, uInk: { value: new THREE.Color('#170a35') } },
+  uniforms: { ...look, uInside: { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
   vertexShader: /* glsl */ `
+    ${SKIN}
+    attribute vec4 color;
     uniform float uWidth;
+    uniform float uHair;
+    varying float vAway;
+    varying float vSwung;
+    varying vec3 vP;
     void main() {
-      vec3 n = normalize(mat3(modelMatrix) * normal);
-      vec4 w = modelMatrix * vec4(position, 1.0);
-      w.xyz += n * uWidth;
+      vec3 at, n;
+      place(at, n, vSwung);
+      vSwung *= uHair;
+      vec4 w = modelMatrix * vec4(at, 1.0);
+      vec3 N = normalize(mat3(modelMatrix) * n);
+      float facing = dot(N, normalize(cameraPosition - w.xyz));
+      vAway = -facing;
+      // Only the rim: what faces the camera would show as stray ink.
+      float rim = 1.0 - smoothstep(0.3, 0.65, facing);
+      w.xyz += N * uWidth * color.a * rim;
+      vP = w.xyz;
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
   fragmentShader: /* glsl */ `
-    uniform vec3 uInk;
+    uniform vec3 uInk, uInside, uKey;
+    uniform float uFrom;
+    varying float vAway;
+    varying float vSwung;
+    varying vec3 vP;
     void main() {
-      gl_FragColor = vec4(uInk, 1.0);
+      float flatness = abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), normalize(cameraPosition - vP)));
+      float away = max(vAway, flatness * vSwung);
+      gl_FragColor = vec4(mix(uInk, uInside * uKey, smoothstep(uFrom - 0.03, uFrom + 0.03, away)), 1.0);
       #include <colorspace_fragment>
     }`,
 });
+
+/** The drawn face, lit like the skin around it. */
+export function faceMaterial(map: THREE.Texture) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+    uniforms: { ...look, uMap: { value: map } },
+    vertexShader: /* glsl */ `
+      ${SKIN}
+      varying vec2 vUv;
+      void main() {
+        vec3 at, n;
+        place(at, n);
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
+      uniform vec3 uKey;
+      varying vec2 vUv;
+      void main() {
+        vec4 t = texture2D(uMap, vUv);
+        if (t.a < 0.004) discard;
+        vec3 c = t.rgb / t.a;
+        c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+        gl_FragColor = vec4(c * uKey, t.a);
+        #include <colorspace_fragment>
+      }`,
+  });
+}
