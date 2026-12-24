@@ -51,7 +51,8 @@ export class Confetti {
     this.mesh.visible = true;
   }
 
-  update(dt: number) {
+  /** `moved` is how far the scene ran ahead of the confetti, in metres. */
+  update(dt: number, moved = 0) {
     if (this.alive <= 0) return;
     this.alive -= dt;
     this.mesh.visible = this.alive > 0;
@@ -65,7 +66,7 @@ export class Confetti {
       v[k + 2] *= drag;
       p[k] += (v[k] + Math.sin(r[i * 2] * 0.7 + i) * 0.22) * dt;
       p[k + 1] += v[k + 1] * dt;
-      p[k + 2] += v[k + 2] * dt;
+      p[k + 2] += v[k + 2] * dt + moved;
       r[i * 2] += r[i * 2 + 1] * dt;
       o.position.set(p[k], p[k + 1], p[k + 2]);
       o.rotation.set(r[i * 2], r[i * 2] * 0.7 + i, i);
@@ -115,7 +116,7 @@ export class Sparks {
     this.jet = Math.max(this.jet, seconds);
   }
 
-  update(dt: number, time: number) {
+  update(dt: number, time: number, moved = 0) {
     const live = this.n - this.dust;
     if (this.jet > 0) {
       this.jet -= dt;
@@ -133,12 +134,15 @@ export class Sparks {
       const k = i * 3;
       this.vel[k + 1] -= 4.4 * dt;
       for (let a = 0; a < 3; a++) this.pos[k + a] += this.vel[k + a] * dt;
+      this.pos[k + 2] += moved;
     }
     for (let i = live; i < this.n; i++) {
       const k = i * 3;
       this.pos[k] += Math.sin(time * 0.3 + i) * 0.03 * dt;
       this.pos[k + 1] += 0.05 * dt;
       if (this.pos[k + 1] > 2.7) this.pos[k + 1] = 0;
+      this.pos[k + 2] += moved;
+      if (this.pos[k + 2] > 3) this.pos[k + 2] -= 6;
     }
     this.points.geometry.attributes.position.needsUpdate = true;
     this.points.geometry.attributes.fade.needsUpdate = true;
@@ -219,11 +223,12 @@ export class Impacts {
     }
   }
 
-  update(dt: number) {
+  update(dt: number, moved = 0) {
     for (let i = 0; i < this.n; i++) {
       const l = i * 4 + 1;
       if (this.look[l] >= 1) continue;
       this.look[l] = Math.min(1, this.look[l] + dt * this.speed[i]);
+      this.pos[i * 3 + 2] += moved;
       if (this.look[l - 1] > 0) continue;
       const k = i * 3;
       const drag = Math.exp(-dt * 3.5);

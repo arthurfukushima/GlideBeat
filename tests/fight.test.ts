@@ -10,6 +10,7 @@ import { BODIES, Brawl, type Foe, type Hero, type Spot } from '../src/fight/braw
 import { figure } from '../src/fight/figure.ts';
 import { Floor } from '../src/fight/floor.ts';
 import { FOV, LOOK, overhead, TOUCH_Y } from '../src/fight/overhead.ts';
+import { Road } from '../src/fight/road.ts';
 import { blowOf, FINISHERS, planStrikes, strikeFor } from '../src/fight/strikes.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
 import { makeLayout, toPx } from '../src/game/layout.ts';
@@ -23,7 +24,7 @@ const chart = (notes: ChartNote[], hands: Hands = 1): Chart => ({ song: 'test', 
 const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** A fight without a screen. The hero moves the way the real one does. */
-function arena(c: Chart, { mirror = false, hands = 1 as Hands } = {}) {
+function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Road | null } = {}) {
   const layout = makeLayout(360, 640, mirror, 0, hands);
   const events: GameEvent[] = [];
   const at: Spot = { x: 0, z: 0 };
@@ -57,7 +58,7 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands } = {}) {
     events.push(e);
     brawl.on(e, { t: g.time, spb: 60 / c.bpm, tier: 0 });
   });
-  const floor = new Floor(g);
+  const floor = new Floor(g, road);
   const impact = (x: number, _y: number, z: number) => {
     seen.impacts++;
     seen.reach.push(apart(at, { x, z }));
@@ -86,8 +87,8 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands } = {}) {
   return { g, brawl, floor, layout, events, blows, leaps, sent, seen, hero, step, run, foe, px: (n: ChartNote) => toPx(layout, n.x, n.y) };
 }
 
-function play(c: Chart, mode: BotMode, hands: Hands) {
-  const a = arena(c, { hands });
+function play(c: Chart, mode: BotMode, hands: Hands, road: Road | null = null) {
+  const a = arena(c, { hands, road });
   const bots = hands === 2 ? [new Bot(a.g, mode, 0), new Bot(a.g, mode, 1)] : [new Bot(a.g, mode)];
   const end = c.notes.at(-1)!.end + 2.5;
   for (let t = 0; t < end && !a.g.failed; t += 1 / 60) {
@@ -230,9 +231,9 @@ describe.each(SCREENS)('seen from above at %i x %i', (w, h) => {
         const at = view.spot(px, py);
         const [qx, qy] = view.pixel(at.x, TOUCH_Y, at.z);
         expect(Math.hypot(qx - px, qy - py)).toBeLessThan(0.01);
-        // In front of the LED panels, and with its feet on screen.
-        expect(at.z).toBeGreaterThan(-2);
-        expect(view.pixel(at.x, 0, at.z)[1]).toBeLessThan(h + 45);
+        // On the road, and with its feet on screen.
+        expect(Math.abs(at.x)).toBeLessThan(1.85);
+        expect(view.pixel(at.x, 0, at.z)[1]).toBeLessThan(h + 60);
         // Big enough to aim at.
         expect(view.pixel(at.x, 0, at.z)[1] - view.pixel(at.x, 1.45, at.z)[1]).toBeGreaterThan(l.noteR * 2);
       }
@@ -380,18 +381,65 @@ it('beats a pair with one blow to both sides', () => {
   expect(a.foe(1)!.x).toBeGreaterThan(0);
 });
 
+describe('the road', () => {
+  const sections = [
+    { kind: 'intro', bar: 0, bars: 4, energy: 0.3, palette: 0 },
+    { kind: 'verse', bar: 4, bars: 8, energy: 0.6, palette: 1 },
+    { kind: 'drop', bar: 12, bars: 8, energy: 0.95, palette: 2 },
+    { kind: 'bridge', bar: 20, bars: 4, energy: 0.25, palette: 0 },
+  ] as const;
+  const road = new Road(sections, 0.5, 50);
+  it('goes faster in a drop, and stops after the last note', () => {
+    expect(road.speed(3)).toBeCloseTo(1, 1);
+    expect(road.speed(32)).toBeCloseTo(2, 5);
+    expect(road.speed(16)).toBeGreaterThan(road.speed(3));
+    expect(road.speed(46)).toBeCloseTo(1, 1);
+    expect(road.speed(52)).toBe(0);
+    expect(new Road(sections, 0.5, 50, 0.5).speed(32)).toBeCloseTo(1, 5);
+  });
+  it('never jumps and never goes back', () => {
+    for (let t = -1.5; t < 53; t += 1 / 60) {
+      const step = road.at(t + 1 / 60) - road.at(t);
+      expect(step).toBeGreaterThanOrEqual(0);
+      expect(step).toBeLessThan(2.1 / 60);
+      expect(step * 60).toBeCloseTo(road.speed(t + 1 / 120), 1);
+    }
+    expect(road.at(60)).toBe(road.at(55));
+  });
+  it('has a crossing at every new section', () => {
+    expect(road.crossings).toEqual([road.at(8), road.at(24), road.at(40)]);
+  });
+  it('leaves beaten enemies behind, and keeps the others under their notes', () => {
+    const notes = [note({ x: 0.2, y: 0.5 }), note({ x: 0.8, y: 0.3, t: 3, end: 3 })];
+    const run = (r: Road | null) => {
+      const a = arena(chart(notes), { road: r });
+      a.run(0, 2);
+      a.g.down(1, 2, ...a.px(notes[0]));
+      a.run(2, 2.5);
+      return a;
+    };
+    const [still, moving] = [run(null), run(road)];
+    expect(moving.foe(0)!.z - still.foe(0)!.z).toBeGreaterThan(0.15);
+    moving.run(2.5, 3);
+    const spot = moving.floor.spot(moving.g.notes[1], 3);
+    expect(apart(moving.foe(1)!, spot)).toBeLessThan(0.02);
+    // She waits where she was, facing the way they are going.
+    expect(moving.floor.rest).toBeCloseTo(Math.PI);
+  });
+});
+
 const read = <T>(id: string, name: string) => JSON.parse(readFileSync(new URL(`../public/songs/${id}/${name}.json`, import.meta.url), 'utf8')) as T;
 const maps = ALL_SONGS.filter((s) => !s.loop).flatMap((s) => {
   const [one, two] = [read<SongFile>(s.id, 'chart'), read<DuoFile>(s.id, 'duo')];
   return DIFFICULTIES.flatMap((d) => ([[1, one], [2, two]] as const).flatMap(([hands, f]) => {
     const c = f.charts[d];
-    return c ? [[s.id, d, hands, c] as const] : [];
+    return c ? [[s.id, d, hands, c, new Road(one.sections, 60 / c.bpm, c.notes.at(-1)!.end)] as const] : [];
   }));
 });
 
 it('covers every song', () => expect(new Set(maps.map((m) => m[0])).size).toBeGreaterThanOrEqual(12));
 
-describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c) => {
+describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c, road) => {
   it('gives every note a blow that exists, never the same one twice in a row', () => {
     const plan = planStrikes(c.notes);
     expect(plan).toHaveLength(c.notes.length);
@@ -402,7 +450,7 @@ describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c) => {
     plan.forEach((m, i) => i && c.notes[i].type !== 'flick' && expect(m.slice(0, -1)).not.toBe(plan[i - 1].slice(0, -1)));
   });
   it('has a perfect player beat every enemy, and always a body to spare', () => {
-    const a = play(c, 'perfect', hands);
+    const a = play(c, 'perfect', hands, road);
     expect(a.g.board.kos).toBe(c.notes.length);
     expect(a.seen.foes.size).toBe(c.notes.length);
     expect(a.seen.hurts).toBe(0);
@@ -430,7 +478,7 @@ describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c) => {
 
 it('only uses poses and finishers that exist', () => {
   for (const f of FINISHERS) for (const s of ['L', 'R']) expect(MOVES[f + s]?.blow).toBe(true);
-  for (const p of ['guard', 'runA', 'runAR', 'windup', 'windupR', 'cross', 'crossR', 'hurt', 'hurtR', 'flung', 'powerFists', 'down']) {
+  for (const p of ['guard', 'march', 'marchR', 'runA', 'runAR', 'windup', 'windupR', 'cross', 'crossR', 'hurt', 'hurtR', 'flung', 'powerFists', 'down']) {
     expect(POSES[p], p).toBeDefined();
     for (const j of figure(p)) expect(Number.isFinite(j.x + j.y + j.z), p).toBe(true);
   }

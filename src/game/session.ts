@@ -5,6 +5,7 @@ import { audio } from '../core/audio.ts';
 import { save } from '../core/store.ts';
 import { Brawl } from '../fight/brawl.ts';
 import { Floor } from '../fight/floor.ts';
+import { Road } from '../fight/road.ts';
 import type { SongDef } from '../songs/index.ts';
 import type { Stage } from '../stage/stage.ts';
 import type { Hud } from '../ui/hud.ts';
@@ -40,6 +41,7 @@ export class Session {
   readonly logic: GameLogic;
   readonly bots: Bot[];
   readonly brawl: Brawl;
+  private readonly road: Road;
   state: 'play' | 'paused' | 'resuming' | 'failing' | 'ending' | 'over' = 'play';
   private readonly file: SongFile;
   private readonly buffer: AudioBuffer;
@@ -74,13 +76,16 @@ export class Session {
     this.hooks = o.hooks;
     this.spb = 60 / o.song.bpm;
     this.logic = new GameLogic(o.chart, o.field.layout, (e) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial });
-    this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic));
+    const { sections } = o.file;
+    const end = o.chart.notes[o.chart.notes.length - 1].end;
+    // Less movement for players who asked for less flashing.
+    this.road = new Road(sections, this.spb, end, save.settings.reducedFlash ? 0.5 : 1);
+    this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic, this.road));
     this.from = o.from ?? 0;
     if (this.from) this.logic.skipTo(this.from + 0.5);
     const { bot } = o;
     this.bots = !bot ? [] : this.duo ? [new Bot(this.logic, bot, 0), new Bot(this.logic, bot, 1)] : [new Bot(this.logic, bot)];
-    const last = o.chart.notes[o.chart.notes.length - 1];
-    this.lastEnd = last.end;
+    this.lastEnd = end;
   }
 
   get duo() {
@@ -109,6 +114,7 @@ export class Session {
     this.stage.dancer.baseMood = 'cool';
     this.stage.dancer.relax(this.from - LEAD_IN);
     this.stage.foes = this.brawl.foes;
+    this.stage.drive(this.road);
     this.hud.show(true, this.song.tutorial);
     audio.play(this.buffer, this.from, LEAD_IN);
     // On a timer, not per frame: real touches also arrive while a frame is being drawn.
@@ -208,6 +214,7 @@ export class Session {
     this.hud.show(false);
     this.stage.setFever(false);
     this.stage.foes = [];
+    this.stage.drive(null);
     this.stage.dancer.baseMood = 'smile';
     this.stage.dancer.goTo(0, 0);
     this.field.fever = 0;

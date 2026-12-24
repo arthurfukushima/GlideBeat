@@ -97,6 +97,9 @@ export interface Ground {
   /** Where the hero lands to strike an enemy from `gap` metres away. */
   post(l: LiveNote, spot: Spot, gap: number, hero: Spot): Spot;
 
+  /** Where she looks when nobody is near, and how fast the ground slides by, in metres per second. */
+  readonly rest: number;
+  speed(t: number): number;
   /** The closest place that is on screen. */
   inside(spot: Spot): Spot;
   /** Speed of a beaten enemy, in metres per second. */
@@ -350,6 +353,8 @@ export class Brawl {
       else if (f.state === 'held') this.hold(f, t, dt);
       else if (f.state === 'flying') this.fly(f, dt);
       else if (f.state === 'leaving') this.leave(f, dt);
+      // The fight moves on: whoever is beaten stays behind on the street.
+      if ((f.state === 'flying' && f.age > 0) || (f.state === 'leaving' && !f.dash)) f.z += this.ground.speed(t) * dt * (f.y > 0.05 ? 0.6 : 1);
       if (f.solid <= 0 && (f.state === 'flying' || f.state === 'leaving')) this.foes[i] = null;
     });
     const { stunt, combo } = this;
@@ -376,7 +381,7 @@ export class Brawl {
       if (!next || f.note.n.t < next.note.n.t) next = f;
     }
     if (next && next.note.n.t - t < SOON) this.turn(angle(this.room(t), this.ground.spot(next.note, t)));
-    else if (!next || next.note.n.t - t > 1.1) this.turn(0);
+    else if (!next || next.note.n.t - t > 1.1) this.turn(this.ground.rest);
   }
 
   /** Steps out of the way when an enemy is about to stand on her toes. Returns where she stands. */
@@ -451,7 +456,11 @@ export class Brawl {
     if (left > ready + 0.06) {
       const swift = 0.17;
       this.stride(f, left, swift);
-    } else if (left > 0.17) this.set(f, 'guard', 0.12);
+    } else if (left > 0.17) {
+      // Backs off in front of her while the fight moves on.
+      if (this.ground.speed(t) > 0.3) this.set(f, Math.floor((left + f.note.index * 0.07) / 0.19) % 2 ? 'march' : 'marchR', 0.18);
+      else this.set(f, 'guard', 0.12);
+    }
     // Its own punch would land when the note runs out: that is the moment the player has to beat.
     else if (left > -0.04) this.set(f, f.note.index % 2 ? 'windupR' : 'windup', 0.15);
     else this.set(f, f.note.index % 2 ? 'crossR' : 'cross', 0.12);

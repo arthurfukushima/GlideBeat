@@ -59,18 +59,22 @@ export class Trails {
         }`,
       fragmentShader: `varying vec3 vL; uniform vec3 uColor; uniform float uRainbow, uTime;
         void main(){
-          float edge = 1.0 - vL.x * vL.x;
-          vec3 hue = 0.5 + 0.5 * cos(6.28318 * (vL.y * 0.9 - uTime * 0.9 + vec3(0.0, 0.33, 0.67)));
+          // At the rim of very thin triangles these values overshoot, and a single such pixel would light up the screen.
+          float edge = clamp(1.0 - vL.x * vL.x, 0.0, 1.0), age = clamp(vL.y, 0.0, 1.0);
+          vec3 hue = 0.5 + 0.5 * cos(6.28318 * (age * 0.9 - uTime * 0.9 + vec3(0.0, 0.33, 0.67)));
           vec3 c = mix(uColor, hue, uRainbow);
-          gl_FragColor = vec4(mix(c, vec3(1.0), 0.35 * edge * edge) * edge * (1.0 - vL.y) * vL.z, 1.0);
+          gl_FragColor = vec4(mix(c, vec3(1.0), 0.35 * edge * edge) * edge * (1.0 - age) * clamp(vL.z, 0.0, 1.0), 1.0);
           #include <colorspace_fragment>
         }`,
     }));
     this.mesh.frustumCulled = false;
   }
 
-  /** `body` holds the chest, hands and feet in the scene. `fever` from 0 to 1 makes the trails longer and colourful. */
-  update(dt: number, time: number, body: readonly THREE.Vector3[], color: THREE.Color, fever: number) {
+  /**
+   * `body` holds the chest, hands and feet in the scene. `fever` from 0 to 1 makes the trails longer and
+   * colourful. `moved` is how far the scene ran ahead of the trails, in metres.
+   */
+  update(dt: number, time: number, body: readonly THREE.Vector3[], color: THREE.Color, fever: number, moved = 0) {
     this.u.uColor.value.copy(color);
     this.u.uRainbow.value = fever;
     this.u.uTime.value = time;
@@ -80,6 +84,7 @@ export class Trails {
       const at = this.at[r];
       const age = this.age[r];
       const power = this.power[r];
+      for (const q of at) q.z += moved;
       const last = at.pop()!;
       const speed = dt > 0 && dt < 0.1 ? this.d.subVectors(p, at[0]).length() / dt : 0;
       at.unshift(last.copy(p));

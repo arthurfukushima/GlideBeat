@@ -8,11 +8,13 @@ import { Dancer } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
 import type { Effects, Foe, Spot } from '../fight/brawl.ts';
 import { FOV, LOOK, overhead } from '../fight/overhead.ts';
+import type { Road } from '../fight/road.ts';
 import { Shadows } from '../fight/shadows.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
 import { Confetti, Impacts, Sparks } from './particles.ts';
 import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shaders.ts';
+import { Street } from './street.ts';
 import { Trails } from './trail.ts';
 
 type Level = 'high' | 'medium' | 'low';
@@ -35,8 +37,15 @@ export class Stage implements Effects {
   private bloom: UnrealBloomPass | null = null;
   private readonly beams: Beam[] = [];
   private readonly ring: THREE.Mesh;
-  /** Lights and tubes near the ceiling, which would hang in front of a camera up there. */
-  private readonly ceiling: THREE.Object3D[] = [];
+  /** The dance stage behind the menus, and the street of the fight. */
+  private readonly hall = new THREE.Group();
+  private readonly street = new Street();
+  private road: Road | null = null;
+  /** Metres down the street, what to add to the road's own count, and the speed. */
+  private travel = 0;
+  private shift = 0;
+  private pace = 0;
+  private lastT = 0;
   private readonly confettiFx = new Confetti();
   private readonly sparks = new Sparks();
   private readonly impacts = new Impacts();
@@ -68,11 +77,12 @@ export class Stage implements Effects {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#05040f');
-    const { scene } = this;
+    const { scene, hall } = this;
+    scene.add(hall, this.street.group);
     const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, order = 0) => {
       const m = new THREE.Mesh(geo, mat);
       m.renderOrder = order;
-      scene.add(m);
+      hall.add(m);
       return m;
     };
 
@@ -97,13 +107,11 @@ export class Stage implements Effects {
       const arc = mesh(new THREE.TorusGeometry(1.75, 0.016, 8, 48, 1.5), glow(TUBE, { uniforms: { uTint: { value: 0 } } }));
       arc.position.set(s * 0.45, 1.35, -2.0);
       arc.rotation.z = s > 0 ? -0.75 : Math.PI - 0.75;
-      this.ceiling.push(arc);
     }
 
     this.ring = mesh(new THREE.TorusGeometry(1.02, 0.022, 10, 90), glow(TUBE, { uniforms: { uTint: { value: 0 } } }));
     this.ring.position.set(0, 2.5, -0.9);
     this.ring.rotation.x = Math.PI / 2 - 0.12;
-    this.ceiling.push(this.ring);
 
     // Spotlights: four from the ceiling, four from the floor behind the fighter.
     const cone = new THREE.CylinderGeometry(0.035, 0.52, 4.2, 28, 1, true).translate(0, -2.1, 0);
@@ -118,10 +126,9 @@ export class Stage implements Effects {
       const m = new THREE.Mesh(cone, glow(BEAM, { additive: true, double: true, uniforms: { uTint: { value: tint }, uPhase: { value: i } } }));
       m.renderOrder = 4;
       pivot.add(m);
-      scene.add(pivot);
+      hall.add(pivot);
       const flare = mesh(flareGeo, glow(FLARE, { additive: true, uniforms: { uTint: { value: i * 0.13 } } }), 5);
       flare.position.set(x, y, z + 0.05);
-      if (i < 4) this.ceiling.push(pivot, flare);
       this.beams.push({ pivot, flare, phase: i * 1.7, base: new THREE.Vector2(rx, rz), amp: i < 4 ? 0.2 : 0.16 });
     });
 
@@ -217,6 +224,40 @@ export class Stage implements Effects {
     this.impacts.streak(from.x, from.z, to.x, to.z, 1.15, tint === 'hurt' ? '#ff2b4e' : HIT[tint]);
   }
 
+  /** The road of a new song, or null for the stage of the menus. */
+  drive(road: Road | null) {
+    this.road = road;
+    this.street.crossings = road?.crossings ?? [];
+    this.shift = 0;
+    this.pace = 0;
+    this.lastT = Infinity;
+  }
+
+  /** Moves the camera, the hero and the fight down the street. Returns the metres of this frame. */
+  private advance(t: number, dt: number) {
+    if (!this.road) return 0;
+    const before = this.travel;
+    if (t !== this.lastT) {
+      const at = this.road.at(t);
+      // The song starts, or jumps back after a pause: carry on from here, so that the street never jumps.
+      if (t < this.lastT || at + this.shift - before > 0.6) this.shift = this.lastT === Infinity ? 0 : before - at;
+      this.travel = at + this.shift;
+      this.pace = this.road.speed(t);
+      if (this.lastT === Infinity) return this.settle(t, 0);
+    } else {
+      // The song has stopped under her: she comes to a halt.
+      this.pace *= Math.exp(-dt * 4);
+      this.travel += this.pace * dt;
+    }
+    return this.settle(t, this.travel - before);
+  }
+
+  private settle(t: number, moved: number) {
+    this.lastT = t;
+    this.street.update(this.travel);
+    return moved;
+  }
+
   setFever(on: boolean) {
     this.fever = on;
     if (on) {
@@ -289,14 +330,18 @@ export class Stage implements Effects {
     this.dancer.setLook(cA, cB, this.rainbow);
     look.uKey.value.set('#ffffff').lerp(cL, 0.16);
     look.uAmbient.value.copy(cL).lerp(cG, 0.25).multiplyScalar(0.72).addScalar(0.16);
+    const play = this.shot === 'play';
+    // Whatever doesn't run along with her falls behind.
+    const moved = play ? this.advance(t, dt) : 0;
+    this.dancer.walking = play && this.road ? this.pace : 0;
     this.dancer.update(t, beat, dt, energy);
-    if (this.shot === 'play') this.trails.update(dt, lights.uTime.value, this.dancer.body, cT.copy(cL).lerp(cA, 0.5), this.rainbow);
+    if (play) this.trails.update(dt, lights.uTime.value, this.dancer.body, cT.copy(cL).lerp(cA, 0.5), this.rainbow, moved);
     else this.trails.mesh.visible = false;
     this.shadows.draw(this.foes, dt);
-    this.impacts.update(dt);
-    this.confettiFx.update(dt);
+    this.impacts.update(dt, moved);
+    this.confettiFx.update(dt, moved);
     this.sparks.color.value.copy(cL).lerp(cB, 0.3);
-    this.sparks.update(dt, lights.uTime.value);
+    this.sparks.update(dt, lights.uTime.value, moved);
     this.frame(dt, beat);
 
     this.flash *= Math.exp(-dt * 5);
@@ -309,7 +354,8 @@ export class Stage implements Effects {
   private frame(dt: number, beat: number) {
     this.punch *= Math.exp(-dt * 7);
     const play = this.shot === 'play';
-    for (const o of this.ceiling) o.visible = !play;
+    this.hall.visible = !play;
+    this.street.group.visible = play;
     lights.uMid.value = play ? 0.9 : -0.2;
     lights.uQuiet.value = play ? 1 : 0;
     if (play) return this.above();
@@ -338,7 +384,7 @@ export class Stage implements Effects {
     for (const b of this.beams) b.flare.lookAt(cam.position);
   }
 
-  /** During play the camera never moves, so an enemy stays exactly where it is touched. */
+  /** The camera runs along with the fight and never sways, so an enemy stays exactly where it is touched. */
   private above() {
     const cam = this.camera;
     const { eye } = overhead(this.width, this.height);
@@ -347,7 +393,6 @@ export class Stage implements Effects {
     cam.lookAt(LOOK.x, LOOK.y, LOOK.z);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
-    for (const b of this.beams) b.flare.lookAt(cam.position);
   }
 
   /** In automatic quality, step down when frames stay slow. */

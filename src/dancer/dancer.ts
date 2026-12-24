@@ -300,6 +300,8 @@ export class Dancer {
   holdPose: string | null = null;
   /** What the character does between moves: dance on the spot, or keep the fists up. */
   stance: 'groove' | 'guard' = 'groove';
+  /** Metres per second at which the ground slides by: she keeps up with it between moves. */
+  walking = 0;
 
   private readonly torso = {} as { loft: Loft };
   private readonly neck = new Loft(4, 12);
@@ -681,6 +683,16 @@ export class Dancer {
       }
       this.move = null;
       this.grooveBeat = -1;
+    }
+    if (this.stance === 'guard' && this.walking > 0.3) {
+      // Steps on the beat, or twice per beat, whichever comes closest to half a metre.
+      const rate = Math.min(2, Math.max(1, Math.round((this.walking * this.spb) / 0.5)));
+      const step = Math.floor(beat * rate);
+      if (step === this.grooveBeat) return;
+      this.grooveBeat = step;
+      const run = Math.cos(this.turn) < -0.6;
+      this.setPose((run ? 'runA' : 'march') + (step % 2 ? 'R' : ''), t, Math.min(0.32, (this.spb / rate) * 0.95), 0.1);
+      return;
     }
     const b = Math.floor(beat);
     if (b !== this.grooveBeat) {

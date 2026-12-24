@@ -1,6 +1,6 @@
 # GlideBeat
 
-A rhythm fighting game for the browser, played with one thumb or two. Shadow fighters keep coming until the song ends. You fight them directly: touch one on its beat and she leaps across the stage at it, already in the blow.
+A rhythm fighting game for the browser, played with one thumb or two. Shadow fighters keep coming until the song ends. You fight them directly: touch one on its beat and she leaps across the street at it, already in the blow. The fight never stands still: it moves down a neon street for as long as the music plays, faster in the wild parts.
 
 **[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
 
@@ -83,9 +83,11 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 - How fast she crosses the stage (`leap`) and when she somersaults (`plan`): `src/fight/brawl.ts`.
 - Where enemies come from, where she lands and how they fly off: `src/fight/floor.ts`.
 - Trails of light behind her: `src/stage/trail.ts`.
+- How fast the fight moves down the street in each part of a song: `SLOW` and `FAST` in `src/fight/road.ts`. **Reduced flashing** halves it. The camera, the fighters and the targets all move together, so beat maps and touches work as if everything stood still.
+- How the street looks: `src/stage/street.ts`. A side street crosses wherever a new section of the song begins.
 - The camera: `src/fight/overhead.ts`. The stage and the rules share it, so an enemy is always exactly where it is touched. The touched part of the screen is set in `src/game/layout.ts`.
 - How enemies look: `src/fight/shadows.ts`. They stay dark until their turn is near (`heat` in `src/fight/brawl.ts`).
-- How targets look: `src/game/playfield.ts`. During play the stage turns down its light and colour (`quiet` in `src/stage/shaders.ts`), so that only targets are bright.
+- How targets look: `src/game/playfield.ts`. During play the street turns down its light and colour (`quiet` in `src/stage/shaders.ts`), so that only targets are bright.
 
 ## Change the fighter
 

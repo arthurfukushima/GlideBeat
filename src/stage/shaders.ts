@@ -36,11 +36,22 @@ const VERT = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vW;
   varying vec3 vN;
+  /** Copies of one mesh can carry a number that tells them apart. */
+  varying float vId;
+  #ifdef USE_INSTANCING
+    attribute float aId;
+  #endif
   void main() {
     vUv = uv;
-    vec4 w = modelMatrix * vec4(position, 1.0);
+    vId = 0.0;
+    mat4 m = modelMatrix;
+    #ifdef USE_INSTANCING
+      m = m * instanceMatrix;
+      vId = aId;
+    #endif
+    vec4 w = m * vec4(position, 1.0);
     vW = w.xyz;
-    vN = normalize(mat3(modelMatrix) * normal);
+    vN = normalize(mat3(m) * normal);
     gl_Position = projectionMatrix * viewMatrix * w;
   }`;
 
@@ -49,7 +60,7 @@ export function glow(fragment: string, o: { additive?: boolean; transparent?: bo
     uniforms: { ...lights, ...o.uniforms },
     vertexShader: VERT,
     fragmentShader: `${COMMON}
-      varying vec2 vUv; varying vec3 vW; varying vec3 vN;
+      varying vec2 vUv; varying vec3 vW; varying vec3 vN; varying float vId;
       ${fragment}`.replace(/\}\s*$/, '  #include <colorspace_fragment>\n}'),
     transparent: !!(o.additive || o.transparent),
     depthWrite: !(o.additive || o.transparent),

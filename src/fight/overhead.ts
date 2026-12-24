@@ -1,10 +1,11 @@
-// The camera of the fight: high above the stage and perfectly still, so an enemy is always exactly
-// where its note is touched. Plain numbers, shared by the stage and the rules, and easy to test.
+// The camera of the fight: high above the street, moving along with it. Seen from the camera the fight
+// stays in place while the street slides by (src/fight/road.ts), so an enemy is always exactly where
+// its note is touched. Plain numbers, shared by the stage and the rules, and easy to test.
 
 const DEG = Math.PI / 180;
 export const FOV = 30;
 /** How far the camera looks down, the point it looks at, and the metres it shows across at that point. */
-const PITCH = 40 * DEG;
+const PITCH = 34 * DEG;
 export const LOOK = { x: 0, y: 0.85, z: -0.9 };
 const ACROSS = 3.4;
 /** Height at which an enemy is touched: its belly. */

@@ -5,7 +5,11 @@ import { toPx } from '../game/layout.ts';
 import type { GameLogic, LiveNote } from '../game/logic.ts';
 import type { Ground, Spot } from './brawl.ts';
 import { type Overhead, overhead } from './overhead.ts';
+import type { Road } from './road.ts';
 import { chance } from './strikes.ts';
+
+/** Metres from the middle of the street to where the shops leave no more room. */
+const WALL = 1.85;
 
 export class Floor implements Ground {
 
@@ -14,12 +18,20 @@ export class Floor implements Ground {
   readonly short = 0.12;
   // Seen from above, an enemy in front of her would only show its back.
   readonly maxTurn = 1.2;
+  // She faces the way the fight is going.
+  readonly rest = Math.PI;
   private readonly logic: GameLogic;
+  private readonly road: Road | null;
   private view!: Overhead;
   private key = '';
 
-  constructor(logic: GameLogic) {
+  constructor(logic: GameLogic, road: Road | null = null) {
     this.logic = logic;
+    this.road = road;
+  }
+
+  speed(t: number) {
+    return this.road?.speed(t) ?? 0;
   }
 
   /** The camera for the current layout, which changes when the window does. */
@@ -51,8 +63,8 @@ export class Floor implements Ground {
     const to = this.spot(l, l.n.t);
     const r = chance(l.index, 1);
     const side = Math.abs(to.x) > 0.25 ? Math.sign(to.x) : r > 0.5 ? 1 : -1;
-    // From the back of the stage, or from the wings for a place near the front.
-    if (to.z < 0.2) return { x: to.x * 1.25 + side * r * 0.4, z: to.z - 1.9 };
+    // From further down the street, or from the pavement for a place near the front.
+    if (to.z < 0.2) return { x: Math.max(-WALL, Math.min(WALL, to.x * 1.25 + side * r * 0.4)), z: to.z - 1.9 };
     return { x: side * (this.edge(to.z) + 0.5), z: to.z - 0.5 - r * 0.5 };
   }
 
@@ -85,8 +97,7 @@ export class Floor implements Ground {
 
   inside({ x, z }: Spot): Spot {
     const { camera, logic: { layout } } = this;
-    const near = camera.spot(0, layout.top + layout.height - 40).z;
-    const at = Math.max(-2, Math.min(near, z));
+    const at = Math.max(camera.spot(0, layout.top).z, Math.min(camera.spot(0, layout.top + layout.height - 40).z, z));
     const edge = this.edge(at);
     return { x: Math.max(-edge, Math.min(edge, x)), z: at };
   }
