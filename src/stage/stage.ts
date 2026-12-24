@@ -6,7 +6,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { Quality } from '../core/store.ts';
 import { Dancer } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
-import type { Effects, Foe } from '../fight/brawl.ts';
+import type { Effects, Foe, Spot } from '../fight/brawl.ts';
+import { FOV, LOOK, overhead } from '../fight/overhead.ts';
 import { Shadows } from '../fight/shadows.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
@@ -14,7 +15,7 @@ import { Confetti, Impacts, Sparks } from './particles.ts';
 import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shaders.ts';
 
 type Level = 'high' | 'medium' | 'low';
-/** How the character is framed: top half while playing, or full height behind menus. */
+/** How the character is framed: from above while playing, or full height behind menus. */
 export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHead';
 
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
@@ -27,11 +28,13 @@ export class Stage implements Effects {
   readonly dancer = new Dancer();
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(30, 1, 0.1, 40);
+  private readonly camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 40);
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
   private readonly beams: Beam[] = [];
   private readonly ring: THREE.Mesh;
+  /** Lights and tubes near the ceiling, which would hang in front of a camera up there. */
+  private readonly ceiling: THREE.Object3D[] = [];
   private readonly confettiFx = new Confetti();
   private readonly sparks = new Sparks();
   private readonly impacts = new Impacts();
@@ -50,10 +53,7 @@ export class Stage implements Effects {
   private flash = 0;
   private rainbow = 0;
   private fever = false;
-  private camYaw = 0;
   private camPitch = 0.05;
-  private wantYaw = 0;
-  private wantPitch = 0.05;
   private camX = 0;
   private shot: Shot = 'title';
   private readonly view = { dist: 5, y: 0.7 };
@@ -94,11 +94,13 @@ export class Stage implements Effects {
       const arc = mesh(new THREE.TorusGeometry(1.75, 0.016, 8, 48, 1.5), glow(TUBE, { uniforms: { uTint: { value: 0 } } }));
       arc.position.set(s * 0.45, 1.35, -2.0);
       arc.rotation.z = s > 0 ? -0.75 : Math.PI - 0.75;
+      this.ceiling.push(arc);
     }
 
     this.ring = mesh(new THREE.TorusGeometry(1.02, 0.022, 10, 90), glow(TUBE, { uniforms: { uTint: { value: 0 } } }));
     this.ring.position.set(0, 2.5, -0.9);
     this.ring.rotation.x = Math.PI / 2 - 0.12;
+    this.ceiling.push(this.ring);
 
     // Spotlights: four from the ceiling, four from the floor behind the fighter.
     const cone = new THREE.CylinderGeometry(0.035, 0.52, 4.2, 28, 1, true).translate(0, -2.1, 0);
@@ -116,6 +118,7 @@ export class Stage implements Effects {
       scene.add(pivot);
       const flare = mesh(flareGeo, glow(FLARE, { additive: true, uniforms: { uTint: { value: i * 0.13 } } }), 5);
       flare.position.set(x, y, z + 0.05);
+      if (i < 4) this.ceiling.push(pivot, flare);
       this.beams.push({ pivot, flare, phase: i * 1.7, base: new THREE.Vector2(rx, rz), amp: i < 4 ? 0.2 : 0.16 });
     });
 
@@ -144,11 +147,14 @@ export class Stage implements Effects {
   setShot(shot: Shot) {
     if (shot === this.shot) return;
     this.glide = shot.startsWith('style') && this.shot.startsWith('style');
+    const sharpness = (shot === 'play') !== (this.shot === 'play');
     this.shot = shot;
+    if (sharpness) this.rebuild();
   }
 
   private rebuild() {
-    const dpr = Math.min(devicePixelRatio || 1, { high: 2, medium: 1.4, low: 1 }[this.level]);
+    // The fight fills the screen and has to stay smooth, so it is drawn a little less sharp than the menus.
+    const dpr = Math.min(devicePixelRatio || 1, (this.shot === 'play' ? { high: 1.6, medium: 1.2, low: 1 } : { high: 2, medium: 1.4, low: 1 })[this.level]);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
     this.sparks.scale.value = this.height * dpr * 1.6;
@@ -176,8 +182,6 @@ export class Stage implements Effects {
     this.target.energy = energy;
     if (kind !== this.kind) {
       this.kind = kind;
-      this.wantYaw = { intro: 0, verse: -0.16, build: 0.14, drop: 0, bridge: 0.22, finale: -0.08 }[kind];
-      this.wantPitch = { intro: 0.05, verse: 0.06, build: 0.0, drop: -0.02, bridge: 0.12, finale: -0.02 }[kind];
       if (kind === 'drop' || kind === 'finale') {
         this.confettiFx.burst(70);
         this.sparks.fire(1.6);
@@ -200,6 +204,11 @@ export class Stage implements Effects {
   hurt(x: number, y: number, z: number) {
     this.impacts.burst(x, y, z, 1, '#ff2b4e', this.calm);
     this.punch = Math.max(this.punch, 0.7);
+  }
+
+  /** A blow that flies from one fighter to another. */
+  streak(from: Spot, to: Spot, tint: 0 | 1 | 2 | 'hurt') {
+    this.impacts.streak(from.x, from.z, to.x, to.z, 1.15, tint === 'hurt' ? '#ff2b4e' : HIT[tint]);
   }
 
   setFever(on: boolean) {
@@ -288,22 +297,24 @@ export class Stage implements Effects {
   }
 
   private frame(dt: number, beat: number) {
-    const slow = 1 - Math.exp(-dt * 1.6);
-    const free = this.shot !== 'play';
-    this.camYaw += ((free ? 0 : this.wantYaw) - this.camYaw) * slow;
-    this.camPitch += ((free ? 0.03 : this.wantPitch) - this.camPitch) * slow;
     this.punch *= Math.exp(-dt * 7);
+    const play = this.shot === 'play';
+    for (const o of this.ceiling) o.visible = !play;
+    lights.uMid.value = play ? 0.9 : -0.2;
+    if (play) return this.above();
+    const slow = 1 - Math.exp(-dt * 1.6);
+    this.camPitch += (0.03 - this.camPitch) * slow;
     const cam = this.camera;
     const aspect = this.width / this.height;
     // Metres that must stay visible, and where the fighter sits in the frame (0 = bottom, 1 = top).
-    const F = { play: { w: 2.62, h: 2.4, y: 0.95 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 }, style: { w: 1.35, h: 3.1, y: 0.4 }, styleHead: { w: 0.62, h: 1.16, y: 1.2 } }[this.shot];
+    const F = { title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 }, style: { w: 1.35, h: 3.1, y: 0.4 }, styleHead: { w: 0.62, h: 1.16, y: 1.2 } }[this.shot as Exclude<Shot, 'play'>];
     const tan = Math.tan((cam.fov * Math.PI) / 360);
     const move = this.glide ? 1 - Math.exp(-dt * 7) : 1;
     this.view.dist += (Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) - this.view.dist) * move;
     this.view.y += (F.y - this.view.y) * move;
     const { y } = this.view;
     const dist = this.view.dist * (1 - this.punch * (this.calm ? 0.015 : 0.045));
-    const yaw = this.camYaw + Math.sin(beat * 0.098) * 0.07;
+    const yaw = Math.sin(beat * 0.098) * 0.07;
     const pitch = this.camPitch + Math.sin(beat * 0.061) * 0.02;
     // Follow the fighter sideways so lunges stay in frame.
     this.camX += (this.dancer.heart.x * 0.55 - this.camX) * (1 - Math.exp(-dt * 5));
@@ -311,6 +322,18 @@ export class Stage implements Effects {
     cam.position.set(this.camX + Math.sin(yaw) * Math.cos(pitch) * dist, y + Math.sin(pitch) * dist + 0.08, Math.cos(yaw) * Math.cos(pitch) * dist);
     cam.position.y = Math.max(0.12, cam.position.y);
     cam.lookAt(this.camX, y, 0);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    for (const b of this.beams) b.flare.lookAt(cam.position);
+  }
+
+  /** During play the camera never moves, so an enemy stays exactly where it is touched. */
+  private above() {
+    const cam = this.camera;
+    const { eye } = overhead(this.width, this.height);
+    cam.aspect = this.width / this.height;
+    cam.position.set(eye.x, eye.y, eye.z);
+    cam.lookAt(LOOK.x, LOOK.y, LOOK.z);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
     for (const b of this.beams) b.flare.lookAt(cam.position);

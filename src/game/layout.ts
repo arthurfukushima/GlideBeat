@@ -2,7 +2,7 @@ import type { Hands } from '../charts/types.ts';
 
 /** Maps playfield units (0 to 1) to pixels. */
 export interface Layout {
-  /** Playfield panel, in CSS pixels. */
+  /** The part of the screen that is touched, in CSS pixels. */
   top: number;
   width: number;
   height: number;
@@ -19,9 +19,10 @@ export interface Layout {
 }
 
 export function makeLayout(width: number, screenH: number, mirror: boolean, safeBottom = 0, hands: Hands = 1): Layout {
-  // Two thumbs share the width, so they get more height, smaller notes and narrower margins.
+  // The fight fills the screen, and its lower part is within reach of a thumb.
+  const top = Math.round(screenH * 0.4);
+  // Two thumbs share the width, so they get smaller notes and narrower margins.
   const duo = hands === 2;
-  const top = Math.round(screenH * (duo ? 0.4 : 0.5));
   const height = screenH - top;
   const noteR = duo ? Math.max(29, Math.min(38, width * 0.077)) : Math.max(29, Math.min(40, width * 0.086));
   const mx = noteR + (duo ? 6 : 14);

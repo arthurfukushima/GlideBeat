@@ -182,7 +182,7 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .hud-score em, .hud-score i { font-style: normal; }
 .kos { display: flex; align-items: center; gap: 3px; color: var(--gold); }
 .kos svg { width: 17px; height: 17px; }
-.hp { display: flex; align-items: center; gap: 6px; margin: 0 0 6px -2px; color: #7dffb0; }
+.hp { display: flex; align-items: center; gap: 6px; margin: 0 0 11px -2px; color: #7dffb0; }
 .hp svg { width: 21px; height: 21px; filter: drop-shadow(0 1px 3px #05040f); }
 .hp > div { position: relative; width: min(46cqw, 200px); height: 13px; border-radius: 7px; overflow: hidden; background: #05061ac0; box-shadow: 0 0 0 1.5px #ffffff38; }
 .hp i { position: absolute; inset: 0; border-radius: 7px; background: linear-gradient(180deg, #ffffff66, transparent 55%), currentColor; transition: transform 0.12s; }
@@ -191,13 +191,13 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .hp.low svg { animation: blink 0.5s infinite alternate; }
 .hp.hit { animation: jolt 0.28s; }
 @keyframes jolt { 20% { transform: translateX(-5px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } }
-.hud-hurt { position: absolute; inset: 0 0 auto; height: var(--split); opacity: 0; background: radial-gradient(ellipse at 50% 55%, transparent 42%, #ff1f4a99 100%); }
+.hud-hurt { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at 50% 55%, transparent 48%, #ff1f4a99 100%); }
 .hud-hurt.go { animation: hurt 0.45s both; }
 .hud-hurt.calm.go { animation-name: hurt-calm; }
 @keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes hurt-calm { 0% { opacity: 0.35; } 100% { opacity: 0; } }
 @keyframes blink { to { opacity: 0.55; } }
-.hud-combo { position: absolute; left: 0; right: 0; bottom: calc(100% - var(--split) + 13px); text-align: center; line-height: 0.95; font-style: italic; opacity: 0; transition: opacity 0.15s; will-change: opacity; }
+.hud-combo { position: absolute; left: 0; right: 0; bottom: calc(100% - var(--split) - 4px); text-align: center; line-height: 0.95; font-style: italic; opacity: 0; transition: opacity 0.15s; will-change: opacity; }
 .hud-combo.on { opacity: 1; }
 .hud-combo small, .hud-combo b { display: block; font-weight: 800; color: #d9f7ff; text-shadow: 0 0 10px #2aa8ff, 0 2px 0 #11306e, 0 0 3px #11306e; }
 .hud-combo small { font-size: 15px; }
@@ -205,7 +205,7 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .hud-combo.hot b, .hud-combo.hot small { color: #fff0c4; text-shadow: 0 0 12px #ff7a3c, 0 2px 0 #7a1550, 0 0 3px #7a1550; }
 .bump { animation: bump 0.16s; }
 @keyframes bump { 30% { transform: scale(1.24); } }
-.hud-fever { position: absolute; left: 14px; right: 14px; top: calc(var(--split) + 8px); height: 7px; border-radius: 4px; overflow: hidden; background: #ffffff1c; }
+.hud-fever { position: absolute; left: 39px; width: min(46cqw, 200px); top: calc(var(--sat) + 29px); height: 6px; border-radius: 3px; overflow: hidden; background: #ffffff1c; }
 .hud-fever i { background: linear-gradient(90deg, var(--gold), #ff7a5c, var(--pink)); }
 .hud-fever span { display: none; }
 .hud-fever.on i { background: linear-gradient(90deg, #ff5f7e, #ffb14d, #f7ff6a, #5dffa0, #4fd8ff, #a978ff, #ff6fd0); }

@@ -42,7 +42,7 @@ const FRAG = /* glsl */ `
       float d = dot(N, L);
       float nv = clamp(dot(N, V), 0.0, 1.0);
       vec3 col = mix(vec3(0.004, 0.002, 0.014), vec3(0.02, 0.012, 0.055) * uKey, smoothstep(-0.02, 0.08, d) * 0.6 + smoothstep(0.5, 0.58, d) * 0.4);
-      col += vTint * (smoothstep(0.5, 0.86, 1.0 - nv) * 0.95 + 0.006);
+      col += vTint * (smoothstep(0.34, 0.8, 1.0 - nv) * 1.15 + 0.045);
       col = mix(col, mix(vTint, vec3(1.0), 0.25), vFx.y * vFx.y * 0.75);
       col += vTint * 1.3 * step(vFx.x, 0.99) * smoothstep(0.16, 0.0, vFx.x - n);
     #endif
@@ -167,9 +167,11 @@ export class Shadows {
     this.batches = [this.limbs, this.torsos, this.balls, this.heads, this.eyes];
     this.blobs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      vertexShader: 'varying vec2 u; void main(){ u = uv * 2.0 - 1.0; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'varying vec2 u; void main(){ gl_FragColor = vec4(0.01, 0.0, 0.05, 0.6 * smoothstep(1.0, 0.1, length(u))); }',
+      vertexShader: 'varying vec2 u; varying vec3 c; void main(){ u = uv * 2.0 - 1.0; c = instanceColor; gl_Position = projectionMatrix * viewMatrix * instanceMatrix * vec4(position, 1.0); }',
+      // A dark middle under the feet, and a glow around it that shows the floor it stands on.
+      fragmentShader: 'varying vec2 u; varying vec3 c; void main(){ float d = length(u); float s = smoothstep(0.62, 0.1, d); gl_FragColor = vec4(mix(c * 0.8, vec3(0.01, 0.0, 0.05), s), max(0.7 * s, 0.42 * smoothstep(1.0, 0.45, d))); }',
     }), BODIES);
+    this.blobs.setColorAt(0, TINTS[0]);
     this.blobs.frustumCulled = false;
     this.blobs.renderOrder = 2;
     this.blobs.count = 0;
@@ -193,11 +195,13 @@ export class Shadows {
       rig.update(f, dt);
       this.body(f, rig.now);
       const s = f.size * f.solid * (1 - 0.6 * Math.min(1, f.y));
-      this.blobs.setMatrixAt(blobs++, part.makeScale(0.8 * s, 1, 0.55 * s).setPosition(f.x, 0.006, f.z));
+      this.blobs.setColorAt(blobs, TINTS[f.tint]);
+      this.blobs.setMatrixAt(blobs++, part.makeScale(1.1 * s, 1, 0.85 * s).setPosition(f.x, 0.006, f.z));
     });
     for (const b of this.batches) b.end();
     this.blobs.count = blobs;
     this.blobs.instanceMatrix.needsUpdate = true;
+    this.blobs.instanceColor!.needsUpdate = true;
   }
 
   private body(f: Foe, j: THREE.Vector3[]) {

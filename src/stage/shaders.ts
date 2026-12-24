@@ -14,6 +14,8 @@ export const lights = {
   uBands: { value: new THREE.Vector3() },
   uFlash: { value: 0 },
   uCalm: { value: 0 },
+  /** Middle of the arena on the floor, along z. */
+  uMid: { value: -0.2 },
 };
 
 const COMMON = /* glsl */ `
@@ -75,12 +77,13 @@ export const BACKDROP = /* glsl */ `
   }`;
 
 export const FLOOR = /* glsl */ `
+  uniform float uMid;
   void main() {
     vec2 g = vW.xz / 0.46;
     vec2 id = floor(g);
     vec2 f = abs(fract(g) - 0.5);
     float line = smoothstep(0.475, 0.5, max(f.x, f.y));
-    float r = length(vW.xz - vec2(0.0, -0.2));
+    float r = length(vW.xz - vec2(0.0, uMid));
     float beat = fract(uBeat);
     float bar = floor(uBeat);
     float rate = mix(1.0, 0.5, uCalm);
@@ -94,7 +97,7 @@ export const FLOOR = /* glsl */ `
     col += neon(uLight, r * 0.3) * wave * 0.5;
     col += neon(uA, r) * line * (0.1 + 0.16 * wave);
     float ring = smoothstep(0.035, 0.0, abs(r - 2.35));
-    col += neon(uA, atan(vW.z, vW.x) / 6.283) * ring * (1.0 + uBands.x);
+    col += neon(uA, atan(vW.z - uMid, vW.x) / 6.283) * ring * (1.0 + uBands.x);
     // Streaks of light from the LED panels.
     float streak = smoothstep(0.55, 0.0, abs(abs(vW.x) - 1.55)) * smoothstep(1.4, -2.2, vW.z);
     col += neon(uB, 0.3) * streak * (0.12 + 0.2 * uBands.y);

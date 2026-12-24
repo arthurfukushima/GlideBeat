@@ -1,6 +1,6 @@
 # GlideBeat
 
-A rhythm fighting game for the browser, played with one thumb or two. Shadow fighters keep coming at the top of the screen until the song ends. You play below: every note is an enemy, and every note you hit is a blow.
+A rhythm fighting game for the browser, played with one thumb or two. Shadow fighters keep coming until the song ends. You fight them directly: touch each one on its beat and she strikes it down.
 
 **[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
 
@@ -19,26 +19,26 @@ npm run dev
 
 ## How to play
 
-| Note | What to do | In the fight |
+| Enemy | What to do | In the fight |
 |---|---|---|
-| Blue or pink circle | Tap it when the ring closes | One blow sends the enemy flying |
-| Ribbon | Press the circle, then keep your thumb on the ball | A flurry of blows, then a finisher |
-| Gold arrow | Press, then swipe the way it points | A heavy kick at a bigger enemy |
+| Blue or pink | Tap it when its ring closes | One blow sends it flying |
+| With a ribbon | Press it, then drag it along the ribbon | A flurry of blows, then a finisher |
+| Gold, with an arrow | Press, then swipe the way it points | A heavy kick throws it that way |
 
-- The enemy attacks from the side its circle is on. A sideways arrow kicks it the way you swipe.
-- **Every note you miss is a hit you take.** A miss costs 11% HP on Normal and 12% on Hard. Perfect wins back 3% and Great 1.8%.
+- You touch the lower 60% of the screen. The number on an enemy is its turn.
+- **Every enemy you miss is a hit you take.** A miss costs 11% HP on Normal and 12% on Hard. Perfect wins back 3% and Great 1.8%.
 - With no HP left you are knocked out and the song ends. That can't happen on Easy, and Settings has a no-fail option.
 - Timing: Perfect within 55 ms, Great within 100 ms, Good within 150 ms.
-- Swiping a gold note the wrong way, or not at all, still counts as Good.
+- Swiping a gold enemy the wrong way, or not at all, still counts as Good.
 - Accurate hits fill the Fever bar. Fever lasts 10 seconds and doubles the score.
 - On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
 
 ### Two hands
 
-Pick **2 hands** above the difficulty. The play area grows to 60% of the screen and splits down the middle: the left thumb plays the blue notes, the right thumb the pink ones.
+Pick **2 hands** above the difficulty. The screen splits down the middle: the left thumb fights the blue enemies, the right thumb the pink ones.
 
 - A thumb only counts in the half where it touched down. If it strays over the line it lets go of its ribbon until it comes back.
-- Linked circles are a pair: tap both at once to strike both sides with one blow.
+- Linked enemies are a pair: tap both at once to strike them with one blow.
 - Easy mostly alternates between hands. Normal adds pairs, and taps for one hand while the other holds a ribbon. Hard adds ribbons for both hands.
 - Best scores are kept apart from one-thumb scores.
 - On a computer, Z plays the left half and X the right. They aim by themselves; hold the key to follow a ribbon.
@@ -79,7 +79,8 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 - HP lost and won back: `HURT` and `HEAL` in `src/game/scoring.ts`.
 - Which blow answers which note: `src/fight/strikes.ts`.
-- Where enemies come from, where they stand and how they fly off: `Sides` in `src/fight/brawl.ts`.
+- Where enemies come from, where she stands and how they fly off: `src/fight/floor.ts`.
+- The camera: `src/fight/overhead.ts`. The stage and the rules share it, so an enemy is always exactly where it is touched. The touched part of the screen is set in `src/game/layout.ts`.
 - How enemies look: `src/fight/shadows.ts`.
 
 ## Change the fighter

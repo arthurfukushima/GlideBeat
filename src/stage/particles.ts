@@ -210,6 +210,16 @@ export class Impacts {
     }
   }
 
+  /** A line of light from one place to another. */
+  streak(x: number, z: number, tx: number, tz: number, y: number, color: THREE.ColorRepresentation) {
+    this.c.set(color);
+    const n = Math.min(14, Math.ceil(Math.hypot(tx - x, tz - z) * 8));
+    for (let i = 0; i < n; i++) {
+      const u = (i + 0.5) / n;
+      this.put(0, [x + (tx - x) * u, y, z + (tz - z) * u], [(tx - x) * 1.6, 1.1, (tz - z) * 1.6], 0.1 + 0.14 * u, 0.13 + 0.12 * u);
+    }
+  }
+
   update(dt: number) {
     for (let i = 0; i < this.n; i++) {
       const l = i * 4 + 1;

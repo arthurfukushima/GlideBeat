@@ -1,12 +1,15 @@
 // The fight: health, blows, and an enemy for every note of every map.
 
 import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { type Chart, type ChartNote, DIFFICULTIES, type DuoFile, type Hands, type SongFile } from '../src/charts/types.ts';
 import { MOVES } from '../src/dancer/moves.ts';
 import { POSES } from '../src/dancer/poses.ts';
-import { BODIES, Brawl, type Foe, type Hero, Sides, type Spot } from '../src/fight/brawl.ts';
+import { BODIES, Brawl, type Foe, type Hero, type Spot } from '../src/fight/brawl.ts';
 import { figure } from '../src/fight/figure.ts';
+import { Floor } from '../src/fight/floor.ts';
+import { FOV, LOOK, overhead, TOUCH_Y } from '../src/fight/overhead.ts';
 import { blowOf, FINISHERS, planStrikes } from '../src/fight/strikes.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
 import { makeLayout, toPx } from '../src/game/layout.ts';
@@ -35,7 +38,8 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands } = {}) {
     events.push(e);
     brawl.on(e, { t: g.time, spb: 60 / c.bpm, tier: 0 });
   });
-  const brawl: Brawl = new Brawl(g, hero, { impact: () => void seen.impacts++, hurt: () => void seen.hurts++ }, new Sides(g.notes, mirror));
+  const floor = new Floor(g);
+  const brawl: Brawl = new Brawl(g, hero, { impact: () => void seen.impacts++, hurt: () => void seen.hurts++, streak: () => {} }, floor);
   const step = (t: number, dt = 1 / 60) => {
     g.update(t);
     brawl.update(t, dt);
@@ -47,7 +51,7 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands } = {}) {
     for (let t = from; t < to; t += 1 / 60) step(t);
   };
   const foe = (i = 0) => brawl.foes.find((f) => f?.note.index === i) ?? null;
-  return { g, brawl, layout, events, blows, seen, hero, step, run, foe, px: (n: ChartNote) => toPx(layout, n.x, n.y) };
+  return { g, brawl, floor, layout, events, blows, seen, hero, step, run, foe, px: (n: ChartNote) => toPx(layout, n.x, n.y) };
 }
 
 function play(c: Chart, mode: BotMode, hands: Hands) {
@@ -166,26 +170,94 @@ describe('one enemy', () => {
   });
 });
 
-describe('sides', () => {
-  const side = (o: Partial<ChartNote>, mirror = false) => {
-    const a = arena(chart([note(o)]), { mirror });
-    return Math.sign(new Sides(a.g.notes, mirror).spot(a.g.notes[0]).x);
-  };
-  it('an enemy attacks from the side its circle is on', () => {
-    expect([side({ x: 0.2 }), side({ x: 0.8 })]).toEqual([-1, 1]);
-    expect([side({ x: 0.2 }, true), side({ x: 0.8 }, true)]).toEqual([1, -1]);
+const SCREENS = [[320, 568], [360, 640], [390, 844], [499, 960]] as const;
+
+describe.each(SCREENS)('seen from above at %i x %i', (w, h) => {
+  const view = overhead(w, h);
+  it('matches the camera of the stage', () => {
+    const cam = new THREE.PerspectiveCamera(FOV, w / h, 0.1, 40);
+    cam.position.set(view.eye.x, view.eye.y, view.eye.z);
+    cam.lookAt(LOOK.x, LOOK.y, LOOK.z);
+    cam.updateMatrixWorld();
+    for (const [x, y, z] of [[0, 0, 0], [1.2, 0.85, 2], [-1.4, 1.6, -1.1], [0.3, 0, 3]]) {
+      const p = new THREE.Vector3(x, y, z).project(cam);
+      const [px, py] = view.pixel(x, y, z);
+      expect(px).toBeCloseTo((p.x * 0.5 + 0.5) * w, 3);
+      expect(py).toBeCloseTo((0.5 - p.y * 0.5) * h, 3);
+    }
   });
-  it('a sideways swipe kicks the enemy the way the arrow points', () => {
+  it.each([1, 2] as const)('puts every enemy exactly under its note, on open floor (%i hands)', (hands) => {
     for (const mirror of [false, true]) {
-      for (const dir of [0, Math.PI]) {
-        const a = arena(chart([note({ type: 'flick', dir, x: 0.5 })]), { mirror });
-        const s = new Sides(a.g.notes, mirror);
-        const swipe = Math.cos(dir) * (mirror ? -1 : 1);
-        expect(Math.sign(s.spot(a.g.notes[0]).x)).toBe(swipe);
-        expect(Math.sign(s.fling(a.g.notes[0]).x)).toBe(swipe);
+      const l = makeLayout(w, h, mirror, 0, hands);
+      for (const [x, y] of [[0, 0], [1, 0], [0.5, 0.5], [0, 1], [1, 1]]) {
+        const [px, py] = toPx(l, x, y);
+        const at = view.spot(px, py);
+        const [qx, qy] = view.pixel(at.x, TOUCH_Y, at.z);
+        expect(Math.hypot(qx - px, qy - py)).toBeLessThan(0.01);
+        // In front of the LED panels, and with its feet on screen.
+        expect(at.z).toBeGreaterThan(-2);
+        expect(view.pixel(at.x, 0, at.z)[1]).toBeLessThan(h + 45);
+        // Big enough to aim at.
+        expect(view.pixel(at.x, 0, at.z)[1] - view.pixel(at.x, 1.45, at.z)[1]).toBeGreaterThan(l.noteR * 2);
       }
     }
   });
+});
+
+describe('the hero', () => {
+  const swipe = (dir: number, x = 0.5, mirror = false) => {
+    const a = arena(chart([note({ type: 'flick', dir, x })]), { mirror });
+    const l = a.g.notes[0];
+    const spot = a.floor.spot(l, 2);
+    const at = a.floor.post(l, spot, 0.7, { x: 0, z: 0 });
+    return { spot, at, fling: a.floor.fling(l, spot, at) };
+  };
+  it('stands beside the enemy, not in front of it', () => {
+    for (const x of [0, 0.3, 0.7, 1]) {
+      const a = arena(chart([note({ x })]));
+      const spot = a.floor.spot(a.g.notes[0], 2);
+      for (const from of [-1, 1]) {
+        const at = a.floor.post(a.g.notes[0], spot, 0.7, { x: from, z: 0 });
+        expect(Math.abs(at.x - spot.x)).toBeGreaterThan(0.6);
+        expect(at.z).toBeLessThan(spot.z);
+        // And on screen.
+        const [px] = overhead(360, 640).pixel(at.x, 0.85, at.z);
+        expect(px).toBeGreaterThan(20);
+        expect(px).toBeLessThan(340);
+      }
+    }
+  });
+  it('throws a gold enemy the way of the swipe', () => {
+    for (const mirror of [false, true]) {
+      const s = mirror ? -1 : 1;
+      expect(Math.sign(swipe(0, 0.5, mirror).fling.x)).toBe(s);
+      expect(Math.sign(swipe(Math.PI, 0.5, mirror).fling.x)).toBe(-s);
+      // She kicks from the far side.
+      const { at, spot } = swipe(0, 0.5, mirror);
+      expect(Math.sign(spot.x - at.x)).toBe(s);
+    }
+    expect(swipe(-Math.PI / 2).fling.z).toBeLessThan(-2);
+    expect(swipe(Math.PI / 2).fling.z).toBeGreaterThan(2);
+  });
+});
+
+it('drags the enemy along the ribbon, right under the thumb', () => {
+  const n = note({ type: 'slider', end: 4, x: 0.1, y: 0.2, path: [[0.1, 0.2], [0.9, 0.8]] });
+  const a = arena(chart([n]));
+  a.run(0, 2);
+  a.g.down(1, 2, ...a.px(n));
+  const view = overhead(360, 640);
+  for (let t = 2; t < 3.95; t += 1 / 60) {
+    const ball = a.g.ball(a.g.notes[0], t);
+    a.g.move(1, t, ...ball);
+    a.step(t);
+    if (t < 2.2) continue;
+    const f = a.foe()!;
+    const [px, py] = view.pixel(f.x, TOUCH_Y, f.z);
+    expect(Math.hypot(px - ball[0], py - ball[1])).toBeLessThan(a.layout.noteR * 0.7);
+    // She keeps up.
+    expect(Math.hypot(a.hero.position.x - f.x, a.hero.position.z - f.z)).toBeLessThan(0.95);
+  }
 });
 
 it('beats a pair with one blow to both sides', () => {

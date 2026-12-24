@@ -1,7 +1,7 @@
-// Draws the play area (notes, ribbons, hit effects) and the effects that fly up to the fighter.
+// Draws what lies over the fight: a target on every enemy, ribbons, hit effects.
 
 import type { ChartNote } from '../charts/types.ts';
-import { handAt, type Layout, toPx } from './layout.ts';
+import { type Layout, toPx } from './layout.ts';
 import type { GameLogic, LiveNote } from './logic.ts';
 import type { Judge } from './scoring.ts';
 
@@ -12,7 +12,7 @@ const RAINBOW = ['#ff5f7e', '#ffb14d', '#f7ff6a', '#5dffa0', '#4fd8ff', '#a978ff
 export const JUDGE_TEXT: Record<Judge, string> = { perfect: 'PERFECT!', great: 'GREAT!', good: 'GOOD', miss: 'MISS' };
 
 interface Particle {
-  k: 'spark' | 'ring' | 'text' | 'orb' | 'flash' | 'dust';
+  k: 'spark' | 'ring' | 'text' | 'orb' | 'dust';
   x: number; y: number; vx: number; vy: number;
   age: number; life: number; size: number;
   hue: string;
@@ -38,7 +38,6 @@ export class Playfield {
   private dpr = 1;
   private w = 0;
   private hgt = 0;
-  private bg!: HTMLCanvasElement;
   private readonly notes = new Map<string, HTMLCanvasElement>();
   private readonly glows = new Map<string, HTMLCanvasElement>();
   private readonly words = new Map<Judge, HTMLCanvasElement>();
@@ -115,20 +114,14 @@ export class Playfield {
       const g = c.getContext('2d')!;
       g.scale(dpr, dpr);
       g.translate(s / 2, s / 2);
-      const halo = g.createRadialGradient(0, 0, r * 0.7, 0, 0, r * 1.9);
-      halo.addColorStop(0, `${col}88`);
-      halo.addColorStop(1, `${col}00`);
-      g.fillStyle = halo;
-      g.fillRect(-s / 2, -s / 2, s, s);
-      const body = g.createRadialGradient(0, -r * 0.35, r * 0.1, 0, 0, r);
-      body.addColorStop(0, `${col}cc`);
-      body.addColorStop(0.55, `${col}55`);
-      body.addColorStop(1, '#0b0e2e');
-      g.fillStyle = '#0a0d2a';
+      // Hollow, so the enemy shows through. A little shade in the middle keeps the number readable.
+      const shade = g.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 0.92);
+      shade.addColorStop(0, '#070921a8');
+      shade.addColorStop(0.6, '#07092166');
+      shade.addColorStop(1, '#07092122');
+      g.fillStyle = shade;
       g.beginPath();
-      g.arc(0, 0, r, 0, TAU);
-      g.fill();
-      g.fillStyle = body;
+      g.arc(0, 0, r * 0.92, 0, TAU);
       g.fill();
       g.shadowColor = col;
       g.shadowBlur = 12 * dpr;
@@ -142,11 +135,6 @@ export class Playfield {
       g.lineWidth = r * 0.055;
       g.beginPath();
       g.arc(0, 0, r * 0.92, 0, TAU);
-      g.stroke();
-      g.strokeStyle = 'rgba(255,255,255,.3)';
-      g.lineWidth = 1.2;
-      g.beginPath();
-      g.arc(0, 0, r * 0.66, 0, TAU);
       g.stroke();
       this.notes.set(hue, c);
     }
@@ -182,62 +170,6 @@ export class Playfield {
       g.fillText(JUDGE_TEXT[j], x, y);
       this.words.set(j, c);
     }
-
-    // Panel background: deep navy with converging lanes, like the reference.
-    const { top, width, height } = this.layout;
-    this.bg = canvas(width * dpr, height * dpr);
-    const g = this.bg.getContext('2d')!;
-    g.scale(dpr, dpr);
-    const grad = g.createLinearGradient(0, 0, 0, height);
-    grad.addColorStop(0, '#0b0f30');
-    grad.addColorStop(0.5, '#080a22');
-    grad.addColorStop(1, '#05061a');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, width, height);
-    g.lineWidth = 1;
-    // With two hands each half gets its own set of lanes, tinted like its notes.
-    const duo = this.layout.hands === 2;
-    const half = width / 2;
-    for (const side of duo ? [0, 1] : [0]) {
-      const w = duo ? half : width;
-      const vx = side * half + w / 2;
-      g.save();
-      g.beginPath();
-      g.rect(side * half, 0, w, height);
-      g.clip();
-      if (duo) {
-        const tint = g.createLinearGradient(side * width, 0, half, 0);
-        tint.addColorStop(0, `${this.sideHue(side)}26`);
-        tint.addColorStop(1, `${this.sideHue(side)}08`);
-        g.fillStyle = tint;
-        g.fillRect(side * half, 0, w, height);
-      }
-      for (let i = -6; i <= 6; i++) {
-        const line = g.createLinearGradient(0, 0, 0, height);
-        line.addColorStop(0, 'rgba(120,140,255,.02)');
-        line.addColorStop(1, 'rgba(120,140,255,.13)');
-        g.strokeStyle = line;
-        g.beginPath();
-        g.moveTo(vx + i * w * 0.075, 0);
-        g.lineTo(vx + i * w * 0.17, height);
-        g.stroke();
-      }
-      g.restore();
-    }
-    for (let i = 1; i < 8; i++) {
-      const y = height * (i / 8) ** 1.35;
-      g.strokeStyle = `rgba(120,140,255,${0.025 + i * 0.01})`;
-      g.beginPath();
-      g.moveTo(0, y);
-      g.lineTo(width, y);
-      g.stroke();
-    }
-    void top;
-  }
-
-  /** Colour of the notes on the left (0) or right (1) of the screen, with two hands. */
-  private sideHue(side: number) {
-    return handAt(this.layout, side * this.layout.width) ? HUES.pink : HUES.cyan;
   }
 
   /** Soft round glow in any colour, cached. */
@@ -298,8 +230,8 @@ export class Playfield {
     const r = this.layout.noteR;
     this.add({ k: 'ring', x, y, life: 0.42, hue, size: r, power });
     if (j === 'perfect') this.add({ k: 'ring', x, y, life: 0.58, hue: '#ffffff', size: r * 1.35, power: 0.45 });
-    this.add({ k: 'flash', x, y, life: 0.2, hue, size: r * (1.7 + power), power: this.calm ? 0.35 : power });
-    const n = Math.round((this.calm ? 6 : 16) * power) + 2;
+    // Few sparks: the blow itself is right here to see.
+    const n = Math.round((this.calm ? 3 : 7) * power) + 2;
     const base = l.n.type === 'flick' && l.n.dir !== undefined ? (this.layout.mirror ? Math.PI - l.n.dir : l.n.dir) : null;
     for (let i = 0; i < n; i++) {
       const a = base !== null && i % 3 ? base + (Math.random() - 0.5) * 0.9 : Math.random() * TAU;
@@ -377,13 +309,8 @@ export class Playfield {
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, this.w, this.hgt);
     if (game) {
-      g.drawImage(this.bg, 0, L.top, L.width, L.height);
-      this.panel(beat);
       if (L.hands === 2) this.middle(dt);
       g.save();
-      g.beginPath();
-      g.rect(0, L.top, L.width, L.height);
-      g.clip();
       if (this.shake > 0.01) {
         g.translate(Math.sin(this.time * 70) * this.shake * 5, 0);
         this.shake *= Math.exp(-dt * 11);
@@ -397,40 +324,15 @@ export class Playfield {
     g.globalCompositeOperation = 'source-over';
   }
 
-  private panel(beat: number) {
-    const { g, layout: L } = this;
-    const ph = 1 - (beat - Math.floor(beat));
-    const pulse = this.calm ? 0.35 : ph * ph;
-    g.globalCompositeOperation = 'lighter';
-    // Pulse rising from the bottom edge.
-    const gr = g.createLinearGradient(0, L.top + L.height, 0, L.top + L.height * 0.45);
-    gr.addColorStop(0, this.colors[0]);
-    gr.addColorStop(1, 'rgba(0,0,0,0)');
-    g.globalAlpha = 0.05 + 0.08 * pulse;
-    g.fillStyle = gr;
-    g.fillRect(0, L.top, L.width, L.height);
-    // Glowing divider.
-    const d = g.createLinearGradient(0, 0, L.width, 0);
-    if (this.fever > 0.5) RAINBOW.forEach((c, i) => d.addColorStop(i / 6, c));
-    else {
-      d.addColorStop(0, this.colors[0]);
-      d.addColorStop(1, this.colors[1]);
-    }
-    g.fillStyle = d;
-    g.globalAlpha = 0.2 + 0.2 * pulse;
-    g.fillRect(0, L.top - 3, L.width, 7);
-    g.globalAlpha = 0.95;
-    g.fillRect(0, L.top - 0.75, L.width, 1.5);
-    g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
-  }
-
   /** The line neither thumb should cross. */
   private middle(dt: number) {
     const { g, layout: L } = this;
     const x = L.width / 2;
-    g.fillStyle = '#c9d2ff';
-    g.globalAlpha = 0.3;
+    const line = g.createLinearGradient(0, L.top, 0, L.top + L.height * 0.2);
+    line.addColorStop(0, '#c9d2ff00');
+    line.addColorStop(1, '#c9d2ff');
+    g.fillStyle = line;
+    g.globalAlpha = 0.4;
     g.fillRect(x - 0.75, L.top, 1.5, L.height);
     if (this.crossed > 0.01) {
       const w = 3 + 9 * this.crossed;
@@ -517,19 +419,16 @@ export class Playfield {
     g.lineJoin = 'round';
     g.setLineDash([Math.max(0.01, len * 1.05 * grow), 9999]);
     g.strokeStyle = stroke;
-    g.globalAlpha = alpha * 0.2;
-    g.lineWidth = R * 2.05;
-    g.stroke(path);
-    g.globalAlpha = alpha * 0.95;
-    g.lineWidth = R * 1.42;
+    g.globalAlpha = alpha * (l.holding ? 0.4 : 0.26);
+    g.lineWidth = R * 1.3;
     g.stroke(path);
     g.strokeStyle = '#0c1036';
-    g.globalAlpha = alpha * (l.holding ? 0.45 : 0.72);
-    g.lineWidth = R * 1.2;
+    g.globalAlpha = alpha * 0.4;
+    g.lineWidth = R * 0.62;
     g.stroke(path);
     g.strokeStyle = stroke;
-    g.globalAlpha = alpha * (l.holding ? 0.75 : 0.34);
-    g.lineWidth = R * 0.9;
+    g.globalAlpha = alpha * (l.holding ? 0.95 : 0.7);
+    g.lineWidth = R * 0.36;
     g.stroke(path);
     if (grow >= 1) {
       g.setLineDash([1, 12]);
@@ -557,15 +456,13 @@ export class Playfield {
     const R = this.layout.noteR;
     const hue = l.touched ? this.hueOf(l) : HUES.grey;
     g.globalCompositeOperation = 'lighter';
-    this.blob(x, y, R * (l.holding ? 2.5 : 1.5), hue, l.holding ? 0.9 : 0.5);
+    this.blob(x, y, R * (l.holding ? 2 : 1.4), hue, l.holding ? 0.4 : 0.25);
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
-    g.fillStyle = '#fff';
-    g.beginPath();
-    g.arc(x, y, R * 0.5, 0, TAU);
-    g.fill();
     g.strokeStyle = hue;
-    g.lineWidth = 4;
+    g.lineWidth = 5;
+    g.beginPath();
+    g.arc(x, y, R * 0.92, 0, TAU);
     g.stroke();
     g.globalAlpha = l.holding ? 0.95 : 0.4;
     g.strokeStyle = l.holding ? '#fff' : hue;
@@ -610,6 +507,10 @@ export class Playfield {
       g.font = `italic 800 ${Math.round(R * 0.95 * scale)}px Kanit, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
+      g.lineJoin = 'round';
+      g.lineWidth = R * 0.2;
+      g.strokeStyle = '#0a0d2acc';
+      g.strokeText(String(n.num), x - R * 0.04, y + R * 0.06);
       g.fillText(String(n.num), x - R * 0.04, y + R * 0.06);
     }
     if (l.state === 'idle' && dist > -0.15) {
@@ -728,9 +629,6 @@ export class Playfield {
           g.beginPath();
           g.arc(p.x, p.y, p.size * (1 + easeOut(u) * 1.5), 0, TAU);
           g.stroke();
-          break;
-        case 'flash':
-          this.blob(p.x, p.y, p.size * (0.8 + u * 0.7), p.hue, (1 - u) * (p.power ?? 1));
           break;
         case 'orb':
           for (let k = 0; k < 7; k++) {

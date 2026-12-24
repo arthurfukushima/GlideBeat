@@ -3,7 +3,8 @@
 import type { Chart, SongFile } from '../charts/types.ts';
 import { audio } from '../core/audio.ts';
 import { save } from '../core/store.ts';
-import { Brawl, Sides } from '../fight/brawl.ts';
+import { Brawl } from '../fight/brawl.ts';
+import { Floor } from '../fight/floor.ts';
 import type { SongDef } from '../songs/index.ts';
 import type { Stage } from '../stage/stage.ts';
 import type { Hud } from '../ui/hud.ts';
@@ -14,17 +15,17 @@ import type { Playfield } from './playfield.ts';
 
 const LEAD_IN = 2.4;
 const TIPS: [number, number, string, string][] = [
-  [0, 16, 'Tap on the beat', 'Touch each circle as its ring closes to knock an enemy out.'],
-  [17, 28, 'Follow the ribbon', 'Press the circle, then keep your thumb on the ball for a flurry.'],
-  [29, 40, 'Flick the gold ones', 'Press, then swipe the way the arrow points for a heavy kick.'],
+  [0, 16, 'Tap on the beat', 'Touch each enemy as its ring closes to knock it out.'],
+  [17, 28, 'Drag them along', 'Press the enemy, then keep your thumb on it to the end of the ribbon.'],
+  [29, 40, 'Throw the gold ones', 'Press, then swipe the way the arrow points.'],
   [41, 64, 'Put it together', 'Every note you miss is a hit you take.'],
 ];
 const DUO_TIPS: typeof TIPS = [
-  [0, 15, 'A thumb for each side', 'Left thumb plays the left half, right thumb the right half.'],
-  [16, 21, 'Both at once', 'Tap linked circles together.'],
-  [22, 32, 'Follow the ribbon', 'Keep your thumb on the ball, on its own side of the line.'],
-  [33, 41, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
-  [42, 53, 'One holds, one taps', 'Keep the ribbon while the other thumb taps.'],
+  [0, 15, 'A thumb for each side', 'Left thumb fights the left half, right thumb the right half.'],
+  [16, 21, 'Both at once', 'Tap linked enemies together.'],
+  [22, 32, 'Drag them along', 'Keep your thumb on the enemy, on its own side of the line.'],
+  [33, 41, 'Throw the gold ones', 'Press, then swipe the way the arrow points.'],
+  [42, 53, 'One holds, one taps', 'Keep hold of one enemy while the other thumb taps.'],
   [54, 64, 'Put it together', 'Every note you miss is a hit you take.'],
 ];
 
@@ -73,7 +74,7 @@ export class Session {
     this.hooks = o.hooks;
     this.spb = 60 / o.song.bpm;
     this.logic = new GameLogic(o.chart, o.field.layout, (e) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial });
-    this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Sides(this.logic.notes, o.field.layout.mirror));
+    this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic));
     this.from = o.from ?? 0;
     if (this.from) this.logic.skipTo(this.from + 0.5);
     const { bot } = o;

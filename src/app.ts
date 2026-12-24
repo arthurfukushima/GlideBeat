@@ -98,10 +98,9 @@ export class App {
 
   private sizeStage() {
     const r = this.frameEl.getBoundingClientRect();
-    const h = this.shot === 'play' ? this.field.layout.top + 2 : r.height;
     this.stageEl.style.width = `${r.width}px`;
-    this.stageEl.style.height = `${h}px`;
-    this.stage.resize(r.width, h);
+    this.stageEl.style.height = `${r.height}px`;
+    this.stage.resize(r.width, r.height);
   }
 
   private setShot(shot: Shot) {
@@ -111,7 +110,6 @@ export class App {
     this.shade.classList.toggle('on', shot === 'select' || shot === 'results');
     if (!swap) return;
     this.stageEl.classList.add('swap');
-    this.sizeStage();
     requestAnimationFrame(() => requestAnimationFrame(() => this.stageEl.classList.remove('swap')));
   }
 
