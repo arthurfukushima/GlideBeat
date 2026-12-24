@@ -26,7 +26,7 @@ Flow Music is included in Google AI Pro. You make and choose the songs there; th
    npm run import-song -- gold-shoes --bpm 114
    ```
 
-   It measures the exact tempo, refuses takes that drift, and prints the lines to paste into the song file. Useful options: `--from-bar 8` starts later in the recording, `--bars 44` sets the length, and `--downbeat 1` moves the bar lines by one beat if they are wrong.
+   It measures the exact tempo, refuses takes that drift, and prints the lines to paste into the song file. Useful options: `--from-bar 8` starts later in the recording, `--bars 44` sets the length, and `--downbeat 1` moves the bar lines by one beat if they are wrong. If the beats split into three (shuffle, shanty), it prints `triplet: true`; keep that line in the song file.
 7. Copy the example at the end into `src/songs/`, add the song to the **end** of the list in `src/songs/index.ts`, add a cover in `src/ui/icons.ts`, and run `npm run songs -- gold-shoes`.
 
 The game credits these songs as AI-generated in Settings. Google's terms do not allow presenting them as made by a person.

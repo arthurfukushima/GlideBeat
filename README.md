@@ -56,12 +56,16 @@ Pick **2 hands** above the difficulty. The play area grows to 60% of the screen 
 | Gold Shoes | Funk / disco, sung | 114 |
 | Last Bell | Pop-punk, sung | 160 |
 | Corner Store Moon | Hip-hop / R&B, rap and sung | 92 |
+| Checkerboard Sunday | Ska-punk, sung | 148 |
+| Raise the Roof Off | Gospel / soul, sung | 124 |
+| Lanterns on the Harbor | Sea shanty, sung | 132 |
+| Copy My Move | Dance-pop / hip-hop, sung | 128 |
 
-Gold Shoes, Last Bell and Corner Store Moon were AI-generated with Google Flow Music. All other songs are synthesised by the code in `src/music`.
+The songs marked "sung" were AI-generated with Google Flow Music. All other songs are synthesised by the code in `src/music`.
 
 ### Add a recorded song
 
-Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo.
+Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo. Shuffles and shanties, whose beats split into three, work too.
 
 The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `dance` list in that file sets which move the dancer does on which beat. Run `npm run songs -- menu` to render it again after a change.
 

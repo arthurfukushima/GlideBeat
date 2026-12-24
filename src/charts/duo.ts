@@ -6,7 +6,7 @@
 import { rng } from '../music/dsp.ts';
 import type { Cue } from '../music/score.ts';
 import type { SongDef } from '../songs/types.ts';
-import { aimFlicks, choreograph, curve, dist, hash, hiddenCost, mergeCues, pathLength, type Pt, r3, sectionAt, selectRhythm, type Style } from './generate.ts';
+import { aimFlicks, choreograph, curve, dist, hash, hiddenCost, mergeCues, pathLength, type Pt, r3, sectionAt, selectRhythm, slideSnap, type Style } from './generate.ts';
 import { type Chart, type ChartNote, type Difficulty, DUO_RULES, type DuoRules, PAD } from './types.ts';
 
 interface DuoStyle extends Style {
@@ -127,7 +127,7 @@ export function generateDuoChart(song: SongDef, songCues: Cue[], difficulty: Dif
     const hands: Hand[] = pair ? [0, 1] : [lead];
 
     // --- what
-    const snap = (difficulty === 'hard' ? 0.25 : 0.5) * spb;
+    const snap = slideSnap(song, difficulty) * spb;
     let slideDur = 0;
     if (rules.during === 'nothing') {
       // The ribbon covers the moments under it and ends on one of them, or before the next.
