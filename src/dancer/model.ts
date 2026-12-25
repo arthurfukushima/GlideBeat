@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import url from './dancer.glb?url';
 import { Face } from './face.ts';
-import { type Dye, faceMaterial, HAIR_TONES, type HairTone, newDye, newHairDye, outline, toon, type ToonOptions } from './materials.ts';
+import { type Dye, faceMaterial, HAIR_TONES, type HairTone, look, newDye, newHairDye, outline, toon, type ToonOptions } from './materials.ts';
 import { type Print, printTexture } from './print.ts';
 import { defaultOutfit, type HairColour, hairOf, type Outfit, pieces, shown, SLOTS } from './wardrobe.ts';
 
@@ -229,6 +229,7 @@ export class DancerModel {
       dye.uDark.value.set(colour.dark);
       dye.uLine.value.set(colour.line);
       dye.uAccent.value.set(colour.accent ?? colour.main);
+      dye.uInk.value.set(colour.ink ?? look.uInk.value);
     }
   }
 

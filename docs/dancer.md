@@ -312,7 +312,7 @@ Every tool starts its own server and browser (Microsoft Edge, or `BROWSER_CHANNE
 | `compare.ts <folder> hair [bob] [--widths]` | How well does the outline match the sheet? Also writes sheet, model and difference next to each other |
 | `shots.ts out.png "<page>"` or `--close 4 "hair=bob\|90"` | What does it look like, whole or close up? |
 | `swing.ts` | How does the hair move? |
-| `same.ts <commit> <folder> "turnaround"` | Did I change something I didn't mean to? |
+| `same.ts <commit> <folder> "turnaround"` | Did I change something I didn't mean to? Not with `?dance` alone: that page runs live and differs from itself by 9%. `?dance=spinR` stands still |
 | `grid.ts`, `fit.ts` | Where is something on the sheet? |
 
 Test pages, with the dev server running, all under `/dev-poses.html`:

@@ -18,8 +18,8 @@ export const look = {
 };
 
 /** The colours of a piece players can dye, shared by all its materials. */
-export interface Dye { uMain: { value: THREE.Color }; uDark: { value: THREE.Color }; uLine: { value: THREE.Color }; uAccent: { value: THREE.Color } }
-export const newDye = (): Dye => ({ uMain: { value: new THREE.Color() }, uDark: { value: new THREE.Color() }, uLine: { value: new THREE.Color() }, uAccent: { value: new THREE.Color() } });
+export type Dye = Record<'uMain' | 'uDark' | 'uLine' | 'uAccent' | 'uInk', { value: THREE.Color }>;
+export const newDye = (): Dye => ({ uMain: { value: new THREE.Color() }, uDark: { value: new THREE.Color() }, uLine: { value: new THREE.Color() }, uAccent: { value: new THREE.Color() }, uInk: { value: look.uInk.value.clone() } });
 /** The tones of her hair, shared by everything that has its colour. */
 export const HAIR_TONES = {
   main: 'uMain', end: 'uEnd', low: 'uLow', under: 'uUnder', dark: 'uDark', line: 'uLine', faint: 'uFaint', shine: 'uShine', ink: 'uInk',
@@ -202,7 +202,7 @@ export interface ToonOptions {
   print?: THREE.Texture;
   /** All of it has the dye's fourth colour. */
   accent?: boolean;
-  /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress. */
+  /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress, or in the ink its colour brings along. */
   brown?: boolean;
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
@@ -247,7 +247,7 @@ const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && '
  *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well. */
 export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside)) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(isHair(inside) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
+  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
   vertexShader: /* glsl */ `
     ${SKIN}
     attribute vec4 color;

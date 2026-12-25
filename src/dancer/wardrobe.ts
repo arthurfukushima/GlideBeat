@@ -1,8 +1,9 @@
 // What the dancer can wear. Plain data: art/dancer builds the shapes, this file says which meshes belong to which piece.
 // Saved games store the ids, so don't rename them.
 
-/** Three flat tones, as on the model sheet, and for some pieces a fourth: the flowers of a dress, the soles of sandals. */
-export interface Colour { id: string; name: string; main: string; dark: string; line: string; accent?: string }
+/** Three flat tones, as on the model sheet, and for some pieces a fourth: the flowers of a dress, the soles of sandals.
+ *  `ink`: contour of a dark dress, on which her brown one would hardly show. */
+export interface Colour { id: string; name: string; main: string; dark: string; line: string; accent?: string; ink?: string }
 export interface Piece {
   id: string;
   name: string;
@@ -25,7 +26,7 @@ function colour(id: string, name: string, main: string, dark?: string, line?: st
   const light = (parseInt(main.slice(1, 3), 16) * 0.3 + parseInt(main.slice(3, 5), 16) * 0.59 + parseInt(main.slice(5, 7), 16) * 0.11) / 255;
   return { id, name, main, dark: dark ?? tone(main, 0.7 + 0.16 * light), line: line ?? tone(main, 0.42 + 0.22 * light) };
 }
-const flowers = (accent: string, c: Colour): Colour => ({ ...c, accent });
+const flowers = (accent: string, c: Colour, ink?: string): Colour => ({ ...c, accent, ...(ink && { ink }) });
 /** The soles of sandals are a little darker than their straps. */
 const sandal = (...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), accent: tone(c[2], 0.87) });
 
@@ -62,8 +63,9 @@ export const WARDROBE = {
         flowers('#ae9adb', colour('lavender', 'Lavender', '#ddd3f2')),
         flowers('#f0a47a', colour('peach', 'Peach', '#fcd8c0')),
         flowers('#f6b1a2', colour('red', 'Red', '#d2524d')),
-        flowers('#93a9dc', colour('navy', 'Navy', '#3d4b77')),
-        flowers('#c8a9a4', colour('black', 'Black', '#45424c')),
+        // Dark cloth needs more room between its tones than the rule gives it, or bow and folds are lost from afar.
+        flowers('#a3b7e6', colour('navy', 'Navy', '#495a90', '#2f3b66', '#1c2446'), '#12131f'),
+        flowers('#d0b1ac', colour('black', 'Black', '#54505c', '#36333d', '#1d1b22'), '#0f0d12'),
       ],
     },
   ],
