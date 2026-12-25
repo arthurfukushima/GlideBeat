@@ -30,21 +30,12 @@ export const newHairDye = () => Object.fromEntries(Object.values(HAIR_TONES).map
 /** Contour of the clothes, darker than hers. */
 const CLOTH_INK = new THREE.Color('#2b1a16');
 
-/** Under a skirt the top of a lifted leg is this much thinner, in metres, growing between two heights at rest: folded against her belly it leaves no room for cloth.
- *  `behind`: when a leg is too fast for the cloth, it goes through it for a few pictures. Until the cloth has caught up, the leg is drawn as if it were this much further
- *  from the camera, which hides that. `x`: how far beside the middle of her the bone of a leg is. */
-export const TUCK = { by: 0.013, behind: 0.08, from: 0.587, to: 0.688, x: 0.082 };
+/** Height as modelled from which on up a dress always covers her. */
+export const COVERED = 0.8;
 
 const SKIN = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
-  #ifdef TUCKED
-    uniform vec2 uTuck;
-    float behind(vec4 w) {
-      vec4 far = projectionMatrix * (viewMatrix * w - vec4(0.0, 0.0, uTuck.y, 0.0));
-      return far.z / far.w;
-    }
-  #endif
   /** swung: 0 where the bones hang as modelled, 1 from about 45 degrees away. */
   void place(out vec3 at, out vec3 n, out float swung) {
     vec3 transformed = position;
@@ -60,10 +51,6 @@ const SKIN = /* glsl */ `
     at = transformed;
     n = objectNormal;
     swung = smoothstep(0.08, 0.3, 1.0 - skinMatrix[1][1]);
-    #ifdef TUCKED
-      vec3 inward = vec3(sign(position.x) * ${TUCK.x} - position.x, 0.0, -position.z);
-      at += normalize(mat3(skinMatrix) * inward) * uTuck.x * swung * smoothstep(${TUCK.from}, ${TUCK.to}, position.y);
-    #endif
   }
   void place(out vec3 at, out vec3 n) {
     float swung;
@@ -88,16 +75,10 @@ const VERT = /* glsl */ `
   #ifdef SPREADS
     uniform vec2 uArms;
   #endif
-  #ifdef TUCKED
-    varying float vUnder;
-  #endif
   void main() {
     vec3 at, n;
     place(at, n);
     vTint = color;
-    #ifdef TUCKED
-      vUnder = step(0.0001, uTuck.x) * smoothstep(${TUCK.from}, ${TUCK.to}, position.y);
-    #endif
     #ifdef SPREADS
       // Ink that isn't part of the print is the crease behind an arm that hangs. It goes when the arm does.
       at -= n * 0.03 * color.b * (position.x < 0.0 ? uArms.x : uArms.y);
@@ -116,9 +97,6 @@ const VERT = /* glsl */ `
     vP = w.xyz;
     vN = mat3(modelMatrix) * n;
     gl_Position = projectionMatrix * viewMatrix * w;
-    #ifdef TUCKED
-      if (uTuck.y > 0.0) gl_Position.z = behind(w) * gl_Position.w;
-    #endif
   }`;
 
 const FRAG = /* glsl */ `
@@ -135,13 +113,8 @@ const FRAG = /* glsl */ `
     uniform float uSkirt;
     varying vec3 vRest;
   #endif
-  #ifdef SKIRT
-  #endif
   #ifdef HAIR
     uniform vec3 uMain, uEnd, uLow, uUnder, uDark, uLine, uFaint, uShine, uInk;
-  #endif
-  #ifdef TUCKED
-    varying float vUnder;
   #endif
   varying vec3 vN;
   varying vec3 vP;
@@ -152,9 +125,9 @@ const FRAG = /* glsl */ `
     vec3 V = normalize(cameraPosition - vP);
     // Drawn shapes seen edge-on would only leave ragged bits.
     if (uFlat > 0.5 && uReflect < 0.5 && abs(dot(N, V)) < 0.25) discard;
-    #ifdef TUCKED
-      // They are drawn a little nearer than they are, so under a skirt they would come through it.
-      if (uFlat > 0.5 && vUnder > 0.5) discard;
+    #ifdef SKIRT
+      // Under a dress nobody sees the top of her shorts, and folded over they would come through it. So would lines, which are drawn a little nearer than they are.
+      if (uSkirt > 0.5 && vRest.y > (uFlat > 0.5 ? 0.64 : ${COVERED.toFixed(3)})) discard;
     #endif
     // Lit from beside the camera, as every view on the sheet is, in two flat tones.
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), V));
@@ -170,10 +143,9 @@ const FRAG = /* glsl */ `
     #endif
     float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, light));
     #ifdef SKIRT
-      // Her legs are in its shadow down to the knees, a little further behind. It goes by where they are at rest, so it keeps its edge as they bend,
-      // and draws back with the skirt from a knee above her hips.
+      // Her legs are in its shadow down to the knees, a little further behind. It goes by where they are at rest, so it keeps its edge as they bend.
       float end = 0.4345 + 0.12 * vRest.z, soft = fwidth(vRest.y);
-      lit *= 1.0 - uSkirt * smoothstep(end - soft, end + soft, vRest.y);
+      lit *= 1.0 - (1.0 - uFlat) * uSkirt * smoothstep(end - soft, end + soft, vRest.y);
     #endif
     #ifdef DYED
       // The colour channels say what a point is: a line, drawn shadow, contour, or none of these.
@@ -255,8 +227,6 @@ export interface ToonOptions {
   arms?: { value: THREE.Vector2 };
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
-  /** What a skirt covers: TUCK while she wears one. */
-  tuck?: { value: THREE.Vector2 };
   /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
   armpits?: { value: number };
   /** The same for hair. `soft`: its shadows are gradients, as on the first model sheet; `crisp`: with an edge, as on the hair sheet. */
@@ -273,12 +243,12 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }), ...(o.tuck && { TUCKED: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
       ...(o.print && { uPrint: { value: o.print } }),
-      ...(o.arms && { uArms: o.arms }), ...(o.tuck && { uTuck: o.tuck }),
+      ...(o.arms && { uArms: o.arms }),
       ...((o.skirt ?? o.armpits) && { uSkirt: o.skirt ?? o.armpits }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
@@ -297,12 +267,11 @@ const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && '
  *  the colour `inside`, or a dye's shadow. Hair brings its own ink. The rounder and thinner a shape, the further round its contour reaches.
  *  `cloth`: drawn in the darker ink of the clothes.
  *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well.
- *  `tuck`: as in ToonOptions.
  *  `skirt`: cloth whose colour says so (LINED in build.py) has an inner side of its own. Pulled askew, the contour would come out in front of it. */
-export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside), skirt = false, tuck?: { value: THREE.Vector2 }) => new THREE.ShaderMaterial({
+export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside), skirt = false) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  defines: { ...(skirt && { SPREADS: '' }), ...(tuck && { TUCKED: '' }) },
-  uniforms: { ...look, ...(tuck && { uTuck: tuck }), ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 }, uSkirt: { value: skirt ? 1 : 0 } },
+  defines: skirt ? { SPREADS: '' } : {},
+  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 }, uSkirt: { value: skirt ? 1 : 0 } },
   vertexShader: /* glsl */ `
     ${SKIN}
     attribute vec4 color;
@@ -328,9 +297,6 @@ export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from:
       vSwung *= uHair;
       vP = w.xyz;
       gl_Position = projectionMatrix * viewMatrix * w;
-      #ifdef TUCKED
-        if (uTuck.y > 0.0) gl_Position.z = behind(w) * gl_Position.w;
-      #endif
     }`,
   fragmentShader: /* glsl */ `
     uniform vec3 uInk, uInside, uKey;

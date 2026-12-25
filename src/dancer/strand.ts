@@ -62,6 +62,8 @@ export interface StrandOptions {
   swing?: number;
   /** How much longer it gets when it is thrown, as a share of its length. */
   stretch?: number;
+  /** The longest it moves on for one picture, in seconds, if that isn't 1/30. On a slow computer less makes it lazy. */
+  longest?: number;
   /** Lowest place above the floor, if that isn't 3 cm. */
   floor?: number;
 }
@@ -122,7 +124,7 @@ export class Strand {
       pts.forEach((p, i) => { p.copy(goal[i]); old[i].copy(p); });
       return;
     }
-    const floor = o.floor ?? 0.03, time = Math.min(dt, 1 / 30);
+    const floor = o.floor ?? 0.03, time = Math.min(dt, o.longest ?? 1 / 30);
     const n = Math.max(1, Math.round(time / RATE));
     const h = time / n;
     const keep = Math.exp(-o.drag * h);

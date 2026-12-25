@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import url from './dancer.glb?url';
 import { Face } from './face.ts';
-import { type Dye, faceMaterial, HAIR_TONES, type HairTone, look, newDye, newHairDye, outline, toon, type ToonOptions, TUCK } from './materials.ts';
+import { type Dye, faceMaterial, HAIR_TONES, type HairTone, look, newDye, newHairDye, outline, toon, type ToonOptions } from './materials.ts';
 import { type Print, printTexture } from './print.ts';
 import { SKIRTS } from './skirt.ts';
 import { defaultOutfit, type HairColour, hairOf, type Outfit, pieces, shown, SLOTS } from './wardrobe.ts';
@@ -98,7 +98,7 @@ function inked(geo: THREE.BufferGeometry) {
 
 /** What a mesh is drawn with. */
 interface Paint { body: THREE.Material; mirrored: THREE.Material; contour?: THREE.Material }
-const paint = (o: Look): Paint => ({ body: toon(o), mirrored: toon(o, true), contour: o.inside && outline(o.inside[0], o.inside[1], o.inside[2], o.inside[3], o.inside[4], o.tuck) });
+const paint = (o: Look): Paint => ({ body: toon(o), mirrored: toon(o, true), contour: o.inside && outline(o.inside[0], o.inside[1], o.inside[2], o.inside[3], o.inside[4]) });
 
 const v = new THREE.Vector3(), w = new THREE.Vector3();
 const MIRROR = new THREE.Matrix4().makeScale(1, -1, 1);
@@ -117,8 +117,6 @@ export class DancerModel {
   private readonly dyes = new Map<string, Dye>();
   /** 1 while she wears a skirt (materials.ts). */
   private readonly skirt = { value: 0 };
-  /** How much thinner that makes her legs, and how much further from the camera they count as (TUCK). */
-  private readonly tuck = { value: new THREE.Vector2() };
   private readonly arms = { value: new THREE.Vector2() };
   /** What belongs to the hairstyle she has now, and goes with it. */
   private hair?: ReturnType<DancerModel['attach']>;
@@ -140,11 +138,10 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const legs = { skirt: this.skirt, tuck: this.tuck };
-    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, ...legs }, shorts: { ...CREAM, ...legs }, lines_bottom: { ...LINES, tuck: this.tuck } };
-    for (const slot of SLOTS) for (const { id, meshes, trousers } of pieces(slot)) {
+    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt } };
+    for (const slot of SLOTS) for (const { id, meshes } of pieces(slot)) {
       const dye = this.dyes.get(id);
-      if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, tuck: trousers ? this.tuck : undefined, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
+      if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
     }
     return looks;
   }
@@ -231,7 +228,6 @@ export class DancerModel {
     for (const name of meshes) if (!this.parts.has(name)) throw new Error(`mesh "${name}" has not been loaded`);
     for (const slot of SLOTS) for (const p of pieces(slot)) for (const name of p.meshes) for (const o of this.parts.get(name) ?? []) o.visible = meshes.has(name);
     this.skirt.value = now.some(({ piece }) => piece.skirt) ? 1 : 0;
-    this.tuck.value.set(this.skirt.value * TUCK.by, 0);
     for (const { piece, colour } of now) {
       const dye = this.dyes.get(piece.id);
       if (!colour || !dye) continue;
@@ -243,9 +239,8 @@ export class DancerModel {
     }
   }
 
-  /** What a dress has to know once she is in her pose: how far her arms are from hanging, and how late the skirt is. */
-  dressed(late: number) {
-    this.tuck.value.y = this.skirt.value * TUCK.behind * late;
+  /** What a dress has to know once she is in her pose: how far her arms are from hanging. */
+  dressed() {
     this.arms.value.set(...(['L', 'R'].map((side) => {
       const [arm, fore] = [`arm${side}`, `fore${side}`], hangs = v.subVectors(this.rest.get(fore)!, this.rest.get(arm)!).normalize().applyQuaternion(this.bone('chest').quaternion);
       return THREE.MathUtils.smoothstep(1 - hangs.dot(w.subVectors(this.bone(fore).position, this.bone(arm).position).normalize()), 0.005, 0.02);

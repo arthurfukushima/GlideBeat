@@ -301,8 +301,9 @@ export class Dancer {
     this.poseName = name;
     copyBody(this.from, this.cur);
     this.blendT = t;
-    this.blendDur = dur;
-    this.snap = snap;
+    const { slow } = this.pose;
+    this.blendDur = Math.max(dur, slow ?? 0);
+    this.snap = slow ? Math.min(snap, 0.6) : snap;
     this.strength = strength;
   }
 
@@ -451,7 +452,7 @@ export class Dancer {
     const sway = Math.sin(beat * Math.PI) * 0.012 * (0.5 + energy);
 
     // Feet.
-    const kf = smooth(clamp01(x * 1.15));
+    const kf = pose.slow ? kc : smooth(clamp01(x * 1.15));
     for (const i of [0, 1] as const) {
       const a = from.foot[i];
       const b = i ? pose.fr : pose.fl;
@@ -460,7 +461,7 @@ export class Dancer {
       o.x = mix(a.x, b.x, kf); o.z = mix(a.z, b.z, kf);
       o.yaw = mix(a.yaw, b.yaw, kf); o.toe = mix(a.toe, b.toe, kf);
       o.up = mix(a.up, b.up, kf);
-      const lift = Math.sin(Math.PI * kf) * Math.min(0.08, dist * 0.35);
+      const lift = Math.sin(Math.PI * kf) * Math.min(0.08, dist * 0.35) * (pose.slow ? 0.3 : 1);
       this.placeFoot(i, o, lift, ankles[i]);
     }
 
@@ -545,7 +546,7 @@ export class Dancer {
     this.swingHair(dt, skull, headC, pivot, qc);
     if (this.cloth) {
       this.cloth.update(dt, this.trousers, group.matrixWorld);
-      model.dressed(this.cloth.late);
+      model.dressed();
     }
 
     // Face.

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Dancer } from '../../src/dancer/dancer.ts';
-import { TUCK } from '../../src/dancer/materials.ts';
+import { COVERED } from '../../src/dancer/materials.ts';
 import { type DancerFile, unpack } from '../../src/dancer/model.ts';
 import { defaultOutfit, hairOf, type Outfit, shown } from '../../src/dancer/wardrobe.ts';
 
@@ -37,9 +37,9 @@ export async function dressed(o: { hair?: string; dress?: string; under?: string
   return { d, outfit };
 }
 
-/** Where the points of a mesh are now, in the world: the same sum the graphics card does. `covered`: it is under a skirt (TUCK in materials.ts). */
-export function skinned(d: Dancer, geo: THREE.BufferGeometry, names: string[], out: Float32Array, covered = false) {
-  const { position, skinIndex, skinWeight } = geo.attributes, { smoothstep } = THREE.MathUtils, n = new THREE.Vector3(), own = new THREE.Vector3(), m = names.map((n) => {
+/** Where the points of a mesh are now, in the world: the same sum the graphics card does. */
+export function skinned(d: Dancer, geo: THREE.BufferGeometry, names: string[], out: Float32Array) {
+  const { position, skinIndex, skinWeight } = geo.attributes, m = names.map((n) => {
     const b = d.model.bone(n), at = d.model.rest.get(n)!;
     return new THREE.Matrix4().multiplyMatrices(b.matrixWorld, new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z)).elements;
   });
@@ -53,21 +53,6 @@ export function skinned(d: Dancer, geo: THREE.BufferGeometry, names: string[], o
       a += w * (e[0] * x + e[4] * y + e[8] * z + e[12]);
       b += w * (e[1] * x + e[5] * y + e[9] * z + e[13]);
       c += w * (e[2] * x + e[6] * y + e[10] * z + e[14]);
-    }
-    const tuck = covered ? TUCK.by * smoothstep(y, TUCK.from, TUCK.to) : 0;
-    if (tuck) {
-      n.set(0, 0, 0);
-      let up = 0;
-      own.set(Math.sign(x) * TUCK.x - x, 0, -z);
-      for (let k = 0; k < 4; k++) {
-        const w = skinWeight.getComponent(i, k), e = m[skinIndex.getComponent(i, k)];
-        up += w * e[5];
-        n.x += w * (e[0] * own.x + e[4] * own.y + e[8] * own.z);
-        n.y += w * (e[1] * own.x + e[5] * own.y + e[9] * own.z);
-        n.z += w * (e[2] * own.x + e[6] * own.y + e[10] * own.z);
-      }
-      n.setLength(tuck * smoothstep(1 - up, 0.08, 0.3));
-      a += n.x; b += n.y; c += n.z;
     }
     out[i * 3] = a; out[i * 3 + 1] = b; out[i * 3 + 2] = c;
   }
@@ -162,14 +147,12 @@ export interface Seen {
 /** Finds out whether a skirt covers what it should. It asks where points are: the way from the middle of a leg to its skin must not cross the cloth. */
 export class Watch {
   private readonly d: Dancer;
-  private readonly waist: number;
   private readonly cloth: { geo: THREE.BufferGeometry; names: string[]; pts: Float32Array; tris: number[]; low: number[]; ring: THREE.Vector3[]; edges: [number, number, number][] };
   private readonly body: { mesh: string; geo: THREE.BufferGeometry; names: string[]; pts: Float32Array; tests: { p: number[]; part: string; side: 'L' | 'R'; bone: 0 | 1 | 2 | 3; share: number }[] }[] = [];
 
   /** `waist`: height of the top of her hips when she stands. */
   constructor(d: Dancer, outfit: Outfit, waist: number) {
     this.d = d;
-    this.waist = waist;
     const now = shown(outfit), dress = now.find(({ piece }) => piece.skirt)!.piece;
     const find = (mesh: string) => (d.model.group.children as THREE.SkinnedMesh[]).find((m) => m.isSkinnedMesh && meshName(d, m) === mesh && !(m.material as THREE.Material).side)!;
     const geo = find(dress.id).geometry, at = geo.attributes.position;
@@ -201,7 +184,7 @@ export class Watch {
       const test = (p: number[]) => {
         const v = p.reduce((s, i) => s.add(new THREE.Vector3().fromBufferAttribute(position, i)), new THREE.Vector3()).divideScalar(p.length);
         const part = PARTS.find(([, r]) => r.test(strongest(p[0])))?.[0], side = v.x < 0 ? 'L' : 'R';
-        if (!part) return;
+        if (!part || (mesh === 'shorts' && v.y > COVERED)) return;
         const line = part === 'arm' || part === 'hand' ? [`arm${side}`, `fore${side}`, `hand${side}`, `middle${side}2`] : [`thigh${side}`, `shin${side}`, `foot${side}`];
         let best = Infinity, bone: 0 | 1 | 2 | 3 = 3, share = 0;
         // Around the hips there is no single leg: from the middle of the pelvis.
@@ -245,7 +228,7 @@ export class Watch {
     const worst = new Map<string, Found>(), v = new THREE.Vector3(), from = new THREE.Vector3();
     const add = (key: string, found: Found) => { if (found.depth > (worst.get(key)?.depth ?? 5e-4)) worst.set(key, found); };
     for (const { mesh, geo, names, pts: skin, tests } of this.body) {
-      skinned(d, geo, names, skin, !/^skin(_top)?$/.test(mesh));
+      skinned(d, geo, names, skin);
       for (const { p, part, side, bone, share } of tests) {
         v.set(0, 0, 0);
         for (const i of p) v.add(from.fromArray(skin, i * 3));
@@ -273,8 +256,7 @@ export class Watch {
       const eye = new THREE.Vector3(Math.sin(turn / 57.2958) * 5, 1, Math.cos(turn / 57.2958) * 5), index = shorts.geo.index!, [a, b, c] = CORNERS, n = new THREE.Vector3();
       let area = 0;
       for (let t = 0; t < index.count; t += 3) {
-        // Closed on top, where her body is.
-        if (shorts.geo.attributes.position.getY(index.getX(t)) > this.waist - 0.02) continue;
+        if ([0, 1, 2].every((k) => shorts.geo.attributes.position.getY(index.getX(t + k)) > COVERED)) continue;
         CORNERS.forEach((x, k) => x.fromArray(shorts.pts, index.getX(t + k) * 3));
         FLAT.set(a, b, c).getMidpoint(v);
         if (FLAT.getNormal(n).dot(from.subVectors(eye, v)) <= 0) continue;

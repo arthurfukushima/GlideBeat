@@ -17,12 +17,10 @@ const LAP = 0.5;
 const ROUNDS = 4;
 /** The furthest a link is lifted from hanging down, in radians. */
 const HIGHEST = 2;
-/** The furthest a leg or anything else throws cloth, in metres per second and seen from her hips. */
-const FASTEST = 7;
-/** Cloth that is held back by this much, in metres, is late, and this is how fast it catches up, per second. */
-const LAG = [0.05, 12];
+/** From which speed of her legs on they carry the cloth along, and from which on all the way, in metres per second and seen from her hips. */
+const CARRY = [2.5, 6];
 /** What a hand on her hip leaves for the skirt to sway, in metres. */
-const HAND = 0.006;
+const HAND = 0.014;
 /** Whatever is further from a chain than this can't touch it before the next picture, in metres. */
 const NEAR = 0.25;
 const smooth = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
@@ -36,8 +34,6 @@ interface Chain {
   lift: number[];
   /** Which way is out, at rest and now. */
   out: THREE.Vector3; now: THREE.Vector3;
-  /** Where its points were in the last frame, seen from its root. */
-  was: THREE.Vector3[];
   /** Links as modelled, and opened by turning. */
   drawn: THREE.Vector3[]; links: THREE.Vector3[];
   /** What is in its way, how deep in it each point was modelled, the middle of the link above it (half), and the cloth halfway to the next chain
@@ -52,8 +48,6 @@ const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
 export class Cloth {
   readonly skirt: Skirt;
   readonly chains: Chain[];
-  /** How much it lags behind something that is faster than cloth can be thrown, from 0 to 1. */
-  late = 0;
   private readonly hips: THREE.Bone;
   private readonly pelvis: { rod: Rod; at: THREE.Vector3; to: THREE.Vector3 }[];
   private readonly limbs: Limb[];
@@ -79,6 +73,8 @@ export class Cloth {
   private extra = 0;
   private heading = 0;
   private speed = 0;
+  /** How far turning opens it now, in radians. */
+  private open = 0;
   /** What is in the way, in plain numbers, because it is asked for thousands of times in each picture. For each rod: its start, the way to its end, one over the square of
    *  its length, its thickness there and how much more it has at its end. */
   private readonly rods: Float64Array;
@@ -113,7 +109,7 @@ export class Cloth {
       strand.guards = guards;
       const own = bones.map((name) => model.bone(name));
       for (const bone of own) bone.matrixAutoUpdate = false;
-      return { strand, bones: own, root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), out, now: out.clone(), was: shape.map(() => vec()), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
+      return { strand, bones: own, root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), out, now: out.clone(), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
     });
     this.ring = ring.map(({ shape }) => shape.map((p) => p.clone().sub(hips)));
     this.gaps = this.chains.map(({ strand }, j) => strand.pts.map((p, i) => p.distanceTo(this.next(j).strand.pts[i])));
@@ -189,7 +185,7 @@ export class Cloth {
       a.lerpVectors(shape[i - 1], shape[i], Math.max(0, (shape[i - 1].y - p.y) / (shape[i - 1].y - shape[i].y)));
       return Math.hypot(a.x, a.z);
     };
-    const far = Math.hypot(p.x, p.z), more = near * (THREE.MathUtils.lerp(wide(this.ring[j]), wide(this.ring[(j + 1) % n]), k - j) + this.skirt.over.arm + HAND + this.extra - far);
+    const far = Math.hypot(p.x, p.z), more = near * (THREE.MathUtils.lerp(wide(this.ring[j]), wide(this.ring[(j + 1) % n]), k - j) + this.skirt.over.arm + HAND + this.extra + Math.sin(this.open) * Math.max(0, top - p.y) - far);
     if (more <= 0) return false;
     p.setY(0).multiplyScalar(more / far).applyQuaternion(turn);
     return true;
@@ -244,11 +240,11 @@ export class Cloth {
     this.heading = heading;
     if (jumped) this.speed = 0;
     else if (dt > 0) this.speed += (Math.abs(by) / dt - this.speed) * (1 - Math.exp(-time * 14));
-    const x = (this.speed / skirt.flare[1]) ** 2, open = (skirt.flare[0] * x) / (1 + x);
+    const x = (this.speed / skirt.flare[1]) ** 2, open = this.open = (skirt.flare[0] * x) / (1 + x);
     b.copy(hips.position).applyMatrix4(group);
     qTurn.setFromAxisAngle(UP, by * skirt.follow);
     for (const { strand, root, place, out, links, drawn } of chains) {
-      if (by) for (const list of [strand.pts, strand.old]) for (const p of list) p.sub(b).applyQuaternion(qTurn).add(b);
+      if (by) for (const list of [strand.pts, strand.old, strand.goal]) for (const p of list) p.sub(b).applyQuaternion(qTurn).add(b);
       qBone.setFromAxisAngle(c.crossVectors(DOWN, out), open);
       links.forEach((l, i) => l.copy(drawn[i]).applyQuaternion(qBone));
       place.copy(root).applyQuaternion(hips.quaternion).add(hips.position).applyMatrix4(group);
@@ -258,13 +254,23 @@ export class Cloth {
       leg.to = Math.atan2(d.x, d.z);
       leg.up = smooth(Math.acos(Math.max(-1, Math.min(1, -d.y))) / 1.4);
     }
-    this.aim(qHips);
+    this.carry(qHips, by, jumped ? 0 : dt);
     for (const { strand, place } of chains) strand.move(place, dt, []);
     Strand.link(chains.map((l) => l.strand), skirt.linked, dt, true);
-    this.settle(jumped ? 30 : ROUNDS, jumped ? Infinity : FASTEST * dt, dt);
+    this.settle(jumped ? 30 : ROUNDS);
     for (const r of rods) { r.wasAt.copy(r.at); r.wasTo.copy(r.to); }
     this.started = true;
     this.pose(group);
+  }
+
+  /** Finds out where the cloth belongs now. Legs that are thrown up take it there: by itself it would come too late. `by`: how far she has turned, which doesn't count. */
+  private carry(toHips: THREE.Quaternion, by: number, dt: number) {
+    const { rod } = this.pelvis[0], way = (at: THREE.Vector3, was: THREE.Vector3) => a.subVectors(rod.wasAt, was).applyAxisAngle(UP, by).add(at).sub(rod.at).length();
+    const fast = Math.max(...this.limbs.map(({ rod: { to, wasTo }, leg }) => (leg ? way(to, wasTo) : 0))) / (dt || 1), share = dt ? smooth((fast - CARRY[0]) / (CARRY[1] - CARRY[0])) : 0;
+    const add = (by: number) => { if (share) for (const { strand: { pts, old, goal } } of this.chains) for (let i = 1; i < pts.length; i++) for (const p of [pts[i], old[i]]) p.addScaledVector(goal[i], by * share); };
+    add(-1);
+    this.aim(toHips);
+    add(1);
   }
 
   /** Where everything would come to rest: each link hangs, or is lifted outwards as far as what is under it needs, a leg, her hips or the floor.
@@ -368,7 +374,7 @@ export class Cloth {
   }
 
   /** Puts right what the strands can't see alone: their distance, and the cloth between them, which has to stay off her legs too. Nothing gains speed by it. */
-  private settle(rounds: number, most: number, dt: number) {
+  private settle(rounds: number) {
     const { chains, skirt } = this, last = chains[0].strand.pts.length - 1, n = chains.length;
     const before = chains.map(({ strand }) => strand.pts.map((p) => p.clone()));
     const clear = () => { for (const { strand: { pts } } of chains) for (let i = 1; i <= last; i++) pts[i].y = Math.max(skirt.floor, Math.min(this.top[i], pts[i].y)); };
@@ -419,18 +425,6 @@ export class Cloth {
       }
       clear();
     }
-    // What a leg meets within a single frame doesn't get out of its way at once.
-    let late = 0;
-    for (const { strand: { pts }, was } of chains) for (let i = 1; i <= last; i++) {
-      a.subVectors(pts[i], pts[0]).sub(was[i]);
-      const far = a.length();
-      if (far <= most) continue;
-      pts[i].addScaledVector(a, most / far - 1);
-      late = Math.max(late, far - most);
-    }
-    this.late = Math.max(this.late * Math.exp(-LAG[1] * dt), smooth(late / LAG[0]));
-    clear();
-    for (const { strand: { pts }, was } of chains) pts.forEach((p, i) => was[i].subVectors(p, pts[0]));
     chains.forEach(({ strand: { pts, old } }, j) => pts.forEach((p, i) => old[i].add(p).sub(before[j][i])));
   }
 
