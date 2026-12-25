@@ -8,19 +8,34 @@ export interface Rod { at: THREE.Vector3; to: THREE.Vector3; r: number; end: num
 /** What a rod is to one strand: the side of it on which the strand belongs, and how deep in it each point was modelled. */
 export interface Guard { rod: Rod; way: THREE.Vector3; room: number[] }
 
-const start = new THREE.Vector3(), axis = new THREE.Vector3();
 /** This far behind the middle of a rod a point still comes back to its side. Further away it is somewhere else. */
-const BACK = 0.03;
+export const BACK = 0.03;
 /** How far a point has to move along `way` to be on its side of a rod. `reach`: comes back from further behind, but not beyond the ends. */
 export function depth(p: THREE.Vector3, { at, to, r, end, wasAt, wasTo }: Rod, way: THREE.Vector3, now = 1, reach = BACK) {
-  start.lerpVectors(wasAt, at, now);
-  axis.lerpVectors(wasTo, to, now).sub(start);
-  const size = axis.lengthSq(), t = size ? Math.min(1, Math.max(0, axis.dot(step2.subVectors(p, start)) / size)) : 0;
-  step2.subVectors(p, start).addScaledVector(axis, -t);
-  const thick = r + (end - r) * t, along = step2.dot(way), beside = step2.lengthSq() - along * along;
+  let { x, y, z } = at, u = to.x, v = to.y, w = to.z;
+  if (now !== 1) {
+    x = wasAt.x + (x - wasAt.x) * now; y = wasAt.y + (y - wasAt.y) * now; z = wasAt.z + (z - wasAt.z) * now;
+    u = wasTo.x + (u - wasTo.x) * now; v = wasTo.y + (v - wasTo.y) * now; w = wasTo.z + (w - wasTo.z) * now;
+  }
+  u -= x; v -= y; w -= z;
+  x = p.x - x; y = p.y - y; z = p.z - z;
+  const size = u * u + v * v + w * w, t = size ? Math.min(1, Math.max(0, (u * x + v * y + w * z) / size)) : 0;
+  x -= u * t; y -= v * t; z -= w * t;
+  const thick = r + (end - r) * t, along = x * way.x + y * way.y + z * way.z;
+  return deep(x * x + y * y + z * z - along * along, along, thick, t, reach);
+}
+/** The same for a point that is `along` its way and, squared, `beside` it from the place at the share `t` of a rod that is `thick` there. */
+export function deep(beside: number, along: number, thick: number, t: number, reach: number) {
   if (beside >= thick * thick || along <= (t > 0 && t < 1 ? -reach : -BACK)) return 0;
   // The further behind, the more gently, so nothing flips over.
   return Math.max(0, Math.sqrt(thick * thick - beside) - along) * (reach > BACK || along > 0 ? 1 : 1 + along / BACK);
+}
+
+/** How far a point is from the middle of a rod. */
+export function beside(p: THREE.Vector3, { at, to }: Rod) {
+  const u = to.x - at.x, v = to.y - at.y, w = to.z - at.z, x = p.x - at.x, y = p.y - at.y, z = p.z - at.z, size = u * u + v * v + w * w;
+  const t = size ? Math.min(1, Math.max(0, (u * x + v * y + w * z) / size)) : 0;
+  return Math.hypot(x - u * t, y - v * t, z - w * t);
 }
 
 const RATE = 1 / 120;
@@ -28,7 +43,7 @@ const RATE = 1 / 120;
 const RING = [[-2, -0.0804], [-1, 0.3], [0, 0.5608], [1, 0.3], [2, -0.0804]];
 /** Faster changes of speed than this, in metres per second, come from a jump of the clock and don't throw anything. */
 const HARDEST = 4;
-const step = new THREE.Vector3(), step2 = new THREE.Vector3(), kick = new THREE.Vector3();
+const step = new THREE.Vector3(), kick = new THREE.Vector3();
 const q = new THREE.Quaternion();
 const was = new THREE.Vector3(), now = new THREE.Vector3(), due = new THREE.Vector3();
 

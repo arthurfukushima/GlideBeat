@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import type { DancerModel } from './model.ts';
 import { chainsOf, type Skirt } from './skirt.ts';
-import { depth, type Guard, type Rod, Strand } from './strand.ts';
+import { BACK, beside, deep, depth, type Guard, type Rod, Strand } from './strand.ts';
 
 const vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const DOWN = vec(0, -1, 0), UP = vec(0, 1, 0);
@@ -27,6 +27,8 @@ const SLIDE = 8;
 const FASTEST = 7;
 /** What a hand on her hip leaves for the skirt to sway, in metres. */
 const HAND = 0.006;
+/** Whatever is further from a chain than this can't touch it before the next picture, in metres. */
+const NEAR = 0.25;
 const smooth = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
 
 interface Limb { /** 1 while it hangs as modelled, 0 once it is lifted. */ calm: number; rod: Rod; from: THREE.Bone; to: THREE.Bone; /** Direction at rest. */ rest: THREE.Vector3; leg: boolean; thigh: boolean; turn: THREE.Quaternion }
@@ -83,6 +85,15 @@ export class Cloth {
   private extra = 0;
   private heading = 0;
   private speed = 0;
+  /** What is in the way, in plain numbers, because it is asked for thousands of times in each picture. For each rod: its start, the way to its end, one over the square of
+   *  its length, its thickness there and how much more it has at its end. */
+  private readonly rods: Float64Array;
+  /** For each chain and rod: which way the chain is pushed, and which way the cloth halfway to the next chain. */
+  private readonly ways: Float64Array;
+  /** How much of a limb hangs as modelled (Limb), 1 for her hips. */
+  private readonly calm: Float64Array;
+  /** Where its points were when they were last compared with all that. */
+  private readonly seen: THREE.Vector3[][];
   private started = false;
 
   constructor(skirt: Skirt, model: DancerModel) {
@@ -114,12 +125,15 @@ export class Cloth {
     this.gaps = this.chains.map(({ strand }, j) => strand.pts.map((p, i) => p.distanceTo(this.next(j).strand.pts[i])));
     this.bulge = this.chains[0].strand.pts.map((_, i) => (this.gaps.reduce((s, g) => s + g[i], 0) / n) * Math.tan(Math.PI / n / 2) * 0.5);
     this.top = this.bulge.map(() => 9);
+    this.seen = this.chains.map(({ strand }) => strand.pts.map(() => vec()));
+    const { length } = this.chains[0].guards;
+    this.rods = new Float64Array(length * 9);
+    this.ways = new Float64Array(n * length * 6);
+    this.calm = new Float64Array(length).fill(1);
+    this.note();
     this.legs = this.limbs.filter((l) => l.thigh).map((limb) => ({ limb, to: 0, up: 0 }));
     // How deep in her the cloth between two chains is as modelled.
-    const depths = this.chains.map((one, j) => one.guards.map((_, g) => {
-      c.addVectors(one.guards[g].way, this.next(j).guards[g].way).normalize();
-      return one.strand.pts.map((_, i) => [this.between(j, i, g, c, 'pts') + this.bulge[i], i ? this.centre(j, i, g, c, 'pts') + this.bulge[i] : 0]);
-    }));
+    const depths = this.chains.map((one, j) => one.guards.map((_, g) => one.strand.pts.map((_, i) => [this.between(j, i, g, 'pts') + this.bulge[i], i ? this.centre(j, i, g, 'pts') + this.bulge[i] : 0])));
     depths.forEach((all, j) => all.forEach((list, g) => list.forEach(([middle, inner], i) => {
       this.chains[j].guards[g].middle[i] = middle;
       this.chains[j].guards[g].inner[i] = inner;
@@ -130,6 +144,30 @@ export class Cloth {
 
   private next(j: number) {
     return this.chains[(j + 1) % this.chains.length];
+  }
+
+  /** Writes down where everything is that could be in the way. */
+  private note() {
+    const { chains, rods, ways, calm, limbs } = this, { guards } = chains[0], count = guards.length;
+    guards.forEach(({ rod: { at, to, r, end } }, g) => {
+      a.subVectors(to, at);
+      rods.set([at.x, at.y, at.z, a.x, a.y, a.z, 1 / (a.lengthSq() || 1), r, end - r], g * 9);
+      calm[g] = limbs[g]?.calm ?? 1;
+    });
+    chains.forEach((one, j) => one.guards.forEach(({ way }, g) => {
+      a.addVectors(way, this.next(j).guards[g].way).normalize();
+      ways.set([way.x, way.y, way.z, a.x, a.y, a.z], (j * count + g) * 6);
+    }));
+  }
+
+  /** How deep a place is in a rod: the same as `depth` in strand.ts. `way`: where in `ways` its way out is written. */
+  private dive(x: number, y: number, z: number, g: number, way: number, reach: number) {
+    const { rods, ways } = this, k = g * 9, u = rods[k + 3], v = rods[k + 4], w = rods[k + 5];
+    x -= rods[k]; y -= rods[k + 1]; z -= rods[k + 2];
+    const t = Math.min(1, Math.max(0, (u * x + v * y + w * z) * rods[k + 6]));
+    x -= u * t; y -= v * t; z -= w * t;
+    const thick = rods[k + 7] + rods[k + 8] * t, along = x * ways[way] + y * ways[way + 1] + z * ways[way + 2];
+    return deep(x * x + y * y + z * z - along * along, along, thick, t, reach);
   }
 
   /** How the cloth lies at a point: down along its chain, and round to its neighbours, but no steeper than `most` that way. */
@@ -205,6 +243,8 @@ export class Cloth {
       this.pelvis.forEach((_, i) => guards[this.limbs.length + i].way.copy(now));
     }
 
+    this.note();
+
     // Turning carries it along, not all the way, and opens it.
     const time = Math.min(dt, 1 / 30), by = jumped ? 0 : Math.atan2(Math.sin(heading - this.heading), Math.cos(heading - this.heading));
     this.heading = heading;
@@ -254,9 +294,11 @@ export class Cloth {
   }
 
   private lay(toHips: THREE.Quaternion) {
-    const { chains, skirt, turns, least, most, top, legs, limbs } = this, n = chains.length, last = chains[0].strand.pts.length - 1;
+    const { chains, skirt, turns, least, most, top, legs, limbs, ways, calm } = this, n = chains.length, count = chains[0].guards.length, last = chains[0].strand.pts.length - 1;
     const lead = (j: number, angle: number, out: THREE.Vector3) => out.set(Math.sin(turns[j]) * Math.sin(angle), -Math.cos(angle), Math.cos(turns[j]) * Math.sin(angle));
     for (const chain of chains) chain.reach = 1;
+    // Arms come first, and nothing hangs over them.
+    const first = limbs.findIndex(({ leg }) => leg);
     // Between two knees that are up and close together the cloth is taut. Where they are apart, it falls between them.
     const [one, two] = legs, wide = Math.abs(Math.atan2(Math.sin(one.to - two.to), Math.cos(one.to - two.to))), taut = skirt.tent * (0.6 + 0.4 * smooth((wide - 0.65) / 0.45));
     for (let i = 1; i <= last; i++) {
@@ -274,7 +316,11 @@ export class Cloth {
           a.copy(from).addScaledVector(c, length * share);
           b.copy(from).addScaledVector(c, length * share * (i === 1 ? LAP : 0.5));
           if (a.y < skirt.floor) return false;
-          return guards.every(({ rod, way, room, half }, g) => limbs[g]?.leg === false || (depth(a, rod, way, 1, UNDER) <= room[i] + close + 1e-4 && depth(b, rod, way, 1, UNDER) <= Math.max(room[i], half[i] * (limbs[g]?.calm ?? 1)) + close + 1e-4));
+          for (let g = first; g < count; g++) {
+            const { room, half } = guards[g], way = (j * count + g) * 6;
+            if (this.dive(a.x, a.y, a.z, g, way, UNDER) > room[i] + close + 1e-4 || this.dive(b.x, b.y, b.z, g, way, UNDER) > Math.max(room[i], half[i] * calm[g]) + close + 1e-4) return false;
+          }
+          return true;
         };
         lift[i] = 0;
         if (free(least[j])) return;
@@ -301,27 +347,33 @@ export class Cloth {
         }
         lift[i] = high - least[j];
       });
+      const moved = chains.map(() => true);
       for (let r = 0; ; r++) {
         // What has slid back to her lap doesn't pull its neighbours up.
         const all = chains.map(({ lift, strand }) => lift[i] * smooth((strand.short - 0.4) / 0.6));
         chains.forEach(({ strand, lift }, j) => {
-          const side = (way: number, falls: number) => Math.max(...[1, 2, 3, 4].map((k) => all[(j + way * k + n) % n] - k * falls));
+          const side = (way: number, falls: number) => {
+            let most = -9;
+            for (let k = 1; k <= 4; k++) most = Math.max(most, all[(j + way * k + n) % n] - k * falls);
+            return most;
+          };
           lift[i] = Math.max(lift[i], side(1, skirt.tent), side(-1, skirt.tent), Math.min(side(1, taut), side(-1, taut)));
           lift[i] = Math.min(lift[i], most[j] - least[j]);
-          strand.goal[i].copy(strand.goal[i - 1]).addScaledVector(lead(j, least[j] + lift[i], c), strand.lengths[i - 1] * strand.short);
+          a.copy(strand.goal[i - 1]).addScaledVector(lead(j, least[j] + lift[i], c), strand.lengths[i - 1] * strand.short);
+          moved[j] = r === 0 || a.distanceToSquared(strand.goal[i]) > 1e-9;
+          strand.goal[i].copy(a);
         });
-        if (r === 3) break;
+        if (r === 3 || !moved.includes(true)) break;
         // The cloth between two chains has to be clear of her too.
         chains.forEach((one, j) => {
+          if (!moved[j] && !moved[(j + 1) % n]) return;
           const next = (j + 1) % n, two = chains[next];
           let up = 0;
-          for (let g = 0; g < one.guards.length; g++) {
-            if (limbs[g]?.leg === false) continue;
-            c.addVectors(one.guards[g].way, two.guards[g].way).normalize();
-            const deep = Math.max(this.between(j, i, g, c, 'goal'), this.centre(j, i, g, c, 'goal'));
+          for (let g = first; g < count; g++) {
+            const deep = Math.max(this.between(j, i, g, 'goal'), this.centre(j, i, g, 'goal'));
             if (deep <= up) continue;
             // Only if lifting helps.
-            const angle = least[j] + one.lift[i] + 0.4, by = Math.cos(angle) * (c.x * Math.sin(turns[j]) + c.z * Math.cos(turns[j])) + Math.sin(angle) * c.y;
+            const way = (j * count + g) * 6 + 3, angle = least[j] + one.lift[i] + 0.4, by = Math.cos(angle) * (ways[way] * Math.sin(turns[j]) + ways[way + 2] * Math.cos(turns[j])) + Math.sin(angle) * ways[way + 1];
             if (by > 0.2) up = deep;
           }
           if (up) for (const x of [one, two]) x.lift[i] = Math.min(HIGHEST, x.lift[i] + up / (x.strand.lengths[i - 1] * x.strand.short));
@@ -331,16 +383,14 @@ export class Cloth {
   }
 
   /** How deep the cloth halfway to the next chain is in something, compared with how it was modelled. */
-  private between(j: number, i: number, g: number, way: THREE.Vector3, where: 'pts' | 'goal') {
-    const one = this.chains[j], two = this.next(j), { rod, middle } = one.guards[g];
-    a.addVectors(one.strand[where][i], two.strand[where][i]).multiplyScalar(0.5);
-    return depth(a, rod, way, 1, where === 'goal' ? UNDER : undefined) - Math.max(this.bulge[i], middle[i] * (this.limbs[g]?.calm ?? 1));
+  private between(j: number, i: number, g: number, where: 'pts' | 'goal') {
+    const { guards, strand } = this.chains[j], p = strand[where][i], q = this.next(j).strand[where][i];
+    return this.dive((p.x + q.x) / 2, (p.y + q.y) / 2, (p.z + q.z) / 2, g, (j * guards.length + g) * 6 + 3, where === 'goal' ? UNDER : BACK) - Math.max(this.bulge[i], guards[g].middle[i] * this.calm[g]);
   }
   /** The same half a link further up. */
-  private centre(j: number, i: number, g: number, way: THREE.Vector3, where: 'pts' | 'goal') {
-    const one = this.chains[j], two = this.next(j), { rod, inner } = one.guards[g], p = one.strand[where], q = two.strand[where];
-    a.addVectors(p[i], q[i]).add(p[i - 1]).add(q[i - 1]).multiplyScalar(0.25);
-    return depth(a, rod, way, 1, where === 'goal' ? UNDER : undefined) - Math.max(this.bulge[i], inner[i] * (this.limbs[g]?.calm ?? 1));
+  private centre(j: number, i: number, g: number, where: 'pts' | 'goal') {
+    const { guards, strand } = this.chains[j], p = strand[where], q = this.next(j).strand[where], k = p[i], l = q[i], m = p[i - 1], n = q[i - 1];
+    return this.dive((k.x + l.x + m.x + n.x) / 4, (k.y + l.y + m.y + n.y) / 4, (k.z + l.z + m.z + n.z) / 4, g, (j * guards.length + g) * 6 + 3, where === 'goal' ? UNDER : BACK) - Math.max(this.bulge[i], guards[g].inner[i] * this.calm[g]);
   }
 
   /** Puts right what the strands can't see alone: their distance, and the cloth between them, which has to stay off her legs too. Nothing gains speed by it. */
@@ -348,7 +398,9 @@ export class Cloth {
     const { chains, skirt } = this, last = chains[0].strand.pts.length - 1, n = chains.length;
     const before = chains.map(({ strand }) => strand.pts.map((p) => p.clone()));
     const clear = () => { for (const { strand: { pts } } of chains) for (let i = 1; i <= last; i++) pts[i].y = Math.max(skirt.floor, Math.min(this.top[i], pts[i].y)); };
-    const { length } = chains[0].guards;
+    const { length } = chains[0].guards, { seen } = this, moved = chains.map(() => true);
+    // Most of what could be in the way of a chain is nowhere near it.
+    const near = chains.map(({ strand: { pts }, guards }) => guards.map(({ rod }) => rounds > ROUNDS || pts.some((p) => beside(p, rod) < Math.max(rod.r, rod.end) + NEAR)));
     for (let r = 0; r < rounds; r++) {
       for (let i = 1; i <= last; i++) for (let j = 0; j < n; j++) {
         const p = chains[j].strand.pts[i], q = this.next(j).strand.pts[i], far = p.distanceTo(q), rest = this.gaps[j][i];
@@ -362,25 +414,32 @@ export class Cloth {
         a.subVectors(pts[i], pts[i - 1]).setLength(lengths[i - 1] * short);
         pts[i].copy(pts[i - 1]).add(a);
       }
+      // What hasn't moved since it was last looked at is still all right.
+      chains.forEach(({ strand: { pts } }, j) => {
+        moved[j] = r === 0 || pts.some((p, i) => p.distanceToSquared(seen[j][i]) > 1e-8);
+        if (moved[j]) pts.forEach((p, i) => seen[j][i].copy(p));
+      });
       for (let g = 0; g < length; g++) for (let j = 0; j < n; j++) {
-        const one = chains[j], two = this.next(j), { rod, way, room, half } = one.guards[g], calm = this.limbs[g]?.calm ?? 1;
-        c.addVectors(way, two.guards[g].way).normalize();
+        const next = (j + 1) % n;
+        if ((!moved[j] && !moved[next]) || (!near[j][g] && !near[next][g])) continue;
+        const { way, room, half } = chains[j].guards[g], p = chains[j].strand.pts, q = this.next(j).strand.pts, at = (j * length + g) * 6;
+        c.fromArray(this.ways, at + 3);
         for (let i = 1; i <= last; i++) {
-          const p = one.strand.pts, q = two.strand.pts;
-          let deep = depth(p[i], rod, way) - room[i];
-          if (deep > 0) p[i].addScaledVector(way, deep);
-          deep = depth(a.addVectors(p[i], p[i - 1]).multiplyScalar(0.5), rod, way) - Math.max(room[i], room[i - 1], half[i] * calm);
+          const m = p[i], o = p[i - 1];
+          let deep = this.dive(m.x, m.y, m.z, g, at, BACK) - room[i];
+          if (deep > 0) m.addScaledVector(way, deep);
+          deep = this.dive((m.x + o.x) / 2, (m.y + o.y) / 2, (m.z + o.z) / 2, g, at, BACK) - Math.max(room[i], room[i - 1], half[i] * this.calm[g]);
           if (deep > 0) {
             p[i].addScaledVector(way, i > 1 ? deep : 2 * deep);
             if (i > 1) p[i - 1].addScaledVector(way, deep);
           }
-          deep = this.between(j, i, g, c, 'pts');
+          deep = this.between(j, i, g, 'pts');
           if (deep > 0) {
             p[i].addScaledVector(c, deep);
             q[i].addScaledVector(c, deep);
           }
           if (i === 1) continue;
-          deep = this.centre(j, i, g, c, 'pts');
+          deep = this.centre(j, i, g, 'pts');
           if (deep > 0) for (const x of [p[i], q[i], p[i - 1], q[i - 1]]) x.addScaledVector(c, deep);
         }
       }
