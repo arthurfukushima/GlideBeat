@@ -21,7 +21,7 @@ TOP = [  # row, half width, front, back
 SKIRT = [  # row, half width, front, back: the crests of its folds
     (664, 73, 1213, 1333), (670, 76, 1211.6, 1335), (680, 84, 1209.3, 1338), (692, 89.6, 1206.9, 1342), (704, 95.6, 1204.3, 1347), (716, 100.2, 1201.1, 1352), (728, 104.8, 1197.6, 1357), (740, 109.6, 1194.5, 1361.8), (752, 113.6, 1191.4, 1366.6),
     (764, 117.6, 1189, 1370.8), (776, 121.4, 1187, 1374.4), (788, 124.6, 1184.9, 1377.6), (800, 128, 1183.1, 1380.8), (824, 135.4, 1179.9, 1386), (848, 142.6, 1176.2, 1391.6), (872, 151.2, 1172.6, 1398), (884, 157, 1168.9, 1403.6), (896, 163, 1164.8, 1408.6), (908, 167.2, 1161.3, 1412.8), (920, 171.4, 1157.8, 1416.8), (932, 175.3, 1154.3, 1420.8),
-    (944, 179, 1152, 1424.8), (956, 182.4, 1150, 1427.8), (968, 183, 1148.2, 1430.6), (990, 183.6, 1146.8, 1433), (1020, 183.6, 1146, 1434)]
+    (944, 179, 1152, 1424.8), (956, 182.4, 1150, 1427.8), (968, 184.8, 1147.6, 1431), (980, 187, 1145.6, 1433.6), (992, 189, 1143.8, 1436), (1020, 192, 1141, 1440)]
 table = lambda rows: [(r, MIDDLE - w + INK, MIDDLE + w - INK, f + INK, b - INK) for r, w, f, b in rows]
 TOP, SKIRT = table(TOP), table(SKIRT)
 # Where the skirt folds inwards: the notches of the drawn hem, in degrees from the front.
@@ -46,7 +46,9 @@ front = lambda a: np.maximum(np.cos(a), 0) ** 2
 waist = lambda a: 653.5 + 6.5 * front(a) + 1.5 * np.maximum(-np.cos(a), 0) ** 2   # upper and lower edge of the band
 belt = lambda a: 666.5 + 3.2 * front(a)
 seam = lambda a: 890 + 2.5 * np.cos(a) ** 2
-hem = lambda a: 999 + 6 * np.cos(a) ** 2 + 4 * wave(a)
+# The sheet looks down at the skirt (its hem hangs 45 lower in the middle than at the sides), as the game does while she dances. Seen level,
+# hem and seam lie between the two.
+hem = lambda a: 993 + 6 * np.cos(a) ** 2 + 4 * wave(a)
 
 
 def top(a, row, out=0.0):
@@ -603,7 +605,7 @@ def between(a, b, u):
 def shadow():
     """What the skirt throws on her legs: a band round each of them."""
     a, m = np.linspace(0, 2 * np.pi, 21), 21
-    rows = [np.full(m, 984.0), np.full(m, 1004.0), 1026 + 3 * np.sin(a)]
+    rows = [np.full(m, 976.0), np.full(m, 1005.0), 1033 + 3 * np.sin(a)]
     v = np.concatenate([B.ring(B.LEG, r, a, -INK, 2.0) for r in rows])
     f = np.array([(i * m + j, (i + 1) * m + j, (i + 1) * m + j + 1, i * m + j + 1) for i in range(2) for j in range(m - 1)])
     for s in (1, -1):
