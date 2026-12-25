@@ -1,8 +1,10 @@
-// How hair moves, in numbers, for tuning src/dancer/hair.ts.
-//   node scripts/dancer/swing.ts [hairstyle ...]       every chain: how far its tip gets from its place (typical, most) and how long a swing takes,
-//                                                      while she grooves and through all moves; and how often hair is in front of her face
+// How hair and skirts move, in numbers, for tuning src/dancer/hair.ts and skirt.ts.
+//   node scripts/dancer/swing.ts [hairstyle or skirt ...]   every chain: how far its tip gets from its place (typical, most) and how long a swing takes,
+//                                                           while she grooves and through all moves; and how often hair is in front of her face
 //   node scripts/dancer/swing.ts ponytail --try pony '{"drag":5}' '{"pull":[200,40]}' ...      the groove with other settings of one chain
+//   node scripts/dancer/swing.ts sundress --try front '{"drag":3}' ...                         the same for a skirt, all of it
 
+import type { Cloth } from '../../src/dancer/cloth.ts';
 import type { Dancer } from '../../src/dancer/dancer.ts';
 import type { Chain } from '../../src/dancer/hair.ts';
 import type { Strand, StrandOptions } from '../../src/dancer/strand.ts';
@@ -10,23 +12,30 @@ import { run } from './shared.ts';
 
 const args = process.argv.slice(2), i = args.indexOf('--try'), [chain, ...tries] = i < 0 ? [''] : args.splice(i).slice(1);
 /** The private parts these measurements look at. */
-export type Inside = Omit<Dancer, 'locks'> & { locks: { chain: Chain; strand: Omit<Strand, 'o' | 'pull'> & { o: StrandOptions; pull: number[] } }[] };
+type Swinging = Omit<Strand, 'o' | 'pull'> & { o: StrandOptions; pull: number[] };
+export type Inside = Omit<Dancer, 'locks' | 'cloth'> & { locks: { chain: Pick<Chain, 'name'>; strand: Swinging }[]; cloth?: Omit<Cloth, 'chains'> & { chains: { strand: Swinging }[] } };
 
 await run(async (t) => {
   const p = await t.open('only=neutral', 400, 400);
   const lines = await p.evaluate(async ({ styles, chain, tries }) => {
     // Loaded by the dev server.
     const load = (path: string) => import(/* @vite-ignore */ path);
-    const { Dancer } = await load('/src/dancer/dancer.ts'), { loadDancer, loadHair } = await load('/src/dancer/model.ts'), { MOVES } = await load('/src/dancer/moves.ts');
-    const { defaultOutfit, HAIRSTYLES } = await load('/src/dancer/wardrobe.ts');
+    const { Dancer } = await load('/src/dancer/dancer.ts'), { loadClothes, loadDancer, loadHair } = await load('/src/dancer/model.ts'), { MOVES } = await load('/src/dancer/moves.ts');
+    const { defaultOutfit, HAIRSTYLES } = await load('/src/dancer/wardrobe.ts'), { SKIRTS } = await load('/src/dancer/skirt.ts');
     const moves = Object.keys(MOVES), out: string[] = [];
     const make = async (id: string): Promise<Inside> => {
-      const d = new Dancer(await loadDancer(), await loadHair(id), HAIRSTYLES.find((h: { id: string }) => h.id === id));
-      d.wear(defaultOutfit());
+      const outfit = defaultOutfit(), hair = id in SKIRTS ? outfit.hair : id;
+      if (id in SKIRTS) outfit.worn.dress = id;
+      const d = new Dancer(await loadDancer(), await loadHair(hair), HAIRSTYLES.find((h: { id: string }) => h.id === hair));
+      d.wear(outfit, await loadClothes(outfit));
       return d;
     };
+    const chainsOf = (d: Inside) => {
+      const ring = d.cloth?.chains;
+      return ring ? ['front', 'side', 'back'].map((name, k) => ({ chain: { name }, strand: ring[(k * ring.length) / 4].strand })) : d.locks.filter((l) => !/^(lock|ahoge)/.test(l.chain.name));
+    };
     const measure = (d: Inside, seconds: number, dance: boolean) => {
-      const locks = d.locks.filter((l) => !/^(lock|ahoge)/.test(l.chain.name));
+      const locks = chainsOf(d);
       const { position, quaternion } = d.group, path = locks.map(() => [] as typeof position[]);
       let time = 1, beat = -1, next = 0, covered = 0, frames = 0;
       d.relax(time);
@@ -56,12 +65,14 @@ await run(async (t) => {
     };
     for (const id of styles) {
       if (tries.length) for (const set of ['{}', ...tries]) {
-        const d = await make(id), o = JSON.parse(set) as Partial<StrandOptions>, l = d.locks.find((x) => x.chain.name === chain);
-        if (!l) throw new Error(`${id} has no chain "${chain}": ${d.locks.map((x) => x.chain.name)}`);
-        l.strand.o = { ...l.strand.o, ...o };
-        if (o.pull) l.strand.pull.forEach((_, k, all) => { all[k] = o.pull![0] + ((o.pull![1] - o.pull![0]) * k) / (all.length - 1); });
+        const d = await make(id), o = JSON.parse(set) as Partial<StrandOptions>, l = [...chainsOf(d), ...d.locks].find((x) => x.chain.name === chain);
+        if (!l) throw new Error(`${id} has no chain "${chain}": ${[...chainsOf(d), ...d.locks].map((x) => x.chain.name)}`);
+        for (const { strand } of d.cloth?.chains ?? [l]) {
+          strand.o = { ...strand.o, ...o };
+          if (o.pull) strand.pull.forEach((_, k, all) => { all[k] = o.pull![0] + ((o.pull![1] - o.pull![0]) * k) / (all.length - 1); });
+        }
         const { stats, locks } = measure(d, 8, false);
-        out.push(`${id} ${chain} ${set.padEnd(44)} groove ${stats[locks.indexOf(l)]}`);
+        out.push(`${id} ${chain} ${set.padEnd(44)} groove ${stats[locks.findIndex((x) => x.chain.name === chain)]}`);
       } else {
         const groove = measure(await make(id), 8, false), wild = measure(await make(id), 24, true);
         groove.locks.forEach(({ chain, strand }, k) => {
@@ -73,6 +84,6 @@ await run(async (t) => {
       }
     }
     return out;
-  }, { styles: args.length ? args : ['long', 'ponytail', 'twintails', 'bob', 'braid', 'halfup'], chain, tries });
+  }, { styles: args.length ? args : ['long', 'ponytail', 'twintails', 'bob', 'braid', 'halfup', 'sundress'], chain, tries });
   console.log(lines.join('\n'));
 });

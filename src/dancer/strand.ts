@@ -18,7 +18,9 @@ export function depth(p: THREE.Vector3, { at, to, r, end, wasAt, wasTo }: Rod, w
   const size = axis.lengthSq(), t = size ? Math.min(1, Math.max(0, axis.dot(step2.subVectors(p, start)) / size)) : 0;
   step2.subVectors(p, start).addScaledVector(axis, -t);
   const thick = r + (end - r) * t, along = step2.dot(way), beside = step2.lengthSq() - along * along;
-  return beside < thick * thick && along > (t > 0 && t < 1 ? -reach : -BACK) ? Math.max(0, Math.sqrt(thick * thick - beside) - along) : 0;
+  if (beside >= thick * thick || along <= (t > 0 && t < 1 ? -reach : -BACK)) return 0;
+  // The further behind, the more gently, so nothing flips over.
+  return Math.max(0, Math.sqrt(thick * thick - beside) - along) * (reach > BACK || along > 0 ? 1 : 1 + along / BACK);
 }
 
 const RATE = 1 / 120;

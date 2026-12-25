@@ -9,6 +9,8 @@ const vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const DOWN = vec(0, -1, 0), UP = vec(0, 1, 0);
 /** How far below the middle of a lifted leg cloth is still taken to be under it, and has to go over. */
 const UNDER = 0.14;
+/** What is left of its folds where it lies level, spread out over something or opened by a spin. */
+const SPREAD = 0.3;
 /** How much closer than usual cloth can lie on something, in metres. */
 const FLAT = 0.015;
 /** Where on the first link it has to be clear of her legs. Above that the dress belongs to her waist. */
@@ -21,6 +23,8 @@ const HIGHEST = 2;
 const SHORTEST = 0.2;
 /** How fast it does, in shares per second. */
 const SLIDE = 8;
+/** The furthest a leg or anything else throws cloth, in metres per second and seen from her hips. */
+const FASTEST = 7;
 const smooth = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
 
 interface Limb { /** 1 while it hangs as modelled, 0 once it is lifted. */ calm: number; rod: Rod; from: THREE.Bone; to: THREE.Bone; /** Direction at rest. */ rest: THREE.Vector3; leg: boolean; thigh: boolean; turn: THREE.Quaternion }
@@ -34,6 +38,8 @@ interface Chain {
   reach: number; slid: number;
   /** Which way is out, at rest and now. */
   out: THREE.Vector3; now: THREE.Vector3;
+  /** Where its points were in the last frame, seen from its root. */
+  was: THREE.Vector3[];
   /** Links as modelled, and opened by turning. */
   drawn: THREE.Vector3[]; links: THREE.Vector3[];
   /** What is in its way, and how deep in it each point was modelled. */
@@ -41,7 +47,7 @@ interface Chain {
 }
 
 const a = vec(), b = vec(), c = vec(), along = vec(), round = vec(), away = vec();
-const qHips = new THREE.Quaternion(), qWorld = new THREE.Quaternion(), qLevel = new THREE.Quaternion(), qTurn = new THREE.Quaternion(), qBone = new THREE.Quaternion();
+const qHips = new THREE.Quaternion(), qLevel = new THREE.Quaternion(), qTurn = new THREE.Quaternion(), qBone = new THREE.Quaternion();
 const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
 
 export class Cloth {
@@ -55,14 +61,16 @@ export class Cloth {
   private readonly bulge: number[];
   /** Where each thigh leads, and how far it is lifted, from 0 to 1. */
   private readonly legs: { limb: Limb; to: number; up: number }[];
-  /** Turns the frame of each bone at rest upright. */
+  /** Turns the frame of each bone at rest upright, and how steeply the cloth falls there: -1 is straight down. */
   private readonly frames: THREE.Quaternion[][];
+  private readonly falls: number[][];
   /** Which way each chain leads now. */
   private readonly turns: number[] = [];
   /** How far from straight down its link would hang. */
   private readonly least: number[] = [];
   private readonly most: number[] = [];
-  /** The highest place of each point, folds and all below the top of her hips. */
+  /** Height of the top of her hips now, and the highest place of each point, folds and all below it. */
+  private line = 9;
   private readonly top: number[];
   private heading = 0;
   private speed = 0;
@@ -89,7 +97,9 @@ export class Cloth {
       const guard = (rod: Rod, way: THREE.Vector3) => ({ rod, way, drawn: shape.map((p) => depth(p, rod, way)), room: shape.map((p) => depth(p, rod, way)), middle: shape.map(() => 0), inner: shape.map(() => 0), lap: depth(shape[0].clone().lerp(shape[1], LAP), rod, way, 1, UNDER) });
       const guards = [...this.limbs.map(({ rod, leg }) => guard(rod, out.clone().multiplyScalar(leg ? 1 : -1))), ...this.pelvis.map(({ rod }) => guard(rod, out.clone()))];
       strand.guards = guards;
-      return { strand, bones: bones.map((name) => model.bone(name)), root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), reach: 1, slid: 1, out, now: out.clone(), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
+      const own = bones.map((name) => model.bone(name));
+      for (const bone of own) bone.matrixAutoUpdate = false;
+      return { strand, bones: own, root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), reach: 1, slid: 1, out, now: out.clone(), was: shape.map(() => vec()), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
     });
     this.gaps = this.chains.map(({ strand }, j) => strand.pts.map((p, i) => p.distanceTo(this.next(j).strand.pts[i])));
     this.bulge = this.chains[0].strand.pts.map((_, i) => (this.gaps.reduce((s, g) => s + g[i], 0) / n) * Math.tan(Math.PI / n / 2) * 0.5);
@@ -104,19 +114,25 @@ export class Cloth {
       this.chains[j].guards[g].middle[i] = middle;
       this.chains[j].guards[g].inner[i] = inner;
     })));
-    this.frames = this.chains.map((_, j) => this.chains[j].bones.map((_, k) => this.frame(j, k + 1, new THREE.Quaternion()).invert()));
+    this.frames = this.chains.map(({ bones }, j) => bones.map((_, k) => this.frame(j, k + 1, new THREE.Quaternion()).invert()));
+    this.falls = this.chains.map(({ bones }, j) => bones.map((_, k) => { this.frame(j, k + 1, qBone); return along.y; }));
   }
 
   private next(j: number) {
     return this.chains[(j + 1) % this.chains.length];
   }
 
-  /** How the cloth lies at a point: down along its chain, and round to its neighbours. */
-  private frame(j: number, i: number, out: THREE.Quaternion) {
+  /** How the cloth lies at a point: down along its chain, and round to its neighbours, but no steeper than `most` that way. */
+  private frame(j: number, i: number, out: THREE.Quaternion, most = 1) {
     const { pts } = this.chains[j].strand, n = this.chains.length;
     along.subVectors(pts[Math.min(i + 1, pts.length - 1)], pts[i - 1]).normalize();
     round.subVectors(this.chains[(j + 1) % n].strand.pts[i], this.chains[(j + n - 1) % n].strand.pts[i]);
     round.addScaledVector(along, -round.dot(along)).normalize();
+    if (Math.abs(round.y) > most) {
+      const y = Math.max(0, most) * Math.sign(round.y);
+      round.setY(0).setLength(Math.sqrt(1 - y * y)).setY(y);
+      along.addScaledVector(round, -round.dot(along)).normalize();
+    }
     return out.setFromRotationMatrix(frame.makeBasis(round, along, away.crossVectors(round, along)));
   }
 
@@ -184,7 +200,7 @@ export class Cloth {
     this.aim(qHips, jumped ? 1 : dt * SLIDE);
     for (const { strand, place } of chains) strand.move(place, dt, []);
     Strand.link(chains.map((l) => l.strand), skirt.linked, dt, true);
-    this.settle(jumped ? 30 : ROUNDS);
+    this.settle(jumped ? 30 : ROUNDS, jumped ? Infinity : FASTEST * dt);
     for (const r of rods) { r.wasAt.copy(r.at); r.wasTo.copy(r.to); }
     this.started = true;
     this.pose(group);
@@ -194,7 +210,7 @@ export class Cloth {
    *  Its neighbours hang from it in turn, so a lifted knee spans the skirt like a tent. */
   private aim(toHips: THREE.Quaternion, slide: number) {
     const { chains } = this;
-    const top = Math.max(...chains.map(({ line }) => a.copy(line).applyMatrix4(this.hips.matrixWorld).y)), [first, last] = this.skirt.folds;
+    const top = this.line = Math.max(...chains.map(({ line }) => a.copy(line).applyMatrix4(this.hips.matrixWorld).y)), [first, last] = this.skirt.folds;
     this.top.forEach((_, i) => { this.top[i] = top - THREE.MathUtils.lerp(first, last, Math.sqrt((i - 1) / (this.top.length - 2))); });
     for (const { strand, place } of chains) {
       strand.goal[0].copy(place);
@@ -297,9 +313,10 @@ export class Cloth {
   }
 
   /** Puts right what the strands can't see alone: their distance, and the cloth between them, which has to stay off her legs too. Nothing gains speed by it. */
-  private settle(rounds: number) {
+  private settle(rounds: number, most: number) {
     const { chains, skirt } = this, last = chains[0].strand.pts.length - 1, n = chains.length;
     const before = chains.map(({ strand }) => strand.pts.map((p) => p.clone()));
+    const clear = () => { for (const { strand: { pts } } of chains) for (let i = 1; i <= last; i++) pts[i].y = Math.max(skirt.floor, Math.min(this.top[i], pts[i].y)); };
     const { length } = chains[0].guards;
     for (let r = 0; r < rounds; r++) {
       for (let i = 1; i <= last; i++) for (let j = 0; j < n; j++) {
@@ -336,19 +353,31 @@ export class Cloth {
           if (deep > 0) for (const x of [p[i], q[i], p[i - 1], q[i - 1]]) x.addScaledVector(c, deep);
         }
       }
-      for (const { strand: { pts } } of chains) for (let i = 1; i <= last; i++) pts[i].y = Math.max(skirt.floor, Math.min(this.top[i], pts[i].y));
+      clear();
     }
+    // What a leg meets within a single frame doesn't get out of its way at once.
+    for (const { strand: { pts }, was } of chains) for (let i = 1; i <= last; i++) {
+      a.subVectors(pts[i], pts[0]).sub(was[i]);
+      const far = a.length();
+      if (far > most) pts[i].addScaledVector(a, most / far - 1);
+    }
+    clear();
+    for (const { strand: { pts }, was } of chains) pts.forEach((p, i) => was[i].subVectors(p, pts[0]));
     chains.forEach(({ strand: { pts, old } }, j) => pts.forEach((p, i) => old[i].add(p).sub(before[j][i])));
   }
 
   /** Moves the bones to where the strands are now. */
   private pose(group: THREE.Matrix4) {
     inverse.copy(group).invert();
-    qWorld.setFromRotationMatrix(group).invert();
-    this.chains.forEach(({ strand, bones }, j) => bones.forEach((bone, k) => {
-      bone.position.copy(strand.pts[k + 1]).applyMatrix4(inverse);
-      this.frame(j, k + 1, qBone).multiply(this.frames[j][k]);
-      bone.quaternion.copy(qWorld).multiply(qBone);
+    const n = this.chains.length;
+    this.chains.forEach(({ strand: { pts, lengths }, bones }, j) => bones.forEach((bone, k) => {
+      const i = k + 1, room = this.line - pts[i].y, gap = (this.gaps[j][i] + this.gaps[(j + n - 1) % n][i]) / 4, link = lengths[k] / 2;
+      this.frame(j, i, qBone, (0.6 * room) / gap);
+      const flat = 1 - (1 - SPREAD) * smooth((along.y - this.falls[j][k] - 0.03) / 0.4);
+      // Next to a chain that hangs much lower the cloth it carries would reach over the top of her hips.
+      const over = gap * Math.abs(round.y) + link * Math.abs(along.y) + this.skirt.folds[1] * flat * Math.abs(away.y) - room - 0.004;
+      bone.matrix.makeRotationFromQuaternion(this.frames[j][k]).premultiply(frame.makeScale(1, 1, flat)).premultiply(frame.makeRotationFromQuaternion(qBone));
+      bone.matrix.setPosition(a.copy(pts[i]).setY(pts[i].y - Math.max(0, over))).premultiply(inverse);
     }));
   }
 }

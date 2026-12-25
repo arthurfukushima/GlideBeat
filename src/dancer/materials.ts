@@ -39,6 +39,11 @@ const SKIN = /* glsl */ `
     vec3 objectNormal = normal;
     #include <skinbase_vertex>
     #include <skinnormal_vertex>
+    #ifdef SPREADS
+      // The bones of a skirt also press its folds flat, and what is flat faces up.
+      mat3 m = mat3(skinMatrix);
+      objectNormal = mat3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])) * normal;
+    #endif
     #include <skinning_vertex>
     at = transformed;
     n = objectNormal;
@@ -204,6 +209,8 @@ export interface ToonOptions {
   accent?: boolean;
   /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress, or in the ink its colour brings along. */
   brown?: boolean;
+  /** A skirt with bones of its own (cloth.ts). */
+  spreads?: boolean;
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
   /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
@@ -222,7 +229,7 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.spreads && { SPREADS: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
@@ -248,6 +255,7 @@ const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && '
  *  `skirt`: cloth whose colour says so (LINED in build.py) has an inner side of its own. Pulled askew, the contour would come out in front of it. */
 export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside), skirt = false) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
+  defines: skirt ? { SPREADS: '' } : {},
   uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 }, uSkirt: { value: skirt ? 1 : 0 } },
   vertexShader: /* glsl */ `
     ${SKIN}
