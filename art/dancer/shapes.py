@@ -230,6 +230,97 @@ def across(axis, outer, inner):
     return np.array(out)
 
 
+# ---------------------------------------------------------------- bands and frames
+
+def facing(v, f, n):
+    """Faces turned to where their normals point."""
+    turned = (np.cross(v[f[:, 2]] - v[f[:, 0]], v[f[:, 3]] - v[f[:, 1]]) * n[f].sum(1)).sum(1) < 0
+    f[turned] = f[turned][:, ::-1]
+    return f
+
+
+def strip(field, a, b, thick=2.5, low=.3, middle=1, closed=False, bevel=(1.4, 1.4), under=None, tip=False):
+    """A band between two edges on a surface, with a dark bevel on both sides. thick, low: how far its upper side (at each edge) and the foot of its bevel are above it.
+    under: another surface the foot reaches down to. tip: the band ends with a bevel too.
+    Gives points, faces, normals, what each point is (0 its colour, 3 contour), ink."""
+    n = len(a)
+    a, b = settle(field, a, 4), settle(field, b, 4)
+    side = b - a
+    side /= np.linalg.norm(side, axis=1)[:, None]
+    column = lambda x: np.reshape(x, (-1, 1)) if np.ndim(x) < 2 else np.asarray(x)
+    thick, low = np.broadcast_to(column(thick), (n, 2)), np.broadcast_to(column(low), (n, 1))
+    v, nr, tone, ink, faces = [], [], [], [], []
+
+    def row(p, up, tilt, kind, line=1):
+        q = slope(field, p)
+        v.append(p + q * up)
+        q = q + tilt
+        nr.append(q / np.linalg.norm(q, axis=1)[:, None])
+        tone.append(np.full(n, kind))
+        ink.append(np.full(n, line))
+        return len(v) - 1
+
+    def join_rows(i, j):
+        for k in range(n if closed else n - 1):
+            faces.append((i * n + k, i * n + (k + 1) % n, j * n + (k + 1) % n, j * n + k))
+
+    for p, s, up, wide in ((a, -side, thick[:, :1], bevel[0]), (b, side, thick[:, 1:], bevel[1])):
+        join_rows(row(settle(under or field, p + s * wide, 2 if under is None else 5), low, s * .6, 3, 0), row(p, up, s * .25, 3))
+    last = row(a, thick[:, :1], -side * .25, 0)
+    for u in np.linspace(0, 1, middle + 2)[1:]:
+        now = row(settle(field, a + (b - a) * u, 3) if u < 1 else b, thick[:, :1] * (1 - u) + thick[:, 1:] * u + (.4 if u < 1 else 0), side * .25 * (u == 1), 0)
+        join_rows(last, now)
+        last = now
+    if tip:
+        ends = [k * n + n - 1 for k in (1, 3)]   # the dark edges on top
+        d = (a[-1] + b[-1] - a[-2] - b[-2]) / 2
+        d /= np.linalg.norm(d)
+        foot = settle(under or field, np.array([a[-1], b[-1]]) + d * bevel[0], 3)
+        q = slope(field, foot)
+        v.append(foot + q * low[-1:])
+        q = q + d * .6
+        nr.append(q / np.linalg.norm(q, axis=1)[:, None])
+        tone.append(np.full(2, 3))
+        ink.append(np.zeros(2))
+        k = n * (len(v) - 1)
+        faces.append((ends[0], ends[1], k + 1, k))
+    v, nr = np.concatenate(v), np.concatenate(nr)
+    return v, facing(v, np.array(faces), nr), nr, np.concatenate(tone), np.concatenate(ink)
+
+
+def frame(at, x, y, half, stroke, corner, up=2.4, low=-1.5, rim=1.5, m=3, inside=True):
+    """A flat frame such as a buckle, or a plate without a hole (stroke 0): its middle, the ways across and up it, half its size, and heights above its middle.
+    Gives points, faces, normals, what each point is (0 its colour, 3 contour), ink."""
+    x, y = (np.asarray(q, float) / np.linalg.norm(q) for q in (x, y))
+    out = np.cross(x, y)
+    a = np.radians(np.linspace(0, 90, m))
+
+    def loop(less):
+        w, h = half[0] - less, half[1] - less
+        r = min(max(corner - less, .4), w, h)
+        q = np.stack([w - r + r * np.cos(a), h - r + r * np.sin(a)], 1)
+        return np.concatenate([q, (q * [-1, 1])[::-1], -q, (q * [1, -1])[::-1]])
+
+    rows = [(-rim, low, 1, 3, 0), (0, up - .4, 1, 3, 1), (0, up - .4, 1, 0, 1)]   # inset, height, which way it faces, tone, ink
+    if stroke:
+        rows += [(stroke, up, 0, 0, 0), (stroke, up, 0, 3, 0)] + ([(stroke + 1.2, low, 0, 3, 0)] if inside else [])
+    v, n, tone, ink = [], [], [], []
+    for less, height, way, kind, line in rows:
+        q = loop(less)
+        s = q / np.linalg.norm(q, axis=1)[:, None]
+        v.append(at + q[:, :1] * x + q[:, 1:] * y + out * height)
+        d = out + (s[:, :1] * x + s[:, 1:] * y) * way * .8
+        n.append(d / np.linalg.norm(d, axis=1)[:, None])
+        tone.append(np.full(len(q), kind))
+        ink.append(np.full(len(q), line))
+    k = len(v[0])
+    f = [(i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j) for i in range(len(rows) - 1) if i not in (1, 3) for j in range(k)]
+    if not stroke:
+        f += [(2 * k + j, 2 * k + j + 1, 3 * k - 2 - j, 3 * k - 1 - j) for j in range(k // 2 - 1)]
+    v, n = np.concatenate(v), np.concatenate(n)
+    return v, facing(v, np.array(f), n), n, np.concatenate(tone), np.concatenate(ink)
+
+
 # ---------------------------------------------------------------- cutting meshes
 
 def outline_distance(P, loop):

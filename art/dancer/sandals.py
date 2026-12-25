@@ -1,7 +1,8 @@
 """The sandals of sheet-dress.jpg and the foot in them, all for her right side (the left half of the front view); the other foot is its reflection.
 The sheet draws feet from a little above, so each view shows what is nearer to it lower down. The tables hold the level heights between them."""
 import numpy as np
-from shapes import FLOOR, INK, MIDDLE, SIDE, join, pchip, pt, settle, slices, slope, smooth, spline, tube, within
+import shapes
+from shapes import FLOOR, INK, MIDDLE, SIDE, facing, join, pchip, pt, settle, slices, slope, smooth, spline, tube, within
 
 # ---------------------------------------------------------------- the foot
 ANKLE = [  # row, left and right column in the front view, front and back column in the side view
@@ -83,13 +84,6 @@ def edge(inset=0.0):
     return p - n * inset, n
 
 
-def facing(v, f, n):
-    """Faces turned to where their normals point."""
-    turned = (np.cross(v[f[:, 2]] - v[f[:, 0]], v[f[:, 3]] - v[f[:, 1]]) * n[f].sum(1)).sum(1) < 0
-    f[turned] = f[turned][:, ::-1]
-    return f
-
-
 def sole():
     """Points, faces, normals, what each point is (0 its colour, 1 a line), ink."""
     y = lambda table: FLOOR - curve(PLACES, table)
@@ -137,39 +131,7 @@ def shade():
 
 
 # ---------------------------------------------------------------- straps: bands on the skin, each with a dark bevel on both sides
-def strip(a, b, thick=2.5, low=.3, middle=1, closed=False, bevel=(1.4, 1.4)):
-    """A band between two edges on the foot. thick, low: how far its upper side (at each edge) and the foot of its bevel are above the skin.
-    Gives points, faces, normals, what each point is (0 its colour, 3 contour), ink."""
-    n = len(a)
-    a, b = settle(flesh, a, 4), settle(flesh, b, 4)
-    side = b - a
-    side /= np.linalg.norm(side, axis=1)[:, None]
-    column = lambda x: np.reshape(x, (-1, 1)) if np.ndim(x) < 2 else np.asarray(x)
-    thick, low = np.broadcast_to(column(thick), (n, 2)), np.broadcast_to(column(low), (n, 1))
-    v, nr, tone, ink, faces = [], [], [], [], []
-
-    def row(p, up, tilt, kind, line=1):
-        q = slope(flesh, p)
-        v.append(p + q * up)
-        q = q + tilt
-        nr.append(q / np.linalg.norm(q, axis=1)[:, None])
-        tone.append(np.full(n, kind))
-        ink.append(np.full(n, line))
-        return len(v) - 1
-
-    def join_rows(i, j):
-        for k in range(n if closed else n - 1):
-            faces.append((i * n + k, i * n + (k + 1) % n, j * n + (k + 1) % n, j * n + k))
-
-    for p, s, up, wide in ((a, -side, thick[:, :1], bevel[0]), (b, side, thick[:, 1:], bevel[1])):
-        join_rows(row(settle(flesh, p + s * wide, 2), low, s * .6, 3, 0), row(p, up, s * .25, 3))
-    last = row(a, thick[:, :1], -side * .25, 0)
-    for u in np.linspace(0, 1, middle + 2)[1:]:
-        now = row(settle(flesh, a + (b - a) * u, 3) if u < 1 else b, thick[:, :1] * (1 - u) + thick[:, 1:] * u + (.4 if u < 1 else 0), side * .25 * (u == 1), 0)
-        join_rows(last, now)
-        last = now
-    v, nr = np.concatenate(v), np.concatenate(nr)
-    return v, facing(v, np.array(faces), nr), nr, np.concatenate(tone), np.concatenate(ink)
+strip = lambda *edges, **more: shapes.strip(flesh, *edges, **more)
 
 
 def around(where, turn, centre):
