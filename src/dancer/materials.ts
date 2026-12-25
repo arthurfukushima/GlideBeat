@@ -18,8 +18,8 @@ export const look = {
 };
 
 /** The colours of a piece players can dye, shared by all its materials. */
-export interface Dye { uMain: { value: THREE.Color }; uDark: { value: THREE.Color }; uLine: { value: THREE.Color } }
-export const newDye = (): Dye => ({ uMain: { value: new THREE.Color() }, uDark: { value: new THREE.Color() }, uLine: { value: new THREE.Color() } });
+export type Dye = Record<'uMain' | 'uDark' | 'uLine' | 'uAccent' | 'uInk', { value: THREE.Color }>;
+export const newDye = (): Dye => ({ uMain: { value: new THREE.Color() }, uDark: { value: new THREE.Color() }, uLine: { value: new THREE.Color() }, uAccent: { value: new THREE.Color() }, uInk: { value: look.uInk.value.clone() } });
 /** The tones of her hair, shared by everything that has its colour. */
 export const HAIR_TONES = {
   main: 'uMain', end: 'uEnd', low: 'uLow', under: 'uUnder', dark: 'uDark', line: 'uLine', faint: 'uFaint', shine: 'uShine', ink: 'uInk',
@@ -30,6 +30,9 @@ export const newHairDye = () => Object.fromEntries(Object.values(HAIR_TONES).map
 /** Contour of the clothes, darker than hers. */
 const CLOTH_INK = new THREE.Color('#2b1a16');
 
+/** Height as modelled from which on up a dress always covers her. */
+export const COVERED = 0.8;
+
 const SKIN = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
@@ -39,6 +42,11 @@ const SKIN = /* glsl */ `
     vec3 objectNormal = normal;
     #include <skinbase_vertex>
     #include <skinnormal_vertex>
+    #ifdef SPREADS
+      // The bones of a skirt also press its folds flat, and what is flat faces up.
+      mat3 m = mat3(skinMatrix);
+      objectNormal = mat3(cross(m[1], m[2]), cross(m[2], m[0]), cross(m[0], m[1])) * normal;
+    #endif
     #include <skinning_vertex>
     at = transformed;
     n = objectNormal;
@@ -58,10 +66,29 @@ const VERT = /* glsl */ `
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
+  #ifdef PRINT
+    varying vec2 vUv;
+  #endif
+  #if defined(SKIRT) || defined(ARMPITS)
+    varying vec3 vRest;
+  #endif
+  #ifdef SPREADS
+    uniform vec2 uArms;
+  #endif
   void main() {
     vec3 at, n;
     place(at, n);
     vTint = color;
+    #ifdef SPREADS
+      // Ink that isn't part of the print is the crease behind an arm that hangs. It goes when the arm does.
+      at -= n * 0.03 * color.b * (position.x < 0.0 ? uArms.x : uArms.y);
+    #endif
+    #ifdef PRINT
+      vUv = uv;
+    #endif
+    #if defined(SKIRT) || defined(ARMPITS)
+      vRest = position;
+    #endif
     #ifdef SCALP
       // How much hair there is on the skin.
       vTint = mix(vTint, uUnder, uv.x);
@@ -76,7 +103,15 @@ const FRAG = /* glsl */ `
   uniform vec3 uShade, uRimA, uRimB, uKey;
   uniform float uTime, uEdge, uFlash, uReflect, uRainbow, uStage, uFlat;
   #ifdef DYED
-    uniform vec3 uMain, uDark, uLine, uInk;
+    uniform vec3 uMain, uDark, uLine, uInk, uAccent;
+  #endif
+  #ifdef PRINT
+    uniform sampler2D uPrint;
+    varying vec2 vUv;
+  #endif
+  #if defined(SKIRT) || defined(ARMPITS)
+    uniform float uSkirt;
+    varying vec3 vRest;
   #endif
   #ifdef HAIR
     uniform vec3 uMain, uEnd, uLow, uUnder, uDark, uLine, uFaint, uShine, uInk;
@@ -90,6 +125,10 @@ const FRAG = /* glsl */ `
     vec3 V = normalize(cameraPosition - vP);
     // Drawn shapes seen edge-on would only leave ragged bits.
     if (uFlat > 0.5 && uReflect < 0.5 && abs(dot(N, V)) < 0.25) discard;
+    #ifdef SKIRT
+      // Under a dress nobody sees the top of her shorts, and folded over they would come through it. So would lines, which are drawn a little nearer than they are.
+      if (uSkirt > 0.5 && vRest.y > (uFlat > 0.5 ? 0.64 : ${COVERED.toFixed(3)})) discard;
+    #endif
     // Lit from beside the camera, as every view on the sheet is, in two flat tones.
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), V));
     #ifdef DYED
@@ -97,11 +136,42 @@ const FRAG = /* glsl */ `
       right *= 0.0;
     #endif
     vec3 L = normalize(V * 0.85 - right * 0.22 + vec3(0.0, uReflect > 0.5 ? -0.5 : 0.5, 0.0));
-    float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, dot(N, L)));
+    float light = dot(N, L);
+    #ifdef ARMPITS
+      // Where arm and back meet the skin is creased: next to a dress its shadow would be a few odd corners.
+      light += uSkirt * (1.0 - smoothstep(0.03, 0.055, distance(vec3(abs(vRest.x), vRest.yz), vec3(0.106, 1.15, -0.05))));
+    #endif
+    float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, light));
+    #ifdef SKIRT
+      // Her legs are in its shadow down to the knees, a little further behind. It goes by where they are at rest, so it keeps its edge as they bend.
+      float end = 0.4345 + 0.12 * vRest.z, soft = fwidth(vRest.y);
+      lit *= 1.0 - (1.0 - uFlat) * uSkirt * smoothstep(end - soft, end + soft, vRest.y);
+    #endif
     #ifdef DYED
       // The colour channels say what a point is: a line, drawn shadow, contour, or none of these.
-      vec3 col = mix(uMain, uDark, max(vTint.g, 1.0 - lit));
-      col = mix(mix(col, uLine, vTint.r), uInk, vTint.b) * uKey;
+      vec3 plain = uMain, dark = uDark;
+      float shadow = max(vTint.g, 1.0 - lit), line = vTint.r;
+      #ifdef ACCENT
+        plain = uAccent;
+      #elif defined(PRINT)
+        // Close up, edges stay as sharp as the screen allows; from afar the smaller versions of the picture blend them.
+        // Blue holds two things: half of it is a line, all of it ink.
+        vec4 print = texture2D(uPrint, vUv).rgbb * vec4(1.0, 1.0, 2.0, 2.0) - vec4(0.0, 0.0, 0.0, 1.0);
+        vec2 at = vUv * vec2(textureSize(uPrint, 0));
+        print = clamp((print - 0.5) * max(1.0, 1.0 / max(length(dFdx(at)), length(dFdy(at)))) + 0.5, 0.0, 1.0);
+        plain = mix(uMain, uAccent, print.r);
+        shadow = max(shadow, print.g);
+        line = max(line, print.b);
+      #endif
+      #if defined(ACCENT) || defined(PRINT)
+        dark = mix(plain * uDark / max(uMain, vec3(0.01)), uDark, 0.25);
+      #endif
+      vec3 col = mix(plain, dark, shadow);
+      col = mix(col, uLine, line);
+      #ifdef PRINT
+        col = mix(col, uInk, print.a);
+      #endif
+      col = mix(col, uInk, vTint.b) * uKey;
     #elif defined(HAIR)
       // The channels say what a point is; what is left of 1 is the first tone.
       float rest = 1.0 - vTint.r - vTint.g - vTint.b;
@@ -147,6 +217,18 @@ export interface ToonOptions {
   flat?: boolean;
   /** Colours for a mesh whose vertex colours say what a point is (see build.py). */
   dye?: Dye;
+  /** Flowers, shadows and lines on it (print.ts). The flowers have the dye's fourth colour. */
+  print?: THREE.Texture;
+  /** All of it has the dye's fourth colour. */
+  accent?: boolean;
+  /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress, or in the ink its colour brings along. */
+  brown?: boolean;
+  /** A dress whose skirt has bones of its own (cloth.ts): how far each arm is lifted, from 0 to 1. */
+  arms?: { value: THREE.Vector2 };
+  /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
+  skirt?: { value: number };
+  /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
+  armpits?: { value: number };
   /** The same for hair. `soft`: its shadows are gradients, as on the first model sheet; `crisp`: with an edge, as on the hair sheet. */
   hair?: { dye: HairDye; as: 'soft' | 'crisp' | 'lines' };
   /** Skin with a hairline: its first texture coordinate says how much of it is hair. */
@@ -161,10 +243,13 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
     uniforms: {
       ...look,
-      ...(o.dye && { ...o.dye, uInk: { value: CLOTH_INK } }),
+      ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
+      ...(o.print && { uPrint: { value: o.print } }),
+      ...(o.arms && { uArms: o.arms }),
+      ...((o.skirt ?? o.armpits) && { uSkirt: o.skirt ?? o.armpits }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
       uEdge: { value: o.edge ?? 0 },
@@ -181,22 +266,24 @@ const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && '
  *  Faces turned further away than `from` (0 edge-on, 1 fully) are no contour but the inner side of cloth or flying hair, and get
  *  the colour `inside`, or a dye's shadow. Hair brings its own ink. The rounder and thinner a shape, the further round its contour reaches.
  *  `cloth`: drawn in the darker ink of the clothes.
- *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well. */
-export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside)) => new THREE.ShaderMaterial({
+ *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well.
+ *  `skirt`: cloth whose colour says so (LINED in build.py) has an inner side of its own. Pulled askew, the contour would come out in front of it. */
+export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside), skirt = false) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(isHair(inside) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
+  defines: skirt ? { SPREADS: '' } : {},
+  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 }, uSkirt: { value: skirt ? 1 : 0 } },
   vertexShader: /* glsl */ `
     ${SKIN}
     attribute vec4 color;
     uniform float uWidth;
-    uniform float uHair;
+    uniform float uHair, uSkirt;
+    varying float vLined;
     varying float vAway;
     varying float vSwung;
     varying vec3 vP;
     void main() {
       vec3 at, n;
       place(at, n, vSwung);
-      vSwung *= uHair;
       vec4 w = modelMatrix * vec4(at, 1.0);
       vec3 N = normalize(mat3(modelMatrix) * n);
       float facing = dot(N, normalize(cameraPosition - w.xyz));
@@ -204,6 +291,10 @@ export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from:
       // Only the rim: what faces the camera would show as stray ink.
       float rim = 1.0 - smoothstep(0.3, 0.65, facing);
       w.xyz += N * uWidth * color.a * rim;
+      vLined = uSkirt * step(0.002, color.g) * step(color.g, 0.01);
+      // Bones that turned different ways shorten the normal between them.
+      w.xyz += normalize(w.xyz - cameraPosition) * 0.01 * vLined * max(vSwung, smoothstep(0.02, 0.15, 1.0 - length(n)));
+      vSwung *= uHair;
       vP = w.xyz;
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
@@ -212,10 +303,14 @@ export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from:
     uniform float uFrom;
     varying float vAway;
     varying float vSwung;
+    varying float vLined;
     varying vec3 vP;
     void main() {
       float flatness = abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), normalize(cameraPosition - vP)));
+      if (vLined > 0.99 && flatness > 0.3) discard;
       float away = max(vAway, flatness * vSwung);
+      // Where its inner side begins, close to her lap.
+      if (vLined > 0.01 && flatness > 0.5) away = 1.0;
       gl_FragColor = vec4(mix(uInk, uInside * uKey, smoothstep(uFrom - 0.03, uFrom + 0.03, away)), 1.0);
       #include <colorspace_fragment>
     }`,

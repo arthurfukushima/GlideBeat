@@ -110,12 +110,13 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .rack { display: flex; align-items: center; gap: 8px; min-height: 50px; margin: 0 -18px; padding: 2px 18px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x; }
 .chip { flex: none; min-height: 46px; padding: 0 13px; border: 1.5px solid var(--line); border-radius: 14px; background: #161b4c; font-size: 16px; font-weight: 600; }
 .chip.on { color: var(--ink); border-color: transparent; background: linear-gradient(100deg, #63f0ff, #a9b8ff 45%, #ff86d3); }
-.chip.busy { animation: blink 0.4s infinite alternate; }
+.chip[aria-busy] { animation: blink 0.4s infinite alternate; }
 /* Six and a half fit in a row: the cut-off one shows that it scrolls. */
 .swatch { --size: calc((100cqw - 18px) / 6.5 - 8px); flex: none; width: var(--size); height: var(--size); padding: 0; border: 3px solid transparent; border-radius: 50%; background: linear-gradient(135deg, var(--c) 62%, var(--d) 62%) padding-box, #ffffff30 border-box; }
 .swatch.on { border-color: #fff; box-shadow: 0 0 14px var(--cyan); }
 .rack :focus-visible { outline-offset: -4px; }
-.style .tabs { grid-template-columns: repeat(4, 1fr); }
+.style .tabs { display: flex; }
+.style .tabs button { flex: 1 1 auto; padding: 0 4px; font-size: min(16px, 4.2cqw); }
 .style .tabs .on { background: var(--cyan); }
 
 .intro.cover-all { background: rgb(6 8 34 / 0.985); animation: none; }

@@ -1,15 +1,24 @@
 // What the dancer can wear. Plain data: art/dancer builds the shapes, this file says which meshes belong to which piece.
 // Saved games store the ids, so don't rename them.
 
-/** Three flat tones, as on the model sheet. */
-export interface Colour { id: string; name: string; main: string; dark: string; line: string }
+/** Three flat tones, as on the model sheet, and for some pieces a fourth: the flowers of a dress, the soles of sandals.
+ *  `ink`: contour of a dark dress, on which her brown one would hardly show. */
+export interface Colour { id: string; name: string; main: string; dark: string; line: string; accent?: string; ink?: string }
 export interface Piece {
   id: string;
   name: string;
-  /** Meshes of dancer.glb that show while it is worn. */
+  /** Meshes that show while it is worn. */
   meshes: string[];
+  /** They are in a file of its own, src/dancer/clothes/<id>.glb, that is only loaded when she wears it. All others are in dancer.glb. */
+  file?: true;
+  /** It has a skirt. Two of these never go together. */
+  skirt?: true;
+  /** Long legs, which need more room under a skirt. */
+  trousers?: true;
   /** How far it stands off her back, in metres. Her hair rests on it. */
   thick?: number;
+  /** How much further than a T-shirt it stands off her chest, in metres: a braid lies on it. */
+  front?: number;
   /** The first one is the model sheet's. Pieces without colours look the way they were modelled. */
   colours: Colour[];
 }
@@ -21,10 +30,13 @@ function colour(id: string, name: string, main: string, dark?: string, line?: st
   const light = (parseInt(main.slice(1, 3), 16) * 0.3 + parseInt(main.slice(3, 5), 16) * 0.59 + parseInt(main.slice(5, 7), 16) * 0.11) / 255;
   return { id, name, main, dark: dark ?? tone(main, 0.7 + 0.16 * light), line: line ?? tone(main, 0.42 + 0.22 * light) };
 }
+const flowers = (accent: string, c: Colour, ink?: string): Colour => ({ ...c, accent, ...(ink && { ink }) });
+/** The soles of sandals are a little darker than their straps. */
+const sandal = (...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), accent: tone(c[2], 0.87) });
 
 export const WARDROBE = {
   top: [
-    { id: 'none', name: 'None', meshes: ['skin_top', 'cami', 'lines_top'], colours: [] },
+    { id: 'none', name: 'None', meshes: ['skin_top', 'cami', 'lines_top', 'lines_shoulders'], colours: [] },
     {
       id: 'tee', name: 'T-shirt', meshes: ['tee', 'tee_lines'], thick: 0.007,
       colours: [
@@ -41,10 +53,30 @@ export const WARDROBE = {
       ],
     },
   ],
+  /** Takes the place of the top, which stays chosen underneath. */
+  dress: [
+    { id: 'none', name: 'None', meshes: [], colours: [] },
+    {
+      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
+      colours: [
+        flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#e0c298', '#8f6c49')),
+        flowers('#b7cbe4', colour('white', 'White', '#fbf8f0')),
+        flowers('#8dbde3', colour('sky', 'Sky blue', '#c5e2f4')),
+        flowers('#8ccbab', colour('mint', 'Mint', '#cdeedc')),
+        flowers('#ee9db2', colour('pink', 'Pink', '#fad5dd')),
+        flowers('#ae9adb', colour('lavender', 'Lavender', '#ddd3f2')),
+        flowers('#f0a47a', colour('peach', 'Peach', '#fcd8c0')),
+        flowers('#f6b1a2', colour('red', 'Red', '#d2524d')),
+        // Dark cloth needs more room between its tones than the rule gives it, or bow and folds are lost from afar.
+        flowers('#a3b7e6', colour('navy', 'Navy', '#495a90', '#2f3b66', '#1c2446'), '#12131f'),
+        flowers('#d0b1ac', colour('black', 'Black', '#54505c', '#36333d', '#1d1b22'), '#0f0d12'),
+      ],
+    },
+  ],
   bottom: [
     { id: 'none', name: 'None', meshes: ['skin_bottom', 'shorts', 'lines_bottom'], colours: [] },
     {
-      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_lines'],
+      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_lines'], trousers: true,
       colours: [
         colour('dark-grey', 'Dark grey', '#6e6e6c', '#58575a', '#3b3835'),
         colour('black', 'Black', '#3f3e45'),
@@ -60,9 +92,9 @@ export const WARDROBE = {
     },
   ],
   shoes: [
-    { id: 'none', name: 'None', meshes: ['skin_shoes', 'lines_shoes'], colours: [] },
+    { id: 'none', name: 'None', meshes: ['skin_shoes', 'skin_ankles', 'lines_shoes', 'lines_ankles'], colours: [] },
     {
-      id: 'sneakers', name: 'Sneakers', meshes: ['sneakers', 'sneakers_lines', 'soles'],
+      id: 'sneakers', name: 'Sneakers', meshes: ['sneakers', 'sneakers_lines', 'soles', 'skin_ankles', 'lines_ankles'],
       colours: [
         colour('brown', 'Brown', '#726359', '#554c47', '#3f342d'),
         colour('black', 'Black', '#3f3e45'),
@@ -74,6 +106,21 @@ export const WARDROBE = {
         colour('mustard', 'Mustard', '#d9a83f'),
         colour('pink', 'Pink', '#ee9db4'),
         colour('lilac', 'Lilac', '#b3a2dc'),
+      ],
+    },
+    {
+      id: 'sandals', name: 'Sandals', meshes: ['sandals', 'sandals_soles', 'sandals_foot', 'sandals_lines'], file: true,
+      colours: [
+        sandal('tan', 'Tan', '#d09d75', '#b9815c', '#51250f'),
+        sandal('brown', 'Brown', '#85583f'),
+        sandal('black', 'Black', '#45414a'),
+        sandal('white', 'White', '#f5f0e6'),
+        sandal('gold', 'Gold', '#e3c077'),
+        sandal('silver', 'Silver', '#c8ccd6'),
+        sandal('red', 'Red', '#cb514b'),
+        sandal('pink', 'Pink', '#f1acbe'),
+        sandal('sky', 'Sky blue', '#9ccae9'),
+        sandal('mint', 'Mint', '#a3dcc1'),
       ],
     },
   ],
@@ -119,11 +166,15 @@ export type Slot = keyof typeof WARDROBE;
 export const SLOTS = Object.keys(WARDROBE) as Slot[];
 export const pieces = (slot: Slot): Piece[] => WARDROBE[slot];
 
-/** The piece worn in every slot, and the last colour chosen for each piece. */
-export interface Outfit { hair: string; hairColour: string; worn: Record<Slot, string>; colours: Record<string, string> }
+/** The piece chosen in every slot, and the last colour chosen for each piece. `under`: the bottom she wears under a dress. It is kept apart from
+ *  the one she wears without, and so is the top, so all of that is back when the dress comes off. */
+export interface Outfit { hair: string; hairColour: string; worn: Record<Slot, string>; under: string; colours: Record<string, string> }
 
-/** Everything on, in the sheet's colours. */
-export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', bottom: 'pants', shoes: 'sneakers' }, colours: {} });
+/** T-shirt, pants and sneakers in the sheet's colours. */
+export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers' }, under: 'none', colours: {} });
+
+/** Whether two pieces can be worn together. */
+export const goWith = (a: Piece, b: Piece) => !(a.skirt && b.skirt);
 
 /** An outfit from saved data. Keeps what still exists; anything missing or broken goes back to the sheet's look. */
 export function cleanOutfit(raw: unknown): Outfit {
@@ -141,7 +192,8 @@ export function cleanOutfit(raw: unknown): Outfit {
       if (has(colours, colour)) out.colours[id] = colour;
     }
   }
-  return out;
+  if (has(pieces('bottom'), from.under)) out.under = from.under;
+  return fit(out);
 }
 
 export const hairOf = (outfit: Outfit) => ({
@@ -149,8 +201,46 @@ export const hairOf = (outfit: Outfit) => ({
   colour: HAIR_COLOURS.find((c) => c.id === outfit.hairColour) ?? HAIR_COLOURS[0],
 });
 
-/** The piece worn in a slot and its colour, if it has any. */
-export function worn(outfit: Outfit, slot: Slot): { piece: Piece; colour?: Colour } {
-  const piece = pieces(slot).find((p) => p.id === outfit.worn[slot]) ?? pieces(slot)[0];
+export interface Worn { piece: Piece; colour?: Colour }
+/** The piece chosen in a slot and its colour, if it has any. For bottoms that is the one under the dress while she has a dress on. */
+export function worn(outfit: Outfit, slot: Slot): Worn {
+  const id = slot === 'bottom' && inDress(outfit) ? outfit.under : outfit.worn[slot];
+  const piece = pieces(slot).find((p) => p.id === id) ?? pieces(slot)[0];
   return { piece, colour: piece.colours.find((c) => c.id === outfit.colours[piece.id]) ?? piece.colours[0] };
 }
+export const inDress = (outfit: Outfit) => outfit.worn.dress !== 'none';
+/** A dress takes the place of the top. */
+export const hidden = (outfit: Outfit, slot: Slot) => slot === 'top' && inDress(outfit);
+
+/** What she really has on. */
+export const shown = (outfit: Outfit): Worn[] => SLOTS.filter((slot) => !hidden(outfit, slot)).map((slot) => worn(outfit, slot));
+
+/** What a slot has for her now: under a dress nothing that has a skirt too. */
+export const choices = (outfit: Outfit, slot: Slot) => pieces(slot).filter((p) => slot !== 'bottom' || !inDress(outfit) || goWith(worn(outfit, 'dress').piece, p));
+
+function put(outfit: Outfit, slot: Slot, id: string, under = inDress(outfit)) {
+  if (slot === 'bottom' && under) outfit.under = id;
+  else outfit.worn[slot] = id;
+}
+
+/** Takes off what doesn't go with something else she has on. `first` stays. */
+function fit(outfit: Outfit, first?: Slot) {
+  for (const slot of [...(first ? [first] : []), ...SLOTS]) for (const other of SLOTS) {
+    if (slot === other || hidden(outfit, slot) || hidden(outfit, other)) continue;
+    if (!goWith(worn(outfit, slot).piece, worn(outfit, other).piece)) put(outfit, other, 'none');
+  }
+  return outfit;
+}
+
+/** The outfit after she chose a piece. A dress goes on without anything under it, and a top instead of a dress.
+ *  `under`: whether a bottom is meant for under the dress, if she chose it a while ago. */
+export function choose(outfit: Outfit, slot: Slot, id: string, under = inDress(outfit)): Outfit {
+  const out = { ...outfit, worn: { ...outfit.worn } };
+  if (slot === 'dress' && !inDress(outfit)) out.under = 'none';
+  if (slot === 'top') out.worn.dress = 'none';
+  put(out, slot, id, under);
+  return fit(out, slot);
+}
+
+/** The outfit without pieces that are not there, because their files could not be loaded. */
+export const without = (outfit: Outfit, missing: (piece: Piece) => boolean) => SLOTS.reduce((o, slot) => (missing(worn(o, slot).piece) ? choose(o, slot, 'none') : o), outfit);

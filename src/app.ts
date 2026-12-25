@@ -7,8 +7,8 @@ import { makeLayout } from './game/layout.ts';
 import { GameLogic } from './game/logic.ts';
 import { Playfield } from './game/playfield.ts';
 import { Session } from './game/session.ts';
-import { type DancerFile, loadHair } from './dancer/model.ts';
-import { hairOf, HAIRSTYLES, worn } from './dancer/wardrobe.ts';
+import { type Clothes, type DancerFile, loadHair, loadPiece } from './dancer/model.ts';
+import { choose, hairOf, HAIRSTYLES, hidden, inDress, type Piece, pieces, type Slot, SLOTS, without, worn } from './dancer/wardrobe.ts';
 import type { Section } from './music/score.ts';
 import { MENU, SONGS, type SongDef, TUTORIAL } from './songs/index.ts';
 import { type Shot, Stage } from './stage/stage.ts';
@@ -37,7 +37,10 @@ export class App {
   private readonly files = new Map<string, Promise<unknown>>();
   private before: ScreenName = 'title';
   private styleTab: ui.StyleTab = 'hair';
-  private hairJob = 0;
+  /** The files of clothes that have arrived so far. */
+  private readonly clothes: Clothes;
+  /** Pieces on their way to her, by the tab they were chosen in. */
+  private readonly coming = new Map<ui.StyleTab, { id: string }>();
   private last = performance.now();
   private idleT = 0;
   private idleBeat = -1;
@@ -59,12 +62,13 @@ export class App {
   private warmGame: GameLogic | null = null;
   readonly frameTimes: number[] = [];
 
-  constructor(dancer: DancerFile, hair: DancerFile) {
+  constructor(dancer: DancerFile, hair: DancerFile, clothes: Clothes) {
+    this.clothes = clothes;
     const q = new URLSearchParams(location.search);
     const auto = q.get('auto');
     this.bot = auto === 'perfect' || auto === 'sloppy' || auto === 'none' ? auto : null;
     if (q.has('hands')) this.hands = q.get('hands') === '2' ? 2 : 1;
-    this.stage = new Stage(this.stageEl, dancer, hair, save.outfit);
+    this.stage = new Stage(this.stageEl, dancer, hair, clothes, this.outfit);
     this.field = new Playfield(this.fieldEl);
     this.hud = new Hud($('#hud'));
     this.field.onOrb = (p) => {
@@ -80,6 +84,8 @@ export class App {
     // Browsers block sound until a tap, so the menu music starts from a splash screen.
     this.show(this.bot && want ? 'title' : 'splash');
     if (this.bot && want) void audio.unlock().then(() => this.play(want, d ?? 'easy', Number(q.get('from') ?? 0)));
+    const lost = this.lost().map((slot) => worn(save.outfit, slot).piece.name);
+    if (lost.length) this.missing(lost.join(' and '));
     requestAnimationFrame(this.loop);
   }
 
@@ -127,7 +133,7 @@ export class App {
     this.screen = name;
     const html: Partial<Record<ScreenName, () => string>> = {
       splash: ui.splashScreen, title: () => ui.titleScreen(this.hands), first: ui.firstTimeScreen, select: () => ui.selectScreen(this.song, this.diff, this.hands), settings: ui.settingsScreen,
-      calibrate: ui.calibrateScreen, style: () => ui.styleScreen(this.styleTab), ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
+      calibrate: ui.calibrateScreen, style: ui.styleScreen, ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
       fail: () => ui.failScreen(Math.round((this.session?.progress ?? 0) * 100)),
     };
     const scroll = this.screens.querySelector('.songs')?.scrollTop ?? 0;
@@ -140,7 +146,10 @@ export class App {
     this.fieldEl.classList.toggle('live', name === 'play');
     if (name === 'splash' || name === 'title' || name === 'first') this.setShot('title');
     if (name === 'select') this.setShot('select');
-    if (name === 'style') this.showStyleTab(this.styleTab);
+    if (name === 'style') {
+      this.showStyleTab(this.styleTab);
+      for (const slot of this.lost()) void this.pickClothes(slot, worn(save.outfit, slot).piece.id, inDress(save.outfit));
+    }
     else this.stage.dancer.faceFront();
     if (name === 'play' || name === 'loading') this.setShot('play');
     // While the theme plays, its sections set the colours.
@@ -150,72 +159,113 @@ export class App {
     else this.cal = null;
   }
 
+  /** Clothes with a file of their own that has not arrived. */
+  private readonly absent = ({ id, file }: Piece) => !!file && !this.clothes.has(id);
+  /** What she has on: the saved outfit without clothes that could not be loaded. */
+  private get outfit() {
+    return without(save.outfit, this.absent);
+  }
+  /** Where she should have on something that could not be loaded. */
+  private lost() {
+    return SLOTS.filter((slot) => !hidden(save.outfit, slot) && this.absent(worn(save.outfit, slot).piece));
+  }
+
   private showStyleTab(tab: ui.StyleTab) {
     this.styleTab = tab;
-    $('#style-sheet').innerHTML = ui.styleSheet(tab);
+    this.refresh();
     this.showPicked();
     this.setShot(tab === 'hair' ? 'styleHair' : tab === 'shoes' ? 'styleShoes' : 'style');
+  }
+
+  /** Brings the rows of the style screen up to date. Buttons that stay are only marked anew, and with them the focus and the scroll position stay. */
+  private refresh() {
+    if (this.screen !== 'style') return;
+    const sheet = $('#style-sheet'), next = document.createElement('div');
+    next.innerHTML = ui.styleSheet(this.outfit, this.styleTab, this.coming.get(this.styleTab)?.id);
+    if (!sheet.children.length) return sheet.replaceChildren(...next.children);
+    const copy = (from: Element, to: Element, ...names: string[]) => names.forEach((n) => from.hasAttribute(n) ? to.setAttribute(n, from.getAttribute(n)!) : to.removeAttribute(n));
+    const items = (row: Element) => [...row.children].map((b) => b.textContent! + b.getAttribute('style')).join();
+    for (const [i, row] of [...next.children].entries()) {
+      const old = sheet.children[i];
+      copy(row, old, 'aria-label');
+      if (items(old) !== items(row)) old.replaceChildren(...row.children);
+      else [...row.children].forEach((b, k) => copy(b, old.children[k], 'class', 'aria-pressed', 'aria-busy'));
+    }
   }
 
   private showPicked() {
     this.screens.querySelectorAll('.rack .on').forEach((el) => el.scrollIntoView({ block: 'nearest', inline: 'center' }));
   }
 
-  /** Marks an item of a row as chosen. The row stays, and with it its scroll position and the focus. */
-  private mark(row: string, id: string, busy = false) {
-    for (const b of this.screens.querySelectorAll<HTMLElement>(`#${row} button`)) {
-      const on = b.dataset.id === id;
-      b.classList.toggle('on', on);
-      b.classList.toggle('busy', on && busy);
-      b.setAttribute('aria-pressed', String(on));
-    }
-  }
-
   private changed() {
     persist();
-    this.stage.dancer.wear(save.outfit);
+    this.stage.dancer.wear(this.outfit, this.clothes);
     this.stage.dancer.pulse(0.6);
+    this.refresh();
   }
 
   private pickColour(id: string) {
     const { outfit } = save, tab = this.styleTab;
     if (tab === 'hair') outfit.hairColour = id;
-    else outfit.colours[worn(outfit, tab).piece.id] = id;
-    this.mark('colours', id);
+    else outfit.colours[worn(this.outfit, tab).piece.id] = id;
     this.changed();
   }
 
-  private pickPiece(id: string) {
+  private async pickPiece(id: string) {
     const tab = this.styleTab;
-    if (tab === 'hair') return void this.pickHair(id);
-    save.outfit.worn[tab] = id;
-    this.mark('pieces', id);
-    // Every piece has its own colours.
-    $('#colours').innerHTML = ui.colourRack(tab);
-    this.showPicked();
-    this.changed();
+    await (tab === 'hair' ? this.pickHair(id) : this.pickClothes(tab, id));
+    // A slow download may end while another tab is open.
+    if (this.styleTab === tab) this.showPicked();
   }
 
-  /** She keeps the hairstyle she has until the new one has arrived. */
+  /** Waits for a piece while she keeps what she has on. Nothing comes back if it can't be loaded, or if another one was chosen instead by then. */
+  private async bring<T>(tab: ui.StyleTab, id: string, name: string, file: Promise<T>) {
+    const job = { id };
+    this.coming.set(tab, job);
+    this.refresh();
+    const got = await file.catch(() => null);
+    // Putting something on for the first time takes longer than a frame, so not in the middle of a song.
+    while (this.session) await new Promise((r) => setTimeout(r, 200));
+    if (this.coming.get(tab) !== job) return null;
+    this.coming.delete(tab);
+    this.refresh();
+    if (!got) this.missing(name);
+    return got;
+  }
+
   private async pickHair(id: string) {
-    const job = ++this.hairJob, { dancer } = this.stage;
-    // The rows may show another tab by the time a slow download ends.
-    const mark = (id: string, busy = false) => this.styleTab === 'hair' && this.mark('pieces', id, busy);
-    mark(id, id !== save.outfit.hair);
-    if (id === save.outfit.hair) return;
-    try {
-      const file = await loadHair(id);
-      if (job !== this.hairJob) return;
-      save.outfit.hair = id;
-      dancer.setHair(file, hairOf(save.outfit).style);
-      this.changed();
-      // A turn shows it from all sides, and how it swings.
-      if (this.screen === 'style') dancer.trigger('spinR', { t: this.dancerTime, spb: 0.62, tier: 1 });
-    } catch {
-      if (job !== this.hairJob) return;
-      this.toast(`${HAIRSTYLES.find((h) => h.id === id)!.name} could not be loaded. Check the connection and try again.`);
-    }
-    mark(save.outfit.hair);
+    const file = await this.bring('hair', id, HAIRSTYLES.find((h) => h.id === id)!.name, loadHair(id));
+    if (!file || id === save.outfit.hair) return;
+    save.outfit.hair = id;
+    this.stage.dancer.setHair(file, hairOf(save.outfit).style);
+    this.changed();
+    this.turnRound();
+  }
+
+  /** `under`: whether a bottom is meant for under a dress. */
+  private async pickClothes(slot: Slot, id: string, under = inDress(this.outfit)) {
+    const piece = pieces(slot).find((p) => p.id === id)!;
+    // Of a dress and a top, the last one chosen counts.
+    if (slot === 'top') this.coming.delete('dress');
+    if (slot === 'dress' && id !== 'none') this.coming.delete('top');
+    const fetch = async () => {
+      if (piece.file) this.clothes.set(id, await loadPiece(piece));
+      return true;
+    };
+    if (!(await this.bring(slot, id, piece.name, fetch()))) return;
+    const before = inDress(this.outfit);
+    save.outfit = choose(save.outfit, slot, id, under);
+    this.changed();
+    if (!before && inDress(this.outfit)) this.turnRound();
+  }
+
+  /** Shows a new hairstyle or dress from all sides, and how it swings. */
+  private turnRound() {
+    if (this.screen === 'style') this.stage.dancer.trigger('spinR', { t: this.dancerTime, spb: 0.62, tier: 1 });
+  }
+
+  private missing(name: string) {
+    this.toast(`${name} could not be loaded. Check the connection and try again.`);
   }
 
   toast(text: string) {
@@ -537,7 +587,7 @@ export class App {
         this.showStyleTab(el.dataset.tab as ui.StyleTab);
         break;
       case 'piece':
-        this.pickPiece(el.dataset.id!);
+        void this.pickPiece(el.dataset.id!);
         break;
       case 'colour':
         this.pickColour(el.dataset.id!);

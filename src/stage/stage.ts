@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import type { Quality } from '../core/store.ts';
 import { Dancer } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
-import type { DancerFile } from '../dancer/model.ts';
+import type { Clothes, DancerFile } from '../dancer/model.ts';
 import { hairOf, type Outfit } from '../dancer/wardrobe.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
@@ -62,9 +62,9 @@ export class Stage {
   private readonly freq = new Uint8Array(256);
   calm = false;
 
-  constructor(canvas: HTMLCanvasElement, dancer: DancerFile, hair: DancerFile, outfit: Outfit) {
+  constructor(canvas: HTMLCanvasElement, dancer: DancerFile, hair: DancerFile, clothes: Clothes, outfit: Outfit) {
     this.dancer = new Dancer(dancer, hair, hairOf(outfit).style);
-    this.dancer.wear(outfit);
+    this.dancer.wear(outfit, clothes);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#05040f');
     const { scene } = this;

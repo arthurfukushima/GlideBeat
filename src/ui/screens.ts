@@ -1,6 +1,6 @@
 import { DIFFICULTIES, type Difficulty, type Hands } from '../charts/types.ts';
 import { bestKey, save } from '../core/store.ts';
-import { HAIR_COLOURS, HAIRSTYLES, pieces, type Slot, worn } from '../dancer/wardrobe.ts';
+import { choices, HAIR_COLOURS, HAIRSTYLES, hidden, type Outfit, type Slot, worn } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
 import { SONGS, type SongDef } from '../songs/index.ts';
 import { badge, cover, ICON } from './icons.ts';
@@ -35,38 +35,34 @@ export const titleScreen = (hands: Hands) => `
   </section>`;
 
 export type StyleTab = 'hair' | Slot;
-export const STYLE_TABS: { id: StyleTab; name: string }[] = [{ id: 'hair', name: 'Hair' }, { id: 'top', name: 'Top' }, { id: 'bottom', name: 'Bottoms' }, { id: 'shoes', name: 'Shoes' }];
+export const STYLE_TABS: { id: StyleTab; name: string }[] = [{ id: 'hair', name: 'Hair' }, { id: 'top', name: 'Top' }, { id: 'dress', name: 'Dress' }, { id: 'bottom', name: 'Bottoms' }, { id: 'shoes', name: 'Shoes' }];
 
 /** What a tab offers and which of it she has on. */
-function offer(tab: StyleTab) {
-  const { outfit } = save;
+function offer(outfit: Outfit, tab: StyleTab) {
   if (tab === 'hair') return { pieces: HAIRSTYLES, piece: outfit.hair, colours: HAIR_COLOURS, colour: outfit.hairColour };
+  if (hidden(outfit, tab)) return { pieces: choices(outfit, tab), colours: [], note: 'She wears a dress instead.' };
   const { piece, colour } = worn(outfit, tab);
-  return { pieces: pieces(tab), piece: piece.id, colours: piece.colours, colour: colour?.id };
+  return { pieces: choices(outfit, tab), piece: piece.id, colours: piece.colours, colour: colour?.id };
 }
 const pick = (act: string, id: string, on: boolean) => `class="${act === 'colour' ? 'swatch' : 'chip'} ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" aria-pressed="${on}"`;
 
-export function colourRack(tab: StyleTab) {
-  const { colours, colour } = offer(tab);
-  if (!colours.length) return '<p>No colours for this one.</p>';
-  return colours.map((c) => `<button ${pick('colour', c.id, c.id === colour)} aria-label="${c.name}" title="${c.name}" style="--c:${c.main};--d:${c.dark}"></button>`).join('');
-}
-
-export function styleSheet(tab: StyleTab) {
-  const { pieces, piece } = offer(tab), { name } = STYLE_TABS.find((t) => t.id === tab)!;
-  const chips = pieces.map((p) => `<button ${pick('piece', p.id, p.id === piece)}>${p.name}</button>`).join('');
+/** `outfit`: what she has on. `coming`: a piece of this tab on its way to her. */
+export function styleSheet(outfit: Outfit, tab: StyleTab, coming?: string) {
+  const { pieces, piece, colours, colour, note } = offer(outfit, tab), { name } = STYLE_TABS.find((t) => t.id === tab)!;
+  const chips = pieces.map((p) => `<button ${pick('piece', p.id, p.id === (coming ?? piece))}${p.id === coming ? ' aria-busy="true"' : ''}>${p.name}</button>`).join('');
+  const swatches = colours.map((c) => `<button ${pick('colour', c.id, c.id === colour)} aria-label="${c.name}" title="${c.name}" style="--c:${c.main};--d:${c.dark}"></button>`).join('');
   const tabs = STYLE_TABS.map((t) => `<button class="${t.id === tab ? 'on' : ''}" data-act="style-tab" data-tab="${t.id}" aria-pressed="${t.id === tab}">${t.name}</button>`).join('');
   return `
     <div class="rack" id="pieces" role="group" aria-label="${name}">${chips}</div>
-    <div class="rack" id="colours" role="group" aria-label="${name}: colour">${colourRack(tab)}</div>
+    <div class="rack" id="colours" role="group" aria-label="${name}: colour">${swatches || `<p>${note ?? 'No colours for this one.'}</p>`}</div>
     <div class="tabs" role="group" aria-label="What to change">${tabs}</div>`;
 }
 
-export const styleScreen = (tab: StyleTab) => `
+export const styleScreen = () => `
   <section class="screen style">
     <header><button class="icon-btn" data-act="close-style" aria-label="Back">${ICON.back}</button><h2>Style</h2><span class="icon-btn blank"></span></header>
     <p class="hint">Drag to turn her</p>
-    <div class="sheet" id="style-sheet">${styleSheet(tab)}</div>
+    <div class="sheet" id="style-sheet"></div>
   </section>`;
 
 export const firstTimeScreen = () => `

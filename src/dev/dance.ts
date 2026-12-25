@@ -6,7 +6,7 @@
 //     &yaw=90      &zoom=1.6  &y=0.8    camera: angle, closer to the head, height it looks at
 import * as THREE from 'three';
 import { Dancer } from '../dancer/dancer.ts';
-import { loadDancer, loadHair } from '../dancer/model.ts';
+import { loadClothes, loadDancer, loadHair } from '../dancer/model.ts';
 import { MOVES } from '../dancer/moves.ts';
 import { hairOf, HAIRSTYLES } from '../dancer/wardrobe.ts';
 import { wearFrom } from './wear.ts';
@@ -19,7 +19,7 @@ const ids = q.get('hairs')?.split(',') ?? (q.has('hair') ? [hairOf(outfit).style
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
 renderer.setScissorTest(true);
-const file = await loadDancer();
+const file = await loadDancer(), clothes = await loadClothes(outfit);
 const floor = () => {
   const m = new THREE.Mesh(new THREE.CircleGeometry(0.9, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2c2766', transparent: true, opacity: 0.75 }));
   m.position.y = -0.002;
@@ -28,7 +28,7 @@ const floor = () => {
 const dancers = await Promise.all(ids.map(async (id) => {
   const style = HAIRSTYLES.find((h) => h.id === id)!;
   const d = new Dancer(file, await loadHair(id), style);
-  d.wear(outfit);
+  d.wear(outfit, clothes);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#1d1840');
   scene.add(d.group, d.reflection, ...d.shadowMeshes, floor());

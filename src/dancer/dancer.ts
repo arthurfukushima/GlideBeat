@@ -1,15 +1,19 @@
 import * as THREE from 'three';
 import type { Judge } from '../game/scoring.ts';
+import { Cloth } from './cloth.ts';
 import type { Mood } from './face.ts';
 import { ALWAYS, type Chain, chainOf, HAIR_MOVES } from './hair.ts';
 import { look } from './materials.ts';
-import { type DancerFile, DancerModel } from './model.ts';
-import { type Hairstyle, type Outfit, worn } from './wardrobe.ts';
+import { type Clothes, type DancerFile, DancerModel } from './model.ts';
+import { type Hairstyle, type Outfit, shown } from './wardrobe.ts';
 import { MOVES, type Move } from './moves.ts';
-import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
+import { type HandPose, type HandShape, type Pose, POSES, SKIRT_POSES, type V3 } from './poses.ts';
+import { SKIRTS } from './skirt.ts';
 import { type Ball, Strand } from './strand.ts';
 
 const DEG = Math.PI / 180;
+/** From her wrist to the middle of her hand. */
+const FIST = 0.06;
 /** Middle of the head above its joint. */
 const HEAD_MIDDLE = 0.127;
 /** Hand positions in the poses are given for a head of this size. */
@@ -131,6 +135,9 @@ export class Dancer {
   private readonly from = newBody();
   private readonly cur = newBody();
   private pose: Pose = POSES.neutral;
+  private poseName = 'neutral';
+  /** The time of the last picture. */
+  private now = 0;
   private strength = 1;
   private blendT = 0;
   private blendDur = 0.2;
@@ -177,6 +184,10 @@ export class Dancer {
   private readonly shadows: THREE.Mesh[] = [];
   /** Thickness of what she wears on her back. */
   private padding = 0;
+  private paddingFront = 0;
+  /** The skirt she wears, and whether there are trousers under it. */
+  private cloth?: Cloth;
+  private trousers = false;
 
   /** `hair` is the file of `style`. */
   constructor(file: DancerFile, hair: DancerFile, style: Hairstyle) {
@@ -262,9 +273,23 @@ export class Dancer {
     }
   }
 
-  wear(outfit: Outfit) {
-    this.model.wear(outfit);
-    this.padding = worn(outfit, 'top').piece.thick ?? 0;
+  /** `clothes`: files of pieces that are new to her (model.ts). */
+  wear(outfit: Outfit, clothes?: Clothes) {
+    this.model.wear(outfit, clothes);
+    const now = shown(outfit).map(({ piece }) => piece), skirt = now.map(({ id }) => SKIRTS[id]).find(Boolean);
+    this.padding = Math.max(...now.map(({ thick }) => thick ?? 0));
+    this.paddingFront = Math.max(...now.map(({ front }) => front ?? 0));
+    this.trousers = now.some(({ trousers }) => trousers);
+    if (skirt !== this.cloth?.skirt) this.cloth = skirt && new Cloth(skirt, this.model);
+    // A pose she holds may look different in a skirt.
+    if (this.posed(this.poseName) !== this.pose) this.setPose(this.poseName, this.now, 0.25, 0, this.strength);
+  }
+
+  /** A pose the way she does it in what she wears. */
+  private posed(name: string) {
+    const pose = (this.cloth && SKIRT_POSES[name]) ?? POSES[name];
+    if (!pose) throw new Error(`Unknown pose "${name}"`);
+    return pose;
   }
 
   get shadowMeshes() {
@@ -272,13 +297,13 @@ export class Dancer {
   }
 
   private setPose(name: string, t: number, dur: number, snap: number, strength = 1) {
-    const next = POSES[name];
-    if (!next) throw new Error(`Unknown pose "${name}"`);
+    this.pose = this.posed(name);
+    this.poseName = name;
     copyBody(this.from, this.cur);
-    this.pose = next;
     this.blendT = t;
-    this.blendDur = dur;
-    this.snap = snap;
+    const { slow } = this.pose;
+    this.blendDur = Math.max(dur, slow ?? 0);
+    this.snap = slow ? Math.min(snap, 0.6) : snap;
     this.strength = strength;
   }
 
@@ -309,7 +334,7 @@ export class Dancer {
   }
 
   stumble(t: number, spb: number) {
-    if (t < this.moveT + 0.2 && this.pose === POSES.stumble) return;
+    if (t < this.moveT + 0.2 && this.poseName === 'stumble') return;
     this.trigger('stumble', { t, spb, judge: 'great', tier: 0 });
     if (Math.floor(t * 7) % 2) this.setPose('stumbleR', t, 0.17, 0.9);
     this.moveEnd = t + Math.max(0.45, spb * 0.9);
@@ -393,6 +418,7 @@ export class Dancer {
   }
 
   update(t: number, beat: number, dt: number, energy: number) {
+    this.now = t;
     this.choreograph(t, beat, energy);
     const { cur, from, pose, group } = this;
     const x = clamp01((t - this.blendT) / this.blendDur);
@@ -426,7 +452,7 @@ export class Dancer {
     const sway = Math.sin(beat * Math.PI) * 0.012 * (0.5 + energy);
 
     // Feet.
-    const kf = smooth(clamp01(x * 1.15));
+    const kf = pose.slow ? kc : smooth(clamp01(x * 1.15));
     for (const i of [0, 1] as const) {
       const a = from.foot[i];
       const b = i ? pose.fr : pose.fl;
@@ -435,7 +461,7 @@ export class Dancer {
       o.x = mix(a.x, b.x, kf); o.z = mix(a.z, b.z, kf);
       o.yaw = mix(a.yaw, b.yaw, kf); o.toe = mix(a.toe, b.toe, kf);
       o.up = mix(a.up, b.up, kf);
-      const lift = Math.sin(Math.PI * kf) * Math.min(0.08, dist * 0.35);
+      const lift = Math.sin(Math.PI * kf) * Math.min(0.08, dist * 0.35) * (pose.slow ? 0.3 : 1);
       this.placeFoot(i, o, lift, ankles[i]);
     }
 
@@ -494,6 +520,8 @@ export class Dancer {
       cur.elbow[i].lerpVectors(from.elbow[i], tmpC.set(...h.elbow), kc);
       tmpC.addVectors(sh, out);
       solve(sh, tmpC, this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
+      // A hand on her hip lies on the skirt, not in it.
+      if (this.cloth?.outside(tmpA.subVectors(P.wr[i], P.el[i]).setLength(FIST).add(P.wr[i]), hip, qh, tmpB)) solve(sh, tmpC.add(tmpB), this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
       // Fingers take the new shape once most of the way into the pose.
       if (x > 0.35) this.arms[i].shape = h.shape;
       this.placeArm(i, dt);
@@ -516,6 +544,10 @@ export class Dancer {
     group.updateMatrixWorld(true);
     this.heart.copy(chestC).applyMatrix4(group.matrixWorld);
     this.swingHair(dt, skull, headC, pivot, qc);
+    if (this.cloth) {
+      this.cloth.update(dt, this.trousers, group.matrixWorld);
+      model.dressed();
+    }
 
     // Face.
     const blinking = t % 3.7 < 0.11 || (t + 1.3) % 5.9 < 0.1;
@@ -602,15 +634,16 @@ export class Dancer {
     for (const side of ['back', 'front'] as const) {
       const balls = this.balls[side];
       let used = 0;
-      const ball = (r: number, set: (at: THREE.Vector3) => THREE.Vector3, push?: THREE.Vector3) => {
+      const ball = (r: number, set: (at: THREE.Vector3) => THREE.Vector3, push?: THREE.Vector3, more = 0) => {
         const b = balls[used++] ??= { at: vec(), r };
         set(b.at).applyMatrix4(matrixWorld);
-        b.r = r;
+        b.r = r + more;
         b.push = push;
+        b.more = more;
       };
       const sweep = side === 'back' ? behind : before;
       ball(0.11, (at) => at.copy(headC));
-      for (const [x, y, z, r] of side === 'back' ? BACK : FRONT) ball(r + padding, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest), side === 'back' ? over : before);
+      for (const [x, y, z, r] of side === 'back' ? BACK : FRONT) ball(r + padding, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest), side === 'back' ? over : before, side === 'back' ? 0 : this.paddingFront);
       for (const i of [0, 1] as const) {
         const [sh, el, wr] = arm(i);
         ball(0.07 + padding, (at) => at.copy(sh), sweep);
@@ -650,7 +683,7 @@ export class Dancer {
     for (const lock of this.locks) {
       const { chain, strand, root, on, onChest, carried } = lock;
       tmpA.copy(root).applyQuaternion(on.quaternion).add(on.position).applyMatrix4(matrixWorld);
-      onChest?.forEach((p, i) => carried![i].copy(p).applyQuaternion(qc).add(chest).applyMatrix4(matrixWorld));
+      onChest?.forEach((p, i) => carried![i].copy(p).setZ(p.z + this.paddingFront).applyQuaternion(qc).add(chest).applyMatrix4(matrixWorld));
       const turn = chain.on ? P.qOn.copy(qGroup).multiply(on.quaternion) : qWorld;
       strand.update(tmpA, turn, chain.on ? P.level.copy(turn).slerp(heading, 0.5) : chain.lies && chain.side === 'back' ? onBack : heading, dt, this.balls[chain.side], carried && { to: carried, share: chain.lies! * lying });
       if (chain.linked) together.push(lock);

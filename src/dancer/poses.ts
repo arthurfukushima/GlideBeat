@@ -33,6 +33,8 @@ export interface Pose {
   fl: FootPose;
   fr: FootPose;
   mood?: Mood;
+  /** Least time to get into it, in seconds: a skirt can't follow faster. Her feet then move with her hips, so her knees don't come up first. */
+  slow?: number;
 }
 
 const h = (from: HandPose['from'], at: V3, elbow: V3 = [0, -1, -0.3], shape: HandShape = 'open'): HandPose => ({ from, at, elbow, shape });
@@ -237,19 +239,38 @@ const BASE = {
   }),
 } satisfies Record<string, Pose>;
 
+/** What she does differently in a skirt: her hips stay above her knees, so the cloth can hang over them, and she takes more time. */
+const IN_SKIRT: Partial<Record<keyof typeof BASE, Partial<Pose>>> = {
+  runA: { hip: [0.02, -0.03, 0], fl: f(-0.1, 0.11, -4, 0.1, 40) },
+  tuckJump: { hip: [0, 0.02, 0], fl: f(-0.08, -0.24, -6, 0.34, 60), fr: f(0.08, -0.24, 6, 0.34, 60) },
+  twirl: { fr: f(0.1, 0.03, 30, 0.14, 44) },
+  lunge: { hip: [-0.17, -0.2, 0.03] },
+  kick: { fl: f(-0.5, 0.14, -46, 0.3, 24) },
+  squat: { hip: [0, -0.28, -0.07], hl: h('sh', [-0.4, -0.72, 0.6], [-1, 0.1, -0.2]), hr: h('sh', [0.4, -0.72, 0.6], [1, 0.1, -0.2]) },
+  powerFists: {},
+  dropLow: { hip: [0.04, -0.27, -0.1], hipR: [28, -10, 0], fl: f(-0.28, 0.1, -42), fr: f(0.18, -0.02, 24, 0, 34) },
+  floorSlap: { hip: [0, -0.38, -0.14], hipR: [30, 0, 0], chest: [52, 0, 0], head: [-72, 0, 0], hl: h('floor', [-0.07, 0.05, 0.42], [-1, 0.3, 0.6]), hr: h('floor', [0.07, 0.05, 0.42], [1, 0.3, 0.6]), fl: f(-0.14, -0.2, -10, 0, 38), fr: f(0.14, -0.2, 10, 0, 38), slow: 0.28 },
+};
+
 function mirror(a: Pose): Pose {
   const flip = (x: HandPose): HandPose => ({ ...x, at: [-x.at[0], x.at[1], x.at[2]], elbow: [-x.elbow[0], x.elbow[1], x.elbow[2]] });
   const foot = (x: FootPose): FootPose => ({ ...x, x: -x.x, yaw: -x.yaw });
   const rot = (v: V3): V3 => [v[0], -v[1], -v[2]];
   return {
     hip: [-a.hip[0], a.hip[1], a.hip[2]], hipR: rot(a.hipR), chest: rot(a.chest), head: rot(a.head),
-    hl: flip(a.hr), hr: flip(a.hl), fl: foot(a.fr), fr: foot(a.fl), mood: a.mood,
+    hl: flip(a.hr), hr: flip(a.hl), fl: foot(a.fr), fr: foot(a.fl), mood: a.mood, slow: a.slow,
   };
 }
 
 /** Every pose, plus an "R" mirror of each: "point" / "pointR". */
 export const POSES: Record<string, Pose> = {};
+/** The ones that are different in a skirt. */
+export const SKIRT_POSES: Record<string, Pose> = {};
 for (const [name, pose] of Object.entries(BASE)) {
   POSES[name] = pose;
   POSES[`${name}R`] = mirror(pose);
+  const own = IN_SKIRT[name as keyof typeof BASE];
+  if (!own) continue;
+  SKIRT_POSES[name] = { ...pose, slow: 0.2, ...own };
+  SKIRT_POSES[`${name}R`] = mirror(SKIRT_POSES[name]);
 }

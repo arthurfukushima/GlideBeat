@@ -32,7 +32,8 @@ function silhouette(px: Float32Array, W: number, H: number, greyBelow: number) {
   const corners = [3 * W + 3, 4 * W - 4], out = new Uint8Array(W * H), todo: number[] = [];
   const plain = (k: number) => corners.some((c) => near(k, c));
   // The sheets have pale guide lines from side to side. Without this they would close the gaps between arms, legs and body.
-  const guide = (k: number) => k >= 4 * W && k < W * (H - 4) && Math.min(px[k * 3], px[k * 3 + 1], px[k * 3 + 2]) > 160 && plain(k - 4 * W) && plain(k + 4 * W);
+  const thick = (sheet.guides ?? 4) * W;
+  const guide = (k: number) => k >= thick && k < W * H - thick && Math.min(px[k * 3], px[k * 3 + 1], px[k * 3 + 2]) > 160 && plain(k - thick) && plain(k + thick);
   // The background is what can be reached from the edge of the picture without crossing a line.
   for (let x = 0; x < W; x++) todo.push(x);
   for (let y = 0; y < H; y++) todo.push(y * W, y * W + W - 1);

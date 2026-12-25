@@ -1,10 +1,10 @@
-"""Builds the dancer: src/dancer/dancer.glb, and one file for each hairstyle in src/dancer/hair.
+"""Builds the dancer: src/dancer/dancer.glb, one file for each hairstyle in src/dancer/hair, and one for each of the later clothes in src/dancer/clothes.
 
     blender -b --factory-startup -P art/dancer/build.py            (add  -- --save  to keep .blend files to look at)
-    blender -b --factory-startup -P art/dancer/build.py -- --only bob,braid          (just these hairstyles)
+    blender -b --factory-startup -P art/dancer/build.py -- --only bob,sundress       (just these hairstyles and clothes)
 
 Shapes come from the model sheets: sheet.jpg for her (body.py, head.py, hair.py), sheet-hair.jpg for the other hairstyles
-(hairstyles.py) and sheet-clothes.jpg for what she can wear (clothes.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in __pycache__, each until its own
+(hairstyles.py), sheet-clothes.jpg for what she can wear (clothes.py) and sheet-dress.jpg for the sundress (dress.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in __pycache__, each until its own
 shape changes. How all of this works, step by step: docs/dancer.md."""
 import hashlib
 import inspect
@@ -28,11 +28,13 @@ from mathutils.geometry import delaunay_2d_cdt
 
 import body
 import clothes
+import dress as sundress
 import hair
 import hairstyles
 import head as skull
 import ink
 import rig
+import sandals
 from pack import pack
 from shapes import FLOOR, MIDDLE, SCALE, SIDE, edges_on, even, outline_distance, settle, slope, smooth, spline, surface, trim
 
@@ -41,6 +43,8 @@ ONLY = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv
 COLOURS = {'skin': '#fbe2cc', 'cloth': '#f0e3d0', 'band': '#7d5b49', 'ink': '#4d2b20', 'sole': '#ebe5d9', 'cap': '#e6dfd2', 'lace': '#f6f3ec'}
 # Cloth that players can colour stores what a point is instead of a colour (materials.ts turns it into one).
 PLAIN, STITCH, SHADE, EDGE = np.eye(4, 3, -1)
+# As good as plain, but tells the contour (materials.ts) that this cloth has an inner side of its own.
+LINED = SHADE / 255
 # So does the hair: its own colour, towards the ends, in the waves, and on the inside. Lines on it: outline, line, faint line, shine.
 MAIN, END, LOW, UNDER = np.eye(4, 3, -1)
 INK, STRAND, FAINT, GLOSS = np.eye(4, 3, -1)
@@ -111,6 +115,7 @@ PARTS = {
     'pants': (clothes.pants, (-120, FLOOR - 1296, -80), (0, FLOOR - 694, 84), True, 4600, 2.0),
     'sneaker': (clothes.upper, (-106, 6, -70), (-26, FLOOR - 1244, 100), False, 1400, 1.5),
     'sole': (clothes.sole, (-108, -3, -70), (-26, FLOOR - 1304, 102), False, 700, 1.5),
+    'sandal foot': (sandals.foot, (-100, 0, -62), (-30, FLOOR - 1238, 96), False, 1500, 1.5),
 }
 
 
@@ -221,8 +226,8 @@ mirrored = lambda v, f: (v * [-1, 1, 1], np.asarray(f)[:, ::-1])
 to_blender = lambda p: np.stack([p[..., 0], -p[..., 2], p[..., 1]], -1)
 
 
-def export(path, layers, bones):
-    """bones: the ones the file is there for. Those of others that its meshes hang on come along."""
+def export(path, layers, bones, extras=None):
+    """bones: the ones the file is there for. Those of others that its meshes hang on come along. extras: data for the game."""
     W = np.concatenate([w for layer in layers.values() if layer.count for w in layer.w])
     bones = [*bones, *(n for j, n in enumerate(rig.NAMES) if n not in bones and W[:, j].any())]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -247,7 +252,7 @@ def export(path, layers, bones):
         if me.validate(verbose=True):
             log(name, 'had broken faces')
         me.polygons.foreach_set('use_smooth', np.ones(len(F), bool))
-        if name in ('face', 'headskin'):
+        if name in ('face', 'headskin', 'sundress'):
             uv = me.uv_layers.new(name='UVMap')
             uv.data.foreach_set('uv', UV[F.ravel()].astype(np.float32).ravel())
         if name != 'face':
@@ -268,7 +273,7 @@ def export(path, layers, bones):
         log('  ', name, len(V), 'points', len(F), 'triangles')
     os.makedirs(os.path.dirname(path), exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_yup=True, export_skins=True, export_normals=True, export_animations=False, export_materials='EXPORT', export_vertex_color='ACTIVE', export_all_vertex_colors=False, export_influence_nb=4, export_morph=False)
-    pack(path)
+    pack(path, extras)
     if '--save' in sys.argv:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(HERE, os.path.basename(path)[:-4] + '.blend'))
     log(os.path.basename(path), total, 'triangles', os.path.getsize(path) // 1024, 'KB')
@@ -279,8 +284,9 @@ with ThreadPoolExecutor(4) as pool:
     R = dict(zip(PARTS, pool.map(made, PARTS)))
 log('surfaces', {k: len(x[1]) for k, x in R.items()})
 # What a piece of clothing hides is a mesh of its own, so the game can switch it off: the skin and marks of the upper body
-# (_top), the legs (_bottom) and the feet (_shoes), and the camisole and shorts she wears without other clothes.
-NAMES = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'headskin', 'cami', 'shorts', 'fringe', 'fringe_lines', 'lines', 'lines_top', 'lines_bottom', 'lines_shoes',
+# (_top; a dress leaves the skin and its _shoulders marks), the legs (_bottom), the feet (_shoes) and just above them (_ankles),
+# and the camisole and shorts she wears without other clothes.
+NAMES = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts', 'fringe', 'fringe_lines', 'lines', 'lines_top', 'lines_shoulders', 'lines_bottom', 'lines_shoes', 'lines_ankles',
          'tee', 'tee_lines', 'pants', 'pants_lines', 'sneakers', 'sneakers_lines', 'soles', 'face')
 L = {name: Layer() for name in NAMES}
 skin, head, lines, face = (L[k] for k in ('skin', 'headskin', 'lines', 'face'))
@@ -315,7 +321,7 @@ f = f[~(v[:, 1] > FLOOR - 840)[f].all(1)]
 toes = (smooth(1300, 1332, FLOOR - v[:, 1]) * smooth(35, 70, v[:, 2]))[:, None] * .4
 c = tint(v, COLOURS['skin'], ink.BLUSH) * (1 - toes) + rgb('#f3b9a2') * toes
 hidden = smooth(856, 862, FLOOR - v[:, 1])
-parts = {'skin_bottom': clothes.cuff(v) < -20, 'skin_shoes': clothes.shoe_opening(v) < -8}
+parts = {'skin_bottom': clothes.cuff(v) < -20, 'skin_shoes': clothes.shoe_opening(v) < -8, 'skin_ankles': v[:, 1] < FLOOR - 1246}
 split(v, f, parts, c, rig.lower(v), n, ink=hidden)
 v, f = mirrored(v, f)
 split(v, f, parts, c, rig.lower(v), n * [-1, 1, 1], ink=hidden)
@@ -488,10 +494,10 @@ def harden(*names, layers=L):
         solid[name] = (BVHTree.FromPolygons(V.tolist(), F.tolist()), F, N, W, V)
 
 
-BARE = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'headskin', 'cami', 'shorts')
+BARE = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts')
 harden(*BARE, 'fringe')
 # The layer for lines on each surface: they come off together.
-MARKS = dict.fromkeys(BARE, lines) | {'skin_top': L['lines_top'], 'cami': L['lines_top'], 'skin_bottom': L['lines_bottom'], 'shorts': L['lines_bottom'], 'skin_shoes': L['lines_shoes']}
+MARKS = dict.fromkeys(BARE, lines) | {'skin_top': L['lines_shoulders'], 'cami': L['lines_top'], 'skin_bottom': L['lines_bottom'], 'shorts': L['lines_bottom'], 'skin_shoes': L['lines_shoes'], 'skin_ankles': L['lines_ankles']}
 
 
 def hit(p, d, on=BARE):
@@ -716,10 +722,94 @@ log('combed, lines left out', {name: comb(name) for name in STYLES if name == 'l
 for name, own in STYLES.items():
     if not ONLY or name in ONLY:
         export(os.path.join(OUT, 'hair', f'{name}.glb'), own, ['head', *rig.OWN[name]])
+
+# ---------------------------------------------------------------- clothes with their own file
+
+
+def under_arms(layer):
+    """Behind her armpits skin comes out over the edge of the dress, so neither has a contour there: a flat line on the skin, for eyes behind her."""
+    harden('sundress', layers={'sundress': layer})
+    seen = lambda x, r, on: hit((x, FLOOR - r, -300), (0, 0, 1), on)
+    p, w = [], []
+    for r in np.linspace(526, 573, 9):
+        for x in np.arange(60, 95, .5):
+            on, cloth = seen(x, r, ('skin', 'skin_top')), seen(x, r, ('sundress',))
+            if on and (not cloth or on[0][2] < cloth[0][2]):
+                p.append((x, FLOOR - r, min(on[0][2], cloth[0][2] if cloth else 0) - .7))
+                w.append(on[2])
+                break
+    p, m = np.array(p), len(p)
+    x = p[:, 0].copy()
+    p[1:-1, 0] = (x[:-2] + 2 * x[1:-1] + x[2:]) / 4
+    wide = np.r_[.5, np.ones(m - 2), .5][:, None] * [1, 0, 0]
+    v, n = np.r_[p - 2.3 * wide, p + .4 * wide + [0, 0, -.8]], np.tile([0, 0, -1.0], (2 * m, 1))
+    f = np.array([(i, i + 1, m + i + 1, m + i) for i in range(m - 1)])
+    if np.cross(v[f[0][2]] - v[f[0][0]], v[f[0][3]] - v[f[0][1]])[2] > 0:
+        f = f[:, ::-1]
+    for v, f in ((v, f), mirrored(v, f)):
+        layer.add(v, f, EDGE, rig.trunk(v), n, ink=0, solid=False)
+
+
+def make_sundress():
+    layer = Layer()
+    for v, f, n, uv, line, side in sundress.body():
+        layer.add(v, f, np.where(side[:, None] == 1, SHADE, LINED * (side[:, None] == .5)), rig.skirt(v), n, uv * [1, -1] + [0, 1], line)
+    under_arms(layer)
+    paint, more = sundress.draw()
+    log('flowers added', more)
+    # A shoulder bow keeps its shape and follows the place of its knot.
+    knot = sundress.KNOT
+    on = {'waist': rig.trunk, 'skirt': rig.skirt, 'strap': lambda p: rig.upper(p, .35), 'bow': lambda p: np.repeat(rig.upper(knot * [np.sign(p[0, 0]), 1, 1], .35), len(p), 0)}
+    for kind, v, f, n, uv, ink in sundress.ribbons(paint, body.upper):
+        layer.add(v, f, PLAIN, on[kind](v), n, uv * [1, -1] + [0, 1], ink)
+        if kind in ('strap', 'bow'):
+            v, f = mirrored(v, f)
+            layer.add(v, f, PLAIN, on[kind](v), n * [-1, 1, 1], uv * [1, -1] + [0, 1], ink)
+    return {'sundress': layer}, {'print': paint.done()}
+
+
+def make_sandals():
+    own = {name: Layer() for name in ('sandals', 'sandals_soles', 'sandals_foot', 'sandals_lines')}
+    strap, sole, foot, marks = own.values()
+    tones = np.array([PLAIN, STITCH, SHADE, EDGE])
+    v, f, n = R['sandal foot']
+    f = f[~(v[:, 1] > FLOOR - sandals.CUT - .3)[f].all(1)]
+    toes = (smooth(1300, 1332, FLOOR - v[:, 1]) * smooth(35, 70, v[:, 2]))[:, None] * .4   # like her bare feet
+    foot.add(v, f, rgb(COLOURS['skin']) * (1 - toes) + rgb('#f3b9a2') * toes, rig.sandal(v), n, ink=sandals.drawn(v))
+    harden('sandals_foot', layers=own)
+    for v, f, n, tone, line in sandals.straps():
+        strap.add(v, f, tones[tone], rig.sandal(v), n, ink=line)
+    v, f, n, tone, line = sandals.sole()
+    sole.add(v, f, tones[tone], rig.sandal(v), n, ink=line)
+    cord(sandals.rests(), rig.sandal, 1.05, closed=True, layer=strap, colour=EDGE, ink=0, k=3)
+    (v, f, n, tone, line), creases = sandals.buckle()
+    foot.add(v, f, np.where(tone[:, None], rgb(sandals.DARK), rgb(sandals.METAL)), rig.sandal(v), n, ink=line)
+    for v, f, n in creases:
+        strap.add(v, f, EDGE, rig.sandal(v), n, ink=0)
+    v, f, n = sandals.shade()
+    marks.add(v, f, rgb(COLOURS['skin']) * rgb('#e5cec9'), rig.sandal(v), n)
+    for *line, w in sandals.TOE_LINES:
+        sandals.crease(line, w, lambda v, f, n: marks.add(v, f, rgb(sandals.DARK), rig.sandal(v), n))
+    start, d = VIEWS['front'][0]
+    lost = [i for i, (pts, w) in enumerate(sandals.NAILS) if not along(pts, w, sandals.NAIL, marks, start, d, .3, on=('sandals_foot',), step=2)]
+    log('sandals: lines left out', lost)
+    # Everything so far was one foot.
+    for name, layer in own.items():
+        v, f, n, c, w, _ = layer.done()
+        v, f = mirrored(v, f)
+        layer.add(v, f, c[:, :3], rig.sandal(v), n * [-1, 1, 1], ink=c[:, 3])
+    return own, None
+
+
+OWN_FILES = {'sundress': make_sundress, 'sandals': make_sandals}
+for name, make in OWN_FILES.items():
+    if not ONLY or name in ONLY:
+        layers, extras = make()
+        export(os.path.join(OUT, 'clothes', f'{name}.glb'), layers, rig.OWN.get(name, []), extras)
 if ONLY:
     sys.exit()
 
-# ---------------------------------------------------------------- clothes
+# ---------------------------------------------------------------- clothes in the dancer's file
 
 both = lambda field: lambda q: field(np.c_[-np.abs(q[:, 0]), q[:, 1:]])
 shift = lambda field, by: lambda q: field(q) + by

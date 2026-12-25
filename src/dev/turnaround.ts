@@ -1,16 +1,18 @@
-// The model sheets' views of the dancer at their own scale, to compare with art/dancer/sheet-clothes.jpg, or sheet.jpg when she wears nothing over
-// her own clothes. Open /dev-poses.html?turnaround while running `npm run dev`.
+// The model sheets' views of the dancer at their own scale, to compare with art/dancer/sheet-clothes.jpg, with sheet-dress.jpg when she wears the
+// dress, or with sheet.jpg when she wears nothing over her own clothes. Open /dev-poses.html?turnaround while running `npm run dev`.
 //   &wear=... &hair=...   clothes and hair, as in poses.ts
 //   &over        lays the sheet over it, half see-through      &mood=joy  another expression, &blink closes the eyes
 //   &turn=28     another camera angle for the 3/4 view, &head=13 how far her head turns back towards us in it
 //   &at=33,0,440,4  one view: camera turn in degrees, middle column from her axis, middle row, zoom
+//   &up=12.5     with &at: looks down at her that steeply, as the game does and as sheet-dress.jpg draws her feet and hem
 import * as THREE from 'three';
 import type { Mood } from '../dancer/face.ts';
 import { look } from '../dancer/materials.ts';
-import { DancerModel, loadDancer, loadHair } from '../dancer/model.ts';
+import { DancerModel, loadClothes, loadDancer, loadHair } from '../dancer/model.ts';
 import { hairOf } from '../dancer/wardrobe.ts';
 import bareSheet from '../../art/dancer/sheet.jpg?url';
 import clothesSheet from '../../art/dancer/sheet-clothes.jpg?url';
+import dressSheet from '../../art/dancer/sheet-dress.jpg?url';
 import { wearFrom } from './wear.ts';
 
 const q = new URLSearchParams(location.search);
@@ -27,8 +29,8 @@ renderer.setScissorTest(true);
 const outfit = wearFrom(q);
 const { style } = hairOf(outfit);
 const model = new DancerModel(await loadDancer(), await loadHair(style.id), style.shadows);
-model.wear(outfit);
-const sheet = Object.values(outfit.worn).every((p) => p === 'none') ? bareSheet : clothesSheet;
+model.wear(outfit, await loadClothes(outfit));
+const sheet = outfit.worn.dress !== 'none' ? dressSheet : Object.values(outfit.worn).every((p) => p === 'none') ? bareSheet : clothesSheet;
 look.uStage.value = 0;
 const scene = new THREE.Scene();
 scene.add(model.group);
@@ -58,8 +60,10 @@ for (const [cx, floor, turn, [x, y, w, h], zoom] of VIEWS) {
   const m = M / zoom;
   const a = (turn * Math.PI) / 180;
   const cam = new THREE.OrthographicCamera((x - cx) * m, (x + w - cx) * m, (floor - y) * m, (floor - y - h) * m, 0.1, 20);
-  cam.position.set(Math.sin(a) * 6, 0, Math.cos(a) * 6);
-  cam.lookAt(0, 0, 0);
+  const up = at ? (Number(q.get('up') ?? 0) * Math.PI) / 180 : 0, pivot = at ? (1338 - at[2]) * M : 0;
+  if (up) cam.top = H * m / 2, cam.bottom = -cam.top, cam.updateProjectionMatrix();
+  cam.position.set(Math.sin(a) * Math.cos(up) * 6, up ? pivot + Math.sin(up) * 6 : 0, Math.cos(a) * Math.cos(up) * 6);
+  cam.lookAt(0, up ? pivot : 0, 0);
   renderer.setViewport(x, H - y - h, w, h);
   renderer.setScissor(x, H - y - h, w, h);
   renderer.clearDepth();
