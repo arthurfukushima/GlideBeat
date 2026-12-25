@@ -104,25 +104,27 @@ class Boxes {
   cross(a: THREE.Vector3, b: THREE.Vector3): number[] {
     const out: number[] = [], { pts, tris, seen } = this, turn = ++this.turn;
     const parts = Math.max(1, Math.ceil(a.distanceTo(b) / (2 * this.size)));
-    const from = a.toArray(), way = b.clone().sub(a).toArray();
+    const { x: x0, y: y0, z: z0 } = a, wx = b.x - x0, wy = b.y - y0, wz = b.z - z0, box = (v: number) => Math.floor(v / this.size) + 512;
     for (let s = 0; s < parts; s++) {
-      const p = from.map((v, c) => v + (way[c] * s) / parts), q = from.map((v, c) => v + (way[c] * (s + 1)) / parts);
-      this.each(p.map((v, c) => Math.min(v, q[c])), p.map((v, c) => Math.max(v, q[c])), (key) => {
-        for (const t of this.boxes.get(key) ?? []) {
+      const span = (from: number, way: number) => { const p = box(from + (way * s) / parts), q = box(from + (way * (s + 1)) / parts); return p < q ? [p, q] : [q, p]; };
+      const [i0, i1] = span(x0, wx), [j0, j1] = span(y0, wy), [k0, k1] = span(z0, wz);
+      for (let bx = i0; bx <= i1; bx++) for (let by = j0; by <= j1; by++) for (let bz = k0; bz <= k1; bz++) {
+        const list = this.boxes.get((bx * 1024 + by) * 1024 + bz);
+        if (list) for (const t of list) {
           if (seen[t / 3] === turn) continue;
           seen[t / 3] = turn;
           const i = tris[t] * 3, j = tris[t + 1] * 3, k = tris[t + 2] * 3;
           const ux = pts[j] - pts[i], uy = pts[j + 1] - pts[i + 1], uz = pts[j + 2] - pts[i + 2], vx = pts[k] - pts[i], vy = pts[k + 1] - pts[i + 1], vz = pts[k + 2] - pts[i + 2];
-          const hx = way[1] * vz - way[2] * vy, hy = way[2] * vx - way[0] * vz, hz = way[0] * vy - way[1] * vx, det = ux * hx + uy * hy + uz * hz;
+          const hx = wy * vz - wz * vy, hy = wz * vx - wx * vz, hz = wx * vy - wy * vx, det = ux * hx + uy * hy + uz * hz;
           if (Math.abs(det) < 1e-14) continue;
-          const sx = from[0] - pts[i], sy = from[1] - pts[i + 1], sz = from[2] - pts[i + 2], u = (sx * hx + sy * hy + sz * hz) / det;
+          const sx = x0 - pts[i], sy = y0 - pts[i + 1], sz = z0 - pts[i + 2], u = (sx * hx + sy * hy + sz * hz) / det;
           if (u < 0 || u > 1) continue;
-          const qx = sy * uz - sz * uy, qy = sz * ux - sx * uz, qz = sx * uy - sy * ux, v = (way[0] * qx + way[1] * qy + way[2] * qz) / det;
+          const qx = sy * uz - sz * uy, qy = sz * ux - sx * uz, qz = sx * uy - sy * ux, v = (wx * qx + wy * qy + wz * qz) / det;
           if (v < 0 || u + v > 1) continue;
           const at = (vx * qx + vy * qy + vz * qz) / det;
           if (at > 0 && at <= 1) out.push(at);
         }
-      });
+      }
     }
     return out;
   }
