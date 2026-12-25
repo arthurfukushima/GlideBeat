@@ -471,6 +471,8 @@ BOW = [
     ('back tail', [(417, 468, 1316), (419, 483, 1333), (421, 500, 1344), (423, 527, 1349)], [(429, 470, 1318), (433, 486, 1341), (437, 503, 1352), (440, 522, 1359)], (2.5, 2.5, 2), (.4, .2, -.9)),
     ('knot', [(407, 464, 1314), (412, 459.5, 1314), (420, 459.5, 1314), (427, 460.8, 1314)], [(407, 472, 1314), (412, 474, 1314), (420, 474, 1314), (427, 472.5, 1314)], (9, 13, 13, 12.5), (0, 0, 1)),
 ]
+# The place of a bow on her shoulder.
+KNOT = np.array([point(*q) for edge_ in BOW[-1][1:3] for q in edge_]).mean(0)[None]
 
 
 def ground(p, field, off):
@@ -555,7 +557,7 @@ def ribbons(paint, skin):
             t = max(thick) / 2
             a, b = ground(spline(a, 7), mirrored, t), ground(spline(b, 7), mirrored, t)
         long = np.linalg.norm(np.diff((a + b) / 2, axis=0), axis=1).sum()
-        at, size = add('strap', ribbon(a, b, thick, up, *((4, 2, .78, 10) if name == 'knot' else (7, 1, .93, 0, {'loop': 1, 'back loop': 2}.get(name, 0)))), long, np.linalg.norm(b - a, axis=1).mean(), *marks[name], edged={'tail': (0, 1, 1.4), 'back tail': (0, 1, 1.1), 'loop': (0, 1, 1, 'second')}.get(name))
+        at, size = add('bow', ribbon(a, b, thick, up, *((4, 2, .78, 10) if name == 'knot' else (7, 1, .93, 0, {'loop': 1, 'back loop': 2}.get(name, 0)))), long, np.linalg.norm(b - a, axis=1).mean(), *marks[name], edged={'tail': (0, 1, 1.4), 'back tail': (0, 1, 1.1), 'loop': (0, 1, 1, 'second')}.get(name))
         if name == 'knot':
             paint.shape('bows', 'inks', at + corners([(.93, -.1), (1.05, -.1), (1.05, 1.1), (.93, 1.1)]) * size)
     return out

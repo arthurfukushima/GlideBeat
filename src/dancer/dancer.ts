@@ -526,6 +526,7 @@ export class Dancer {
     this.heart.copy(chestC).applyMatrix4(group.matrixWorld);
     this.swingHair(dt, skull, headC, pivot, qc);
     this.cloth?.update(dt, this.trousers, group.matrixWorld);
+    if (this.cloth) model.lifted();
 
     // Face.
     const blinking = t % 3.7 < 0.11 || (t + 1.3) % 5.9 < 0.1;

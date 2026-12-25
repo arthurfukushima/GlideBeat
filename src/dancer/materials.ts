@@ -69,10 +69,17 @@ const VERT = /* glsl */ `
   #if defined(SKIRT) || defined(ARMPITS)
     varying vec3 vRest;
   #endif
+  #ifdef SPREADS
+    uniform vec2 uArms;
+  #endif
   void main() {
     vec3 at, n;
     place(at, n);
     vTint = color;
+    #ifdef SPREADS
+      // Ink that isn't part of the print is the crease behind an arm that hangs. It goes when the arm does.
+      at -= n * 0.03 * color.b * (position.x < 0.0 ? uArms.x : uArms.y);
+    #endif
     #ifdef PRINT
       vUv = uv;
     #endif
@@ -209,8 +216,8 @@ export interface ToonOptions {
   accent?: boolean;
   /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress, or in the ink its colour brings along. */
   brown?: boolean;
-  /** A skirt with bones of its own (cloth.ts). */
-  spreads?: boolean;
+  /** A dress whose skirt has bones of its own (cloth.ts): how far each arm is lifted, from 0 to 1. */
+  arms?: { value: THREE.Vector2 };
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
   /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
@@ -229,11 +236,12 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.spreads && { SPREADS: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
       ...(o.print && { uPrint: { value: o.print } }),
+      ...(o.arms && { uArms: o.arms }),
       ...((o.skirt ?? o.armpits) && { uSkirt: o.skirt ?? o.armpits }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },

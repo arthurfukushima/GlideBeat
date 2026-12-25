@@ -747,7 +747,7 @@ def under_arms(layer):
     if np.cross(v[f[0][2]] - v[f[0][0]], v[f[0][3]] - v[f[0][1]])[2] > 0:
         f = f[:, ::-1]
     for v, f in ((v, f), mirrored(v, f)):
-        layer.add(v, f, EDGE, rig.upper(v), n, ink=0, solid=False)
+        layer.add(v, f, EDGE, rig.trunk(v), n, ink=0, solid=False)
 
 
 def make_sundress():
@@ -757,11 +757,14 @@ def make_sundress():
     under_arms(layer)
     paint, more = sundress.draw()
     log('flowers added', more)
+    # A shoulder bow keeps its shape and follows the place of its knot.
+    knot = sundress.KNOT
+    on = {'waist': rig.trunk, 'skirt': rig.skirt, 'strap': lambda p: rig.upper(p, .35), 'bow': lambda p: np.repeat(rig.upper(knot * [np.sign(p[0, 0]), 1, 1], .35), len(p), 0)}
     for kind, v, f, n, uv, ink in sundress.ribbons(paint, body.upper):
-        layer.add(v, f, PLAIN, {'waist': rig.trunk, 'skirt': rig.skirt}.get(kind, lambda p: rig.upper(p, .35))(v), n, uv * [1, -1] + [0, 1], ink)
-        if kind == 'strap':
+        layer.add(v, f, PLAIN, on[kind](v), n, uv * [1, -1] + [0, 1], ink)
+        if kind in ('strap', 'bow'):
             v, f = mirrored(v, f)
-            layer.add(v, f, PLAIN, rig.upper(v, .35), n * [-1, 1, 1], uv * [1, -1] + [0, 1], ink)
+            layer.add(v, f, PLAIN, on[kind](v), n * [-1, 1, 1], uv * [1, -1] + [0, 1], ink)
     return {'sundress': layer}, {'print': paint.done()}
 
 

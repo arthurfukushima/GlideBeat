@@ -100,6 +100,7 @@ function inked(geo: THREE.BufferGeometry) {
 interface Paint { body: THREE.Material; mirrored: THREE.Material; contour?: THREE.Material }
 const paint = (o: Look): Paint => ({ body: toon(o), mirrored: toon(o, true), contour: o.inside && outline(...o.inside) });
 
+const v = new THREE.Vector3(), w = new THREE.Vector3();
 const MIRROR = new THREE.Matrix4().makeScale(1, -1, 1);
 
 /** The dancer's meshes on a flat set of bones. A bone's position and rotation are absolute within `group`;
@@ -116,6 +117,7 @@ export class DancerModel {
   private readonly dyes = new Map<string, Dye>();
   /** 1 while she wears a skirt (materials.ts). */
   private readonly skirt = { value: 0 };
+  private readonly arms = { value: new THREE.Vector2() };
   /** What belongs to the hairstyle she has now, and goes with it. */
   private hair?: ReturnType<DancerModel['attach']>;
   /** Hairstyles share these, so a new one shows without compiling shaders again. */
@@ -139,7 +141,7 @@ export class DancerModel {
     const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt } };
     for (const slot of SLOTS) for (const { id, meshes } of pieces(slot)) {
       const dye = this.dyes.get(id);
-      if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, spreads: name in SKIRTS, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
+      if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
     }
     return looks;
   }
@@ -235,6 +237,14 @@ export class DancerModel {
       dye.uAccent.value.set(colour.accent ?? colour.main);
       dye.uInk.value.set(colour.ink ?? look.uInk.value);
     }
+  }
+
+  /** Once her arms are where they belong: how far they are from hanging. */
+  lifted() {
+    this.arms.value.set(...(['L', 'R'].map((side) => {
+      const [arm, fore] = [`arm${side}`, `fore${side}`], hangs = v.subVectors(this.rest.get(fore)!, this.rest.get(arm)!).normalize().applyQuaternion(this.bone('chest').quaternion);
+      return THREE.MathUtils.smoothstep(1 - hangs.dot(w.subVectors(this.bone(fore).position, this.bone(arm).position).normalize()), 0.005, 0.02);
+    }) as [number, number]));
   }
 
   bone(name: string) {
