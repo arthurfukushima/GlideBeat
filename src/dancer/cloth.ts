@@ -25,6 +25,8 @@ const SHORTEST = 0.2;
 const SLIDE = 8;
 /** The furthest a leg or anything else throws cloth, in metres per second and seen from her hips. */
 const FASTEST = 7;
+/** What a hand on her hip leaves for the skirt to sway, in metres. */
+const HAND = 0.006;
 const smooth = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
 
 interface Limb { /** 1 while it hangs as modelled, 0 once it is lifted. */ calm: number; rod: Rod; from: THREE.Bone; to: THREE.Bone; /** Direction at rest. */ rest: THREE.Vector3; leg: boolean; thigh: boolean; turn: THREE.Quaternion }
@@ -75,6 +77,8 @@ export class Cloth {
   /** Height of the top of her hips now, and the highest place of each point, folds and all below it. */
   private line = 9;
   private readonly top: number[];
+  /** How much further out it hangs over trousers. */
+  private extra = 0;
   private heading = 0;
   private speed = 0;
   private started = false;
@@ -151,7 +155,7 @@ export class Cloth {
       a.lerpVectors(shape[i - 1], shape[i], Math.max(0, (shape[i - 1].y - p.y) / (shape[i - 1].y - shape[i].y)));
       return Math.hypot(a.x, a.z);
     };
-    const far = Math.hypot(p.x, p.z), more = near * (THREE.MathUtils.lerp(wide(this.ring[j]), wide(this.ring[(j + 1) % n]), k - j) + this.skirt.over.arm - far);
+    const far = Math.hypot(p.x, p.z), more = near * (THREE.MathUtils.lerp(wide(this.ring[j]), wide(this.ring[(j + 1) % n]), k - j) + this.skirt.over.arm + HAND + this.extra - far);
     if (more <= 0) return false;
     p.setY(0).multiplyScalar(more / far).applyQuaternion(turn);
     return true;
@@ -159,7 +163,7 @@ export class Cloth {
 
   /** `trousers`: she wears some under it. `group`: her place in the world. */
   update(dt: number, trousers: boolean, group: THREE.Matrix4) {
-    const { chains, skirt, hips } = this, { over } = skirt, extra = trousers ? skirt.trousers : 0;
+    const { chains, skirt, hips } = this, { over } = skirt, extra = this.extra = trousers ? skirt.trousers : 0;
     qTurn.setFromRotationMatrix(group);
     qHips.copy(qTurn).multiply(hips.quaternion);
     const facing = a.set(0, 0, 1).applyQuaternion(qHips), heading = Math.atan2(facing.x, facing.z);

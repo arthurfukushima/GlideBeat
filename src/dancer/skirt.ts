@@ -49,6 +49,6 @@ export const SKIRTS: Record<string, Skirt> = {
   sundress: {
     name: 'skirt', chains: 12, top: 0.87, pull: [230, 70], drag: 4, hang: 0.9, bend: 0.5, firm: true, linked: 24,
     gap: [0.7, 1.15], follow: 0.75, flare: [0.5, 8], tent: 0.9, along: 0.95, hips: 0.932, folds: [0.02, 0.03], floor: 0.018,
-    over: { thigh: [0.108, 0.072], shin: [0.077, 0.055], hips: 0.117, arm: 0.045 }, trousers: 0.012,
+    over: { thigh: [0.108, 0.072], shin: [0.080, 0.055], hips: 0.117, arm: 0.045 }, trousers: 0.012,
   },
 };
