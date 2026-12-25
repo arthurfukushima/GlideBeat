@@ -193,8 +193,7 @@ export function cleanOutfit(raw: unknown): Outfit {
     }
   }
   if (has(pieces('bottom'), from.under)) out.under = from.under;
-  if (!goWith(worn(out, 'dress').piece, pieces('bottom').find((p) => p.id === out.under)!)) out.under = 'none';
-  return out;
+  return fit(out);
 }
 
 export const hairOf = (outfit: Outfit) => ({
@@ -209,7 +208,39 @@ export function worn(outfit: Outfit, slot: Slot): Worn {
   const piece = pieces(slot).find((p) => p.id === id) ?? pieces(slot)[0];
   return { piece, colour: piece.colours.find((c) => c.id === outfit.colours[piece.id]) ?? piece.colours[0] };
 }
-const inDress = (outfit: Outfit) => outfit.worn.dress !== 'none';
+export const inDress = (outfit: Outfit) => outfit.worn.dress !== 'none';
+/** A dress takes the place of the top. */
+export const hidden = (outfit: Outfit, slot: Slot) => slot === 'top' && inDress(outfit);
 
-/** What she really has on: a dress hides the top. */
-export const shown = (outfit: Outfit): Worn[] => SLOTS.filter((slot) => slot !== 'top' || !inDress(outfit)).map((slot) => worn(outfit, slot));
+/** What she really has on. */
+export const shown = (outfit: Outfit): Worn[] => SLOTS.filter((slot) => !hidden(outfit, slot)).map((slot) => worn(outfit, slot));
+
+/** What a slot has for her now: under a dress nothing that has a skirt too. */
+export const choices = (outfit: Outfit, slot: Slot) => pieces(slot).filter((p) => slot !== 'bottom' || !inDress(outfit) || goWith(worn(outfit, 'dress').piece, p));
+
+function put(outfit: Outfit, slot: Slot, id: string, under = inDress(outfit)) {
+  if (slot === 'bottom' && under) outfit.under = id;
+  else outfit.worn[slot] = id;
+}
+
+/** Takes off what doesn't go with something else she has on. `first` stays. */
+function fit(outfit: Outfit, first?: Slot) {
+  for (const slot of [...(first ? [first] : []), ...SLOTS]) for (const other of SLOTS) {
+    if (slot === other || hidden(outfit, slot) || hidden(outfit, other)) continue;
+    if (!goWith(worn(outfit, slot).piece, worn(outfit, other).piece)) put(outfit, other, 'none');
+  }
+  return outfit;
+}
+
+/** The outfit after she chose a piece. A dress goes on without anything under it, and a top instead of a dress.
+ *  `under`: whether a bottom is meant for under the dress, if she chose it a while ago. */
+export function choose(outfit: Outfit, slot: Slot, id: string, under = inDress(outfit)): Outfit {
+  const out = { ...outfit, worn: { ...outfit.worn } };
+  if (slot === 'dress' && !inDress(outfit)) out.under = 'none';
+  if (slot === 'top') out.worn.dress = 'none';
+  put(out, slot, id, under);
+  return fit(out, slot);
+}
+
+/** The outfit without pieces that are not there, because their files could not be loaded. */
+export const without = (outfit: Outfit, missing: (piece: Piece) => boolean) => SLOTS.reduce((o, slot) => (missing(worn(o, slot).piece) ? choose(o, slot, 'none') : o), outfit);

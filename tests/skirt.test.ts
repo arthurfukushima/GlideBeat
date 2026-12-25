@@ -6,7 +6,9 @@ import { dressed, Watch } from '../scripts/dancer/live.ts';
 import { Cloth } from '../src/dancer/cloth.ts';
 import type { Dancer } from '../src/dancer/dancer.ts';
 import { MOVES } from '../src/dancer/moves.ts';
+import { POSES, SKIRT_POSES } from '../src/dancer/poses.ts';
 import { SKIRTS } from '../src/dancer/skirt.ts';
+import { choose } from '../src/dancer/wardrobe.ts';
 
 // Whole dances take a while on a busy computer.
 vi.setConfig({ testTimeout: 60000 });
@@ -102,12 +104,43 @@ describe.each(Object.keys(SKIRTS))('the skirt of %s', (dress) => {
     for (const p of places(d)) expect(p.length()).toBeLessThan(3);
   });
 
-  it.each(['squat', 'kick', 'lunge', 'archer', 'tuckJump', 'starJump'])('keeps her legs covered in the pose %s', async (pose) => {
-    const { d, outfit } = await dressed({ dress }), watch = new Watch(d, outfit, SKIRTS[dress].hips);
-    let t = 1;
-    d.relax(t);
-    d.freeze(pose, t, 0.1);
+  /** She holds a pose until everything has settled. */
+  const hold = (d: Dancer, t: number, pose?: string) => {
+    if (pose) d.freeze(pose, t, 0.1);
     for (let k = 0; k < 90; k++) d.update((t += 1 / 60), 0.5, 1 / 60, 0.3);
+    return t;
+  };
+  const height = ({ model }: Dancer, bone: string) => model.bone(bone).getWorldPosition(new THREE.Vector3()).y;
+
+  it('keeps her hips above her knees in every pose', async () => {
+    const { d } = await dressed({ dress });
+    let t = 1;
+    for (const pose of Object.keys(POSES).filter((n) => !n.endsWith('R'))) {
+      t = hold(d, t, pose);
+      expect(height(d, 'hips') - Math.min(height(d, 'shinL'), height(d, 'shinR')), pose).toBeGreaterThan(0.05);
+      // One knee may come up high, as in a kick, but not both.
+      if (SKIRT_POSES[pose]) expect(height(d, 'hips'), pose).toBeGreaterThan(Math.max(height(d, 'shinL'), height(d, 'shinR')));
+    }
+  });
+
+  it('changes a pose she holds when it goes on or off', async () => {
+    const { d, outfit } = await dressed({ dress }), other = await dressed({ dress: 'none' });
+    let t = hold(d, 1, 'floorSlap');
+    hold(other.d, 1, 'floorSlap');
+    const high = height(d, 'hips'), low = height(other.d, 'hips');
+    expect(high - low).toBeGreaterThan(0.05);
+    d.wear(choose(outfit, 'dress', 'none'));
+    t = hold(d, t);
+    expect(height(d, 'hips')).toBeCloseTo(low, 4);
+    d.wear(outfit);
+    hold(d, t);
+    expect(height(d, 'hips')).toBeCloseTo(high, 4);
+  });
+
+  it.each(['squat', 'kick', 'lunge', 'archer', 'tuckJump', 'starJump', 'dropLow', 'floorSlap', 'runA'])('keeps her legs covered in the pose %s', async (pose) => {
+    const { d, outfit } = await dressed({ dress }), watch = new Watch(d, outfit, SKIRTS[dress].hips);
+    d.relax(1);
+    hold(d, 1, pose);
     expect(watch.look().through.filter(({ part, depth }) => /thigh|shin|hips/.test(part) && depth > 0.003)).toEqual([]);
   });
 });

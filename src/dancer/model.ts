@@ -5,7 +5,7 @@ import { Face } from './face.ts';
 import { type Dye, faceMaterial, HAIR_TONES, type HairTone, look, newDye, newHairDye, outline, toon, type ToonOptions } from './materials.ts';
 import { type Print, printTexture } from './print.ts';
 import { SKIRTS } from './skirt.ts';
-import { defaultOutfit, type HairColour, hairOf, type Outfit, pieces, shown, SLOTS } from './wardrobe.ts';
+import { defaultOutfit, type HairColour, hairOf, type Outfit, type Piece, pieces, shown, SLOTS } from './wardrobe.ts';
 
 type Look = ToonOptions & { /** Has an outline, and this is its inner side (materials.ts). */ inside?: Parameters<typeof outline> };
 const SKIN: Look = { shade: '#e5cec9', edge: 0.24, inside: ['#ddb2a1', 0.7] };
@@ -49,10 +49,13 @@ const files = new Map<string, Promise<DancerFile>>();
 export const loadDancer = () => load(url);
 /** A hairstyle by its id in wardrobe.ts. */
 export const loadHair = (id: string) => load(HAIR_FILES[`./hair/${id}.glb`]);
-/** What she shows in an outfit and is not in dancer.glb. */
+/** A piece that is not in dancer.glb. */
+export const loadPiece = ({ id }: Piece) => load(CLOTHES_FILES[`./clothes/${id}.glb`]);
+/** All such pieces she shows in an outfit, as far as they could be downloaded. */
 export async function loadClothes(outfit: Outfit): Promise<Clothes> {
-  const own = shown(outfit).filter(({ piece }) => piece.file);
-  return new Map(await Promise.all(own.map(async ({ piece: { id } }) => [id, await load(CLOTHES_FILES[`./clothes/${id}.glb`])] as const)));
+  const clothes: Clothes = new Map();
+  await Promise.all(shown(outfit).filter(({ piece }) => piece.file).map(({ piece }) => loadPiece(piece).then((file) => void clothes.set(piece.id, file), () => {})));
+  return clothes;
 }
 
 /** Downloads a file once. After a failure the next call tries again. */

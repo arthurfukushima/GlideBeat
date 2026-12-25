@@ -4,7 +4,8 @@
 //   - a run without input, which has to fail
 //   - the menus, pause/resume, settings, calibration and a genuine touch
 //   - the style screen: hair, clothes and colours, and that she still wears them after a reload
-//   - data saved by an older version, and a dancer or a hairstyle that fails to download
+//   - a dress: with pants under it, after a reload, and her old clothes when it comes off
+//   - data saved by an older version, and a dancer, a hairstyle or a dress that is slow or fails to download
 // Add words to run only the checks with one of them in the name:   npm run e2e -- duo menus
 // Set E2E_PORT to run it next to another copy of the project.
 // Up to MAX_GAMES run at the same time; more would make frames late and fail good maps.
@@ -41,6 +42,38 @@ const open = async (b: Browser, name: string, query: string, size = { width: 360
   await p.waitForFunction(() => !!window.__gb);
   return p;
 };
+
+/** The style screen in a page of its own, where a failed download is no problem. `blocked`: a file that can't be loaded. */
+async function wardrobe(b: Browser, name: string, saved: object = {}, blocked = '') {
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await ctx.addInitScript((start) => localStorage.getItem('glidebeat.v1') ?? localStorage.setItem('glidebeat.v1', JSON.stringify(start)), { settings: { quality: 'low' }, tutorialDone: true, ...saved });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => problems.push(`${name}: ${e.message.slice(0, 200)}`));
+  if (blocked) await p.route(blocked, (r) => r.abort());
+  await p.goto(base);
+  await p.waitForFunction(() => !!window.__gb);
+  return p;
+}
+const toStyle = async (p: Page, tab: string) => {
+  await p.tap('[data-act=style]');
+  await p.tap(`[data-tab=${tab}]`);
+};
+const pick = (p: Page, id: string) => p.tap(`[data-act=piece][data-id=${id}]`);
+/** Which of her clothes show, and what the game has saved. */
+const clothes = (p: Page) => p.evaluate(() => {
+  const { parts } = (window.__gb.app.stage.dancer as unknown as { model: { parts: Map<string, { visible: boolean }[]> } }).model;
+  return ['cami', 'tee', 'sundress', 'shorts', 'pants', 'skin_shoes', 'sneakers', 'sandals'].filter((name) => parts.get(name)?.[0].visible).join(' ');
+});
+const saved = (p: Page) => p.evaluate(() => { const { worn, under } = window.__gb.save.outfit; return `${worn.top} ${worn.dress} ${worn.bottom} ${worn.shoes} ${under}`; });
+/** Compares both, once they are as expected or a moment has passed. */
+async function expectClothes(p: Page, name: string, shows: string, saves: string) {
+  let now = '';
+  for (let i = 0; i < 40 && now !== `${shows}, saved ${saves}`; i++) {
+    if (i) await p.waitForTimeout(100);
+    now = `${await clothes(p)}, saved ${await saved(p)}`;
+  }
+  check(now === `${shows}, saved ${saves}`, `${name}: ${now} instead of ${shows}, saved ${saves}`);
+}
 
 const report = (p: Page) => p.evaluate(() => {
   const { app } = window.__gb;
@@ -287,6 +320,127 @@ async function failedHair(b: Browser) {
   await ctx.close();
 }
 
+/** A dress from the first tap to the last: it takes pants and T-shirt off, stays after a reload, and gives them back. */
+async function dress(b: Browser) {
+  const p = await open(b, 'dress', '', { width: 360, height: 640 });
+  const is = (when: string, shows: string, saves: string) => expectClothes(p, `dress, ${when}`, shows, saves);
+  await p.tap('[data-act=enter]');
+  await toStyle(p, 'dress');
+  check(await p.evaluate(() => { const t = document.querySelector('.tabs')!; return t.scrollWidth <= t.clientWidth && [...t.children].every((c) => c.scrollWidth <= c.clientWidth); }), 'dress: the tabs do not fit a small phone');
+  await pick(p, 'sundress');
+  await is('put on', 'sundress shorts sneakers', 'tee sundress pants sneakers none');
+  await p.tap('[data-act=colour][data-id=navy]');
+  await p.tap('[data-tab=top]');
+  check((await p.locator('.rack .on').count()) === 0, 'dress: a top is marked too');
+  await p.tap('[data-tab=bottom]');
+  await pick(p, 'pants');
+  await p.tap('[data-tab=shoes]');
+  await pick(p, 'sandals');
+  await is('with pants', 'sundress pants sandals', 'tee sundress pants sandals pants');
+  await p.reload();
+  await p.waitForFunction(() => !!window.__gb);
+  await is('after a reload', 'sundress pants sandals', 'tee sundress pants sandals pants');
+  check(await p.evaluate(() => window.__gb.save.outfit.colours.sundress === 'navy'), 'dress: colour not kept after a reload');
+  await p.tap('[data-act=enter]');
+  // The keyboard does the rest, and keeps its place.
+  await toStyle(p, 'bottom');
+  await p.focus('[data-act=piece][data-id=none]');
+  await p.keyboard.press('Enter');
+  await is('without pants', 'sundress shorts sandals', 'tee sundress pants sandals none');
+  await p.focus('[data-tab=dress]');
+  await p.keyboard.press('Enter');
+  await p.keyboard.press('Shift+Tab');
+  await p.focus('[data-act=piece][data-id=none]');
+  await p.keyboard.press('Space');
+  await is('taken off', 'tee pants sandals', 'tee none pants sandals none');
+  check(await p.evaluate(() => document.activeElement?.matches('[data-act=piece][data-id=none].on') ?? false), 'dress: the focus was lost');
+  await pick(p, 'sundress');
+  await is('put on again', 'sundress shorts sandals', 'tee sundress pants sandals none');
+  await p.tap('[data-tab=top]');
+  await pick(p, 'none');
+  await is('taken off for a top', 'cami pants sandals', 'none none pants sandals none');
+  console.log('dress                  on, with pants, after a reload, and off again');
+  await p.context().close();
+}
+
+/** What she chooses while a dress is still on its way. */
+async function slowDress(b: Browser) {
+  let arrive = () => {};
+  const visit = async (name: string) => {
+    const p = await wardrobe(b, `slow dress, ${name}`), gate = new Promise<void>((r) => { arrive = r; });
+    await p.route('**/sundress*.glb', async (r) => { await gate; await r.continue(); });
+    await p.tap('[data-act=enter]');
+    await toStyle(p, 'dress');
+    await pick(p, 'sundress');
+    check((await p.getAttribute('#pieces .on', 'aria-busy')) === 'true', `slow dress, ${name}: nothing says that it is on its way`);
+    await expectClothes(p, `slow dress, ${name}, at first`, 'tee pants sneakers', 'tee none pants sneakers none');
+    return { p, is: (shows: string, saves: string) => expectClothes(p, `slow dress, ${name}`, shows, saves) };
+  };
+  {
+    const { p, is } = await visit('then shoes');
+    await p.tap('[data-tab=shoes]');
+    await pick(p, 'sandals');
+    await is('tee pants sandals', 'tee none pants sandals none');
+    await p.tap('[data-tab=bottom]');
+    arrive();
+    await is('sundress shorts sandals', 'tee sundress pants sandals none');
+    check((await p.getAttribute('#pieces .on', 'data-id')) === 'none', 'slow dress, then shoes: the open tab still shows the old bottom');
+    await p.context().close();
+  }
+  {
+    const { p, is } = await visit('then a top');
+    await p.tap('[data-tab=top]');
+    await pick(p, 'none');
+    arrive();
+    await p.waitForTimeout(1200);
+    await is('cami pants sneakers', 'none none pants sneakers none');
+    await p.context().close();
+  }
+  {
+    // She doesn't change in the middle of a song, where that would cost a few frames.
+    const { p, is } = await visit('then a song');
+    await p.tap('[data-act=close-style]');
+    await p.tap('[data-act=play-menu]');
+    await p.tap('[data-act=start]');
+    await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 30_000 });
+    arrive();
+    await p.waitForTimeout(1200);
+    await is('tee pants sneakers', 'tee none pants sneakers none');
+    await p.tap('[data-act=pause]');
+    await p.tap('[data-act=quit]');
+    await is('sundress shorts sneakers', 'tee sundress pants sneakers none');
+    await p.context().close();
+  }
+  console.log('slow dress             arrives after shoes and after a song, not after a top');
+}
+
+/** A dress that fails to download, on the style screen and at the start of the game. */
+async function failedDress(b: Browser) {
+  const file = '**/sundress*.glb';
+  let p = await wardrobe(b, 'failed dress', {}, file);
+  await p.tap('[data-act=enter]');
+  await toStyle(p, 'dress');
+  await pick(p, 'sundress');
+  await p.waitForSelector('#toast.on');
+  await expectClothes(p, 'failed dress', 'tee pants sneakers', 'tee none pants sneakers none');
+  check((await p.getAttribute('#pieces .on', 'data-id')) === 'none', 'failed dress: still marked as chosen');
+  await p.unroute(file);
+  await pick(p, 'sundress');
+  await expectClothes(p, 'failed dress, second try', 'sundress shorts sneakers', 'tee sundress pants sneakers none');
+  await p.context().close();
+
+  // She starts in what she wore before, and gets the dress on the style screen.
+  p = await wardrobe(b, 'failed dress at the start', { outfit: { worn: { top: 'none', dress: 'sundress', bottom: 'pants', shoes: 'sneakers' }, under: 'pants' } }, file);
+  await p.waitForSelector('#toast.on');
+  await expectClothes(p, 'failed dress at the start', 'cami pants sneakers', 'none sundress pants sneakers pants');
+  await p.tap('[data-act=enter]');
+  await p.unroute(file);
+  await toStyle(p, 'dress');
+  await expectClothes(p, 'failed dress at the start, second try', 'sundress pants sneakers', 'none sundress pants sneakers pants');
+  await p.context().close();
+  console.log('failed dress           she keeps her clothes, second try works, also after a start without it');
+}
+
 /** Data from the first dancer: her clothes go, the rest stays. An outfit with things that don't exist is repaired. */
 async function oldSave(b: Browser) {
   const best = { score: 812345, rank: 'A', accuracy: 0.93, fullCombo: true };
@@ -332,6 +486,9 @@ const DUO_SONGS = SONGS.filter((s) => ['hyperglide', 'last-bell', 'neon-skyline'
 const queue = [
   () => guard('menus', () => menus(next())),
   () => guard('style', () => style(next())),
+  () => guard('dress', () => dress(next())),
+  () => guard('slow dress', () => slowDress(next())),
+  () => guard('failed dress', () => failedDress(next())),
   () => guard('failed hair', () => failedHair(next())),
   () => guard('old save', () => oldSave(next())),
   () => guard('failed download', () => failedDownload(next())),
