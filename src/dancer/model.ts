@@ -120,7 +120,6 @@ export class DancerModel {
   /** How much thinner that makes her legs, and how much further from the camera they count as (TUCK). */
   private readonly tuck = { value: new THREE.Vector2() };
   private readonly arms = { value: new THREE.Vector2() };
-  private readonly bare = { value: new THREE.Vector2() };
   /** What belongs to the hairstyle she has now, and goes with it. */
   private hair?: ReturnType<DancerModel['attach']>;
   /** Hairstyles share these, so a new one shows without compiling shaders again. */
@@ -141,7 +140,7 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const legs = { skirt: this.skirt, bare: this.bare, tuck: this.tuck };
+    const legs = { skirt: this.skirt, tuck: this.tuck };
     const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, ...legs }, shorts: { ...CREAM, ...legs }, lines_bottom: { ...LINES, tuck: this.tuck } };
     for (const slot of SLOTS) for (const { id, meshes, trousers } of pieces(slot)) {
       const dye = this.dyes.get(id);
@@ -244,9 +243,8 @@ export class DancerModel {
     }
   }
 
-  /** What a dress has to know once she is in her pose: how far her arms are from hanging, the share of the skirt that has slid back from each leg, and how late it is. */
-  dressed(bare: [number, number], late: number) {
-    this.bare.value.set(...bare);
+  /** What a dress has to know once she is in her pose: how far her arms are from hanging, and how late the skirt is. */
+  dressed(late: number) {
     this.tuck.value.y = this.skirt.value * TUCK.behind * late;
     this.arms.value.set(...(['L', 'R'].map((side) => {
       const [arm, fore] = [`arm${side}`, `fore${side}`], hangs = v.subVectors(this.rest.get(fore)!, this.rest.get(arm)!).normalize().applyQuaternion(this.bone('chest').quaternion);

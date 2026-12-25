@@ -237,6 +237,14 @@ const BASE = {
   }),
 } satisfies Record<string, Pose>;
 
+/** What she does differently in a skirt: her hips stay above her knees, so the cloth can hang over them. */
+const IN_SKIRT: Partial<Record<keyof typeof BASE, Partial<Pose>>> = {
+  runA: { hip: [0.02, -0.03, 0], fl: f(-0.1, 0.16, -4, 0.22, 30) },
+  tuckJump: { hip: [0, 0.02, 0], fl: f(-0.08, -0.24, -6, 0.34, 60), fr: f(0.08, -0.24, 6, 0.34, 60) },
+  dropLow: { hip: [0.04, -0.31, -0.1], hipR: [28, -10, 0], fl: f(-0.32, 0.1, -30), fr: f(0.18, -0.02, 20, 0, 34) },
+  floorSlap: { hip: [0, -0.38, -0.14], hipR: [34, 0, 0], chest: [52, 0, 0], head: [-72, 0, 0], hl: h('floor', [-0.12, 0.05, 0.34], [-1, 0.3, 0.1]), hr: h('floor', [0.12, 0.05, 0.34], [1, 0.3, 0.1]), fl: f(-0.14, -0.2, -10, 0, 38), fr: f(0.14, -0.2, 10, 0, 38) },
+};
+
 function mirror(a: Pose): Pose {
   const flip = (x: HandPose): HandPose => ({ ...x, at: [-x.at[0], x.at[1], x.at[2]], elbow: [-x.elbow[0], x.elbow[1], x.elbow[2]] });
   const foot = (x: FootPose): FootPose => ({ ...x, x: -x.x, yaw: -x.yaw });
@@ -249,7 +257,13 @@ function mirror(a: Pose): Pose {
 
 /** Every pose, plus an "R" mirror of each: "point" / "pointR". */
 export const POSES: Record<string, Pose> = {};
+/** The ones that are different in a skirt. */
+export const SKIRT_POSES: Record<string, Pose> = {};
 for (const [name, pose] of Object.entries(BASE)) {
   POSES[name] = pose;
   POSES[`${name}R`] = mirror(pose);
+  const own = IN_SKIRT[name as keyof typeof BASE];
+  if (!own) continue;
+  SKIRT_POSES[name] = { ...pose, ...own };
+  SKIRT_POSES[`${name}R`] = mirror(SKIRT_POSES[name]);
 }

@@ -136,7 +136,6 @@ const FRAG = /* glsl */ `
     varying vec3 vRest;
   #endif
   #ifdef SKIRT
-    uniform vec2 uBare;
   #endif
   #ifdef HAIR
     uniform vec3 uMain, uEnd, uLow, uUnder, uDark, uLine, uFaint, uShine, uInk;
@@ -173,7 +172,7 @@ const FRAG = /* glsl */ `
     #ifdef SKIRT
       // Her legs are in its shadow down to the knees, a little further behind. It goes by where they are at rest, so it keeps its edge as they bend,
       // and draws back with the skirt from a knee above her hips.
-      float end = 0.4345 + 0.12 * vRest.z + 0.42 * (vRest.x < 0.0 ? uBare.x : uBare.y), soft = fwidth(vRest.y);
+      float end = 0.4345 + 0.12 * vRest.z, soft = fwidth(vRest.y);
       lit *= 1.0 - uSkirt * smoothstep(end - soft, end + soft, vRest.y);
     #endif
     #ifdef DYED
@@ -256,8 +255,6 @@ export interface ToonOptions {
   arms?: { value: THREE.Vector2 };
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
-  /** With it: the share of the skirt that has slid back from each leg. */
-  bare?: { value: THREE.Vector2 };
   /** What a skirt covers: TUCK while she wears one. */
   tuck?: { value: THREE.Vector2 };
   /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
@@ -281,7 +278,7 @@ export function toon(o: ToonOptions, reflect = false) {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
       ...(o.print && { uPrint: { value: o.print } }),
-      ...(o.arms && { uArms: o.arms }), ...(o.bare && { uBare: o.bare }), ...(o.tuck && { uTuck: o.tuck }),
+      ...(o.arms && { uArms: o.arms }), ...(o.tuck && { uTuck: o.tuck }),
       ...((o.skirt ?? o.armpits) && { uSkirt: o.skirt ?? o.armpits }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },

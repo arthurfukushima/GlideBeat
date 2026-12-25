@@ -7,14 +7,14 @@ import { look } from './materials.ts';
 import { type Clothes, type DancerFile, DancerModel } from './model.ts';
 import { type Hairstyle, type Outfit, shown } from './wardrobe.ts';
 import { MOVES, type Move } from './moves.ts';
-import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
+import { type HandPose, type HandShape, type Pose, POSES, SKIRT_POSES, type V3 } from './poses.ts';
 import { SKIRTS } from './skirt.ts';
 import { type Ball, Strand } from './strand.ts';
 
 const DEG = Math.PI / 180;
-/** Middle of the head above its joint. */
 /** From her wrist to the middle of her hand. */
 const FIST = 0.06;
+/** Middle of the head above its joint. */
 const HEAD_MIDDLE = 0.127;
 /** Hand positions in the poses are given for a head of this size. */
 const HEAD_S = 0.92;
@@ -135,6 +135,9 @@ export class Dancer {
   private readonly from = newBody();
   private readonly cur = newBody();
   private pose: Pose = POSES.neutral;
+  private poseName = 'neutral';
+  /** The time of the last picture. */
+  private now = 0;
   private strength = 1;
   private blendT = 0;
   private blendDur = 0.2;
@@ -278,6 +281,15 @@ export class Dancer {
     this.paddingFront = Math.max(...now.map(({ front }) => front ?? 0));
     this.trousers = now.some(({ trousers }) => trousers);
     if (skirt !== this.cloth?.skirt) this.cloth = skirt && new Cloth(skirt, this.model);
+    // A pose she holds may look different in a skirt.
+    if (this.posed(this.poseName) !== this.pose) this.setPose(this.poseName, this.now, 0.25, 0, this.strength);
+  }
+
+  /** A pose the way she does it in what she wears. */
+  private posed(name: string) {
+    const pose = (this.cloth && SKIRT_POSES[name]) ?? POSES[name];
+    if (!pose) throw new Error(`Unknown pose "${name}"`);
+    return pose;
   }
 
   get shadowMeshes() {
@@ -285,10 +297,9 @@ export class Dancer {
   }
 
   private setPose(name: string, t: number, dur: number, snap: number, strength = 1) {
-    const next = POSES[name];
-    if (!next) throw new Error(`Unknown pose "${name}"`);
+    this.pose = this.posed(name);
+    this.poseName = name;
     copyBody(this.from, this.cur);
-    this.pose = next;
     this.blendT = t;
     this.blendDur = dur;
     this.snap = snap;
@@ -322,7 +333,7 @@ export class Dancer {
   }
 
   stumble(t: number, spb: number) {
-    if (t < this.moveT + 0.2 && this.pose === POSES.stumble) return;
+    if (t < this.moveT + 0.2 && this.poseName === 'stumble') return;
     this.trigger('stumble', { t, spb, judge: 'great', tier: 0 });
     if (Math.floor(t * 7) % 2) this.setPose('stumbleR', t, 0.17, 0.9);
     this.moveEnd = t + Math.max(0.45, spb * 0.9);
@@ -406,6 +417,7 @@ export class Dancer {
   }
 
   update(t: number, beat: number, dt: number, energy: number) {
+    this.now = t;
     this.choreograph(t, beat, energy);
     const { cur, from, pose, group } = this;
     const x = clamp01((t - this.blendT) / this.blendDur);
@@ -533,7 +545,7 @@ export class Dancer {
     this.swingHair(dt, skull, headC, pivot, qc);
     if (this.cloth) {
       this.cloth.update(dt, this.trousers, group.matrixWorld);
-      model.dressed(this.cloth.bare, this.cloth.late);
+      model.dressed(this.cloth.late);
     }
 
     // Face.

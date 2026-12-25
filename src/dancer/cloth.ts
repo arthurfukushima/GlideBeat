@@ -11,18 +11,12 @@ const DOWN = vec(0, -1, 0), UP = vec(0, 1, 0);
 const UNDER = 0.14;
 /** What is left of its folds where it lies level, spread out over something or opened by a spin. */
 const SPREAD = 0.3;
-/** How much closer than usual cloth can lie on something, in metres. */
-const FLAT = 0.015;
 /** Where on the first link it has to be clear of her legs. Above that the dress belongs to her waist. */
 const LAP = 0.5;
 /** Rounds of putting everything right after each step. */
 const ROUNDS = 4;
 /** The furthest a link is lifted from hanging down, in radians. */
 const HIGHEST = 2;
-/** The least of its length that a chain slides together to. */
-const SHORTEST = 0.2;
-/** How fast it does, in shares per second, and how long it takes to get going, in seconds. */
-const SLIDE = 8, START = 0.08;
 /** The furthest a leg or anything else throws cloth, in metres per second and seen from her hips. */
 const FASTEST = 7;
 /** Cloth that is held back by this much, in metres, is late, and this is how fast it catches up, per second. */
@@ -40,10 +34,6 @@ interface Chain {
   root: THREE.Vector3; /** On the line round the top of her hips, seen from them. */ line: THREE.Vector3; place: THREE.Vector3;
   /** How far each link is lifted from hanging, in radians. */
   lift: number[];
-  /** The share of it that has room under a leg above her hips, and the share it has slid together to so far. */
-  reach: number; slid: number;
-  /** For how long it has been sliding. */
-  sliding: number;
   /** Which way is out, at rest and now. */
   out: THREE.Vector3; now: THREE.Vector3;
   /** Where its points were in the last frame, seen from its root. */
@@ -62,8 +52,6 @@ const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
 export class Cloth {
   readonly skirt: Skirt;
   readonly chains: Chain[];
-  /** The share of it that has slid back from the left and the right leg. */
-  readonly bare: [number, number] = [0, 0];
   /** How much it lags behind something that is faster than cloth can be thrown, from 0 to 1. */
   late = 0;
   private readonly hips: THREE.Bone;
@@ -125,7 +113,7 @@ export class Cloth {
       strand.guards = guards;
       const own = bones.map((name) => model.bone(name));
       for (const bone of own) bone.matrixAutoUpdate = false;
-      return { strand, bones: own, root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), reach: 1, slid: 1, sliding: 0, out, now: out.clone(), was: shape.map(() => vec()), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
+      return { strand, bones: own, root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), out, now: out.clone(), was: shape.map(() => vec()), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
     });
     this.ring = ring.map(({ shape }) => shape.map((p) => p.clone().sub(hips)));
     this.gaps = this.chains.map(({ strand }, j) => strand.pts.map((p, i) => p.distanceTo(this.next(j).strand.pts[i])));
@@ -270,7 +258,7 @@ export class Cloth {
       leg.to = Math.atan2(d.x, d.z);
       leg.up = smooth(Math.acos(Math.max(-1, Math.min(1, -d.y))) / 1.4);
     }
-    this.aim(qHips, jumped ? 1 : dt);
+    this.aim(qHips);
     for (const { strand, place } of chains) strand.move(place, dt, []);
     Strand.link(chains.map((l) => l.strand), skirt.linked, dt, true);
     this.settle(jumped ? 30 : ROUNDS, jumped ? Infinity : FASTEST * dt, dt);
@@ -281,43 +269,23 @@ export class Cloth {
 
   /** Where everything would come to rest: each link hangs, or is lifted outwards as far as what is under it needs, a leg, her hips or the floor.
    *  Its neighbours hang from it in turn, so a lifted knee spans the skirt like a tent. */
-  private aim(toHips: THREE.Quaternion, dt: number) {
-    const { chains } = this;
-    const top = this.line = Math.max(...chains.map(({ line }) => a.copy(line).applyMatrix4(this.hips.matrixWorld).y)), [first, last] = this.skirt.folds;
-    this.top.forEach((_, i) => { this.top[i] = top - THREE.MathUtils.lerp(first, last, Math.sqrt((i - 1) / (this.top.length - 2))); });
-    for (const { strand, place } of chains) {
-      strand.goal[0].copy(place);
-      strand.short = 1;
-    }
-    this.lay(toHips);
-    // A knee over her hips would lift the cloth higher than it may go. It slides back towards her lap instead, and the knee comes out under the hem.
-    for (const chain of chains) {
-      const to = Math.max(SHORTEST, chain.reach) - chain.slid;
-      chain.sliding = to < 0 ? chain.sliding + dt : 0;
-      chain.strand.short = chain.slid += Math.max(-dt * SLIDE * Math.min(1, chain.sliding / START), Math.min(dt * SLIDE, to));
-    }
-    if (chains.some(({ slid }) => slid < 1)) this.lay(toHips);
-    this.legs.forEach(({ to }, k) => {
-      const near = this.turns.map((turn) => Math.exp(-6 * Math.abs(Math.atan2(Math.sin(to - turn), Math.cos(to - turn)))));
-      this.bare[k] = near.reduce((s, x, j) => s + x * (1 - chains[j].slid), 0) / near.reduce((s, x) => s + x);
-    });
-  }
-
-  private lay(toHips: THREE.Quaternion) {
-    const { chains, skirt, turns, least, most, top, legs, limbs, ways, calm } = this, n = chains.length, count = chains[0].guards.length, last = chains[0].strand.pts.length - 1;
+  private aim(toHips: THREE.Quaternion) {
+    const { chains, top } = this, line = this.line = Math.max(...chains.map(({ line }) => a.copy(line).applyMatrix4(this.hips.matrixWorld).y)), [upper, lower] = this.skirt.folds;
+    top.forEach((_, i) => { top[i] = line - THREE.MathUtils.lerp(upper, lower, Math.sqrt((i - 1) / (top.length - 2))); });
+    for (const { strand, place } of chains) strand.goal[0].copy(place);
+    const { skirt, turns, least, most, legs, limbs, ways, calm } = this, n = chains.length, count = chains[0].guards.length, last = chains[0].strand.pts.length - 1;
     const east: number[] = [], north: number[] = [];
     const lead = (j: number, angle: number, out: THREE.Vector3) => {
       const s = Math.sin(angle);
       return out.set(east[j] * s, -Math.cos(angle), north[j] * s);
     };
-    for (const chain of chains) chain.reach = 1;
     // Arms come first, and nothing hangs over them.
     const first = limbs.findIndex(({ leg }) => leg);
     // Between two knees that are up and close together the cloth is taut. Where they are apart, it falls between them.
     const [one, two] = legs, wide = Math.abs(Math.atan2(Math.sin(one.to - two.to), Math.cos(one.to - two.to))), taut = skirt.tent * (0.6 + 0.4 * smooth((wide - 0.65) / 0.45));
     for (let i = 1; i <= last; i++) {
       chains.forEach((chain, j) => {
-        const { strand, guards, lift, links } = chain, from = strand.goal[i - 1], length = strand.lengths[i - 1] * strand.short;
+        const { strand, guards, lift, links } = chain, from = strand.goal[i - 1], length = strand.lengths[i - 1];
         const h = a.copy(links[i - 1]).normalize().applyQuaternion(qBone.copy(toHips).slerp(qLevel, skirt.hang * Math.min(1, i * 0.6))), at = Math.atan2(h.x, h.z);
         // Cloth near a lifted leg runs along it, between two of them along the nearer one.
         const offs = legs.map(({ to }) => Math.atan2(Math.sin(to - at), Math.cos(to - at))), near = legs.map(({ up }, k) => up * Math.exp(-6 * Math.abs(offs[k]))), sum = near[0] + near[1] || 1;
@@ -327,14 +295,14 @@ export class Cloth {
         least[j] = Math.acos(Math.max(-1, Math.min(1, -h.y)));
         // Never over the top of her hips, whatever a leg does.
         most[j] = Math.max(least[j], Math.min(HIGHEST, Math.acos(Math.max(-1, Math.min(1, (from.y - top[i]) / length)))));
-        const free = (angle: number, share = 1, close = 0) => {
+        const free = (angle: number) => {
           lead(j, angle, c);
-          a.copy(from).addScaledVector(c, length * share);
-          b.copy(from).addScaledVector(c, length * share * (i === 1 ? LAP : 0.5));
+          a.copy(from).addScaledVector(c, length);
+          b.copy(from).addScaledVector(c, length * (i === 1 ? LAP : 0.5));
           if (a.y < skirt.floor) return false;
           for (let g = first; g < count; g++) {
             const { room, half } = guards[g], way = (j * count + g) * 6;
-            if (this.dive(a.x, a.y, a.z, g, way, UNDER) > room[i] + close + 1e-4 || this.dive(b.x, b.y, b.z, g, way, UNDER) > Math.max(room[i], half[i] * calm[g]) + close + 1e-4) return false;
+            if (this.dive(a.x, a.y, a.z, g, way, UNDER) > room[i] + 1e-4 || this.dive(b.x, b.y, b.z, g, way, UNDER) > Math.max(room[i], half[i] * calm[g]) + 1e-4) return false;
           }
           return true;
         };
@@ -347,16 +315,7 @@ export class Cloth {
           if (!found) low = high;
         }
         lift[i] = high - least[j];
-        // Just below the highest it may go, it lies flat on her knee.
-        if (!found && free(high, 1, FLAT)) return;
-        if (!found) {
-          if (chain.reach < 1 || strand.short < 1) return;
-          let share = 0;
-          for (let k = 1; k <= 8; k++) if (free(high, k / 8)) share = k / 8; else break;
-          const { lengths } = strand, all = lengths.reduce((x, y) => x + y);
-          chain.reach = (lengths.slice(0, i - 1).reduce((x, y) => x + y, 0) + share * lengths[i - 1]) / all;
-          return;
-        }
+        if (!found) return;
         for (let k = 0; k < 5; k++) {
           const middle = (low + high) / 2;
           if (free(middle)) high = middle; else low = middle;
@@ -365,8 +324,7 @@ export class Cloth {
       });
       const moved = chains.map(() => true);
       for (let r = 0; ; r++) {
-        // What has slid back to her lap doesn't pull its neighbours up.
-        const all = chains.map(({ lift, strand }) => lift[i] * smooth((strand.short - 0.4) / 0.6));
+        const all = chains.map(({ lift }) => lift[i]);
         chains.forEach(({ strand, lift }, j) => {
           const side = (way: number, falls: number) => {
             let most = -9;
@@ -375,7 +333,7 @@ export class Cloth {
           };
           lift[i] = Math.max(lift[i], side(1, skirt.tent), side(-1, skirt.tent), Math.min(side(1, taut), side(-1, taut)));
           lift[i] = Math.min(lift[i], most[j] - least[j]);
-          a.copy(strand.goal[i - 1]).addScaledVector(lead(j, least[j] + lift[i], c), strand.lengths[i - 1] * strand.short);
+          a.copy(strand.goal[i - 1]).addScaledVector(lead(j, least[j] + lift[i], c), strand.lengths[i - 1]);
           moved[j] = r === 0 || a.distanceToSquared(strand.goal[i]) > 1e-9;
           strand.goal[i].copy(a);
         });
@@ -392,7 +350,7 @@ export class Cloth {
             const way = (j * count + g) * 6 + 3, angle = least[j] + one.lift[i] + 0.4, by = Math.cos(angle) * (ways[way] * east[j] + ways[way + 2] * north[j]) + Math.sin(angle) * ways[way + 1];
             if (by > 0.2) up = deep;
           }
-          if (up) for (const x of [one, two]) x.lift[i] = Math.min(HIGHEST, x.lift[i] + up / (x.strand.lengths[i - 1] * x.strand.short));
+          if (up) for (const x of [one, two]) x.lift[i] = Math.min(HIGHEST, x.lift[i] + up / x.strand.lengths[i - 1]);
         });
       }
     }
@@ -426,8 +384,8 @@ export class Cloth {
         p.add(a);
         q.sub(a);
       }
-      for (const { strand: { pts, lengths, short } } of chains) for (let i = 1; i <= last; i++) {
-        a.subVectors(pts[i], pts[i - 1]).setLength(lengths[i - 1] * short);
+      for (const { strand: { pts, lengths } } of chains) for (let i = 1; i <= last; i++) {
+        a.subVectors(pts[i], pts[i - 1]).setLength(lengths[i - 1]);
         pts[i].copy(pts[i - 1]).add(a);
       }
       // What hasn't moved since it was last looked at is still all right.

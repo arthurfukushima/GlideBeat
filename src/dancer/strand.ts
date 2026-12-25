@@ -76,8 +76,6 @@ export class Strand {
   /** Links from each point to the next, as modelled. */
   readonly links: THREE.Vector3[];
   readonly lengths: number[];
-  /** 1, or less while it has slid together. */
-  short = 1;
   /** Legs and arms, for cloth. */
   guards: Guard[] = [];
   private readonly pull: number[];
@@ -170,7 +168,7 @@ export class Strand {
           q.setFromUnitVectors(was.copy(links[i - 2]).normalize(), now.subVectors(pts[i - 1], pts[i - 2]).normalize());
           due.copy(links[i - 1]).normalize().applyQuaternion(q);
         } else due.subVectors(goal[i], goal[i - 1]).normalize();
-        const reach = (slack ? long : lengths[i - 1]) * this.short, angle = due.angleTo(step);
+        const reach = slack ? long : lengths[i - 1], angle = due.angleTo(step);
         if (angle > o.bend) {
           // Turned back without gaining speed: passed on from link to link, that would crack like a whip.
           old[i].addScaledVector(step, -reach);
