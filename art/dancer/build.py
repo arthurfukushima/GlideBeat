@@ -1178,7 +1178,7 @@ def make_shorts():
 
     # The belt and what is on it.
     dim = tones.copy()
-    dim[0] = SHADE * .35    # the loops and suspenders are a little darker than the belt
+    dim[0] = SHADE * .7    # the loops and suspenders are a little darker than the belt
     put(leather, shorts.belt(), rig.trunk)
     for x, wide, top, end in ((-70.5, 19, 733, 763), (-55.2, 9.5, 737, 762.5)):
         put(leather, shorts.loop(x, wide, top, end, shorts.on_belt, 1.7 if wide > 12 else 1.2, (0, 1)), rig.trunk, dim, True)
@@ -1191,9 +1191,12 @@ def make_shorts():
         for r, tone in ((3.2, 3), (1.5, 0)):
             v, f, n = shorts.disc(at + out * (.3 if tone == 0 else 0), x, y, r)
             leather.add(v, facing(v, f, n), tones[tone], stiff(at)(v), n, ink=0, solid=False)
-    # The rings hang behind the lower edge of the belt.
-    at, x, y, out = shorts.lying(-70, 765.5, field, 1)
-    put(metal, frame(at, x, y, (9.6, 11), 2.8, 9.4, 2, -2, 1.4, 4), stiff(at), steel, True)
+    # The rings hang behind the lower edge of the belt, and move with the cloth under their lower ends.
+    at, x, y, out = shorts.lying(-70, 765.5, field, 2.4)
+    cloth_ = like(fabric.v[0], fabric.w[0])
+    ring = frame(at, x, y, (9.6, 11), 2.8, 9.4, 2, -2, 1.4, 4)
+    for x, part in ((1, ring), (-1, flip_(*ring))):
+        put(metal, part, stiff((at - [0, 8.5, 0]) * [x, 1, 1], cloth_), steel)
     hangs = lambda v: rig.rigid(v, 'pouchL' if v[0, 0] < 0 else 'pouchR')
     for part in (shorts.pouch(), shorts.flap()):
         put(leather, part, hangs, both=True)

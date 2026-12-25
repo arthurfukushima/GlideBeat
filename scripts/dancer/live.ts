@@ -304,7 +304,7 @@ export class Layers {
   private readonly layers: { name: string; skins: Skin[] }[];
   /** Points and middles of triangles of one mesh that belong under a layer. */
   private readonly pairs: { skin: Skin; over: number; tests: number[][] }[] = [];
-  /** The same from outside: suspenders on the mesh they lie on. */
+  /** The same from outside: suspenders on the mesh they lie on, and the rings of the belt on the shorts. */
   private readonly lying: { skin: Skin; tests: { p: number[]; far: number; on: Skin }[] }[] = [];
   private readonly boxed: { side: number; part: string; skin: Skin; points: number[] }[] = [];
   /** How far suspenders stand off more than they do at rest, and where on the model. */
@@ -337,13 +337,14 @@ export class Layers {
         if (tests.length) this.pairs.push({ skin, over, tests });
       }
     }));
-    const under = this.layers.slice(0, 2).flatMap(({ skins }, i) => skins.map((s, k) => ({ s, box: boxes[i][k] })));
-    for (const s of this.layers[4].skins) this.lying.push({ skin: s, tests: samples(s).flatMap((p) => {
+    const lie = (skins: Skin[], ...on: number[]) => skins.forEach((s) => this.lying.push({ skin: s, tests: samples(s).flatMap((p) => {
       middle(s, p, from, n);
       // Only their outer side: it faces the same way as what is under it.
-      const [first] = under.map(({ s, box }) => ({ on: s, far: box.far(from), same: FACE.dot(n) > 0.3 })).sort((a, b) => a.far - b.far);
-      return first.far < 0.02 && first.same ? [{ p, far: first.far, on: first.on }] : [];
-    }) });
+      const [first] = on.flatMap((i) => this.layers[i].skins.map((s, k) => ({ on: s, far: boxes[i][k].far(from), same: FACE.dot(n) > 0.3 }))).sort((a, b) => a.far - b.far);
+      return first?.far < 0.02 && first.same && !/^pouch/.test(strongest(s, p[0])) ? [{ p, far: first.far, on: first.on }] : [];
+    }) }));
+    lie(this.layers[4].skins, 0, 1);
+    lie(this.all.filter(({ mesh }) => mesh === 'short_pants_metal'), 2);
     if (shown(outfit).some(({ piece }) => piece.pouches)) for (const side of [-1, 1]) for (const [part, mesh, r] of [['arm', 'skin', /^(arm|fore|twist)/], ['hand', 'skin', /^(hand|thumb|index|middle|ring|little)/], ['cloth', 'short_pants', /./]] as const) {
       const skin = this.all.find((s) => s.mesh === mesh)!;
       this.boxed.push({ side, part: part + (side < 0 ? 'L' : 'R'), skin, points: [...new Set(skin.tris)].filter((i) => r.test(strongest(skin, i)) && Math.sign(skin.pts[i * 3]) === side) });
@@ -373,7 +374,7 @@ export class Layers {
         from.sub(OFF);
         add(on.mesh, skin.mesh, -out, skin, p);
       }
-      else if (off - far > this.loose.most) this.loose = { most: off - far, at: rested(skin, p) };
+      else if (off - far > this.loose.most && skin.mesh !== 'short_pants_metal') this.loose = { most: off - far, at: rested(skin, p) };
     }
     // Pouches are boxes on their bones.
     const { at, out, half } = POUCH;

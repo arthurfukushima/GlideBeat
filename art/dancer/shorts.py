@@ -357,7 +357,7 @@ def suspenders(base, under, on_shirt=False):
         n, up = n[i], up[i] * np.sign(up[i, 1])
         return p[i] + n * height, np.cross(up, n), up, n
 
-    for points, r, size, stroke, high in ((broad, 495 if on_shirt else 508.5, *upper), (narrow, 617.5, (8.8, 8.8), 2.7, .6)):
+    for points, r, size, stroke, high in ((broad, 484 if on_shirt else 508.5, *upper), (narrow, 617.5, (8.8, 8.8), 2.7, .6)):
         p, a, b, n = on_strap(points, r, HOLD + high)
         yield frame(p, a, b, size, stroke, 2.5, 1.6, -3, 1.3), 'metal', p - a * np.sign(a[0]) * 2.5, 0    # raised shoulders push it inwards
     p, a, b, n = on_strap(narrow, 677, 1)
