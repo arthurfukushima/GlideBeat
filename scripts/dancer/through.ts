@@ -20,7 +20,7 @@ if (unders.length * shoes.length > 1) {
   const jobs = unders.flatMap((u) => shoes.map((s) => [u, s])), out: Promise<string>[] = [];
   const free = [1, 2, 3].map(() => Promise.resolve() as Promise<unknown>);
   jobs.forEach(([u, s], i) => {
-    const rest = args.filter((a, k) => !['--under', '--shoes'].includes(a) && !['--under', '--shoes'].includes(args[k - 1]));
+    const rest = process.argv.slice(2).filter((a, k, all) => !['--under', '--shoes'].includes(a) && !['--under', '--shoes'].includes(all[k - 1]));
     out[i] = free[i % free.length].then(() => promisify(execFile)(process.execPath, [fileURLToPath(import.meta.url), ...rest, '--under', u, '--shoes', s], { maxBuffer: 1e8 })).then(({ stdout, stderr }) => stdout + stderr);
     free[i % free.length] = out[i];
   });

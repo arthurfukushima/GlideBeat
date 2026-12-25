@@ -30,9 +30,15 @@ export const newHairDye = () => Object.fromEntries(Object.values(HAIR_TONES).map
 /** Contour of the clothes, darker than hers. */
 const CLOTH_INK = new THREE.Color('#2b1a16');
 
+/** Under a skirt the top of a lifted leg is this much thinner, in metres, growing between two heights at rest: folded against her belly it leaves no room for cloth. */
+export const TUCK = { by: 0.013, from: 0.587, to: 0.688 };
+
 const SKIN = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
+  #ifdef TUCKED
+    uniform float uTuck;
+  #endif
   /** swung: 0 where the bones hang as modelled, 1 from about 45 degrees away. */
   void place(out vec3 at, out vec3 n, out float swung) {
     vec3 transformed = position;
@@ -48,6 +54,9 @@ const SKIN = /* glsl */ `
     at = transformed;
     n = objectNormal;
     swung = smoothstep(0.08, 0.3, 1.0 - skinMatrix[1][1]);
+    #ifdef TUCKED
+      at -= normalize(n) * uTuck * swung * smoothstep(${TUCK.from}, ${TUCK.to}, position.y);
+    #endif
   }
   void place(out vec3 at, out vec3 n) {
     float swung;
@@ -220,6 +229,8 @@ export interface ToonOptions {
   arms?: { value: THREE.Vector2 };
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
+  /** What a skirt covers: TUCK while she wears one. */
+  tuck?: { value: number };
   /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
   armpits?: { value: number };
   /** The same for hair. `soft`: its shadows are gradients, as on the first model sheet; `crisp`: with an edge, as on the hair sheet. */
@@ -236,12 +247,12 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }), ...(o.tuck && { TUCKED: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
       ...(o.print && { uPrint: { value: o.print } }),
-      ...(o.arms && { uArms: o.arms }),
+      ...(o.arms && { uArms: o.arms }), ...(o.tuck && { uTuck: o.tuck }),
       ...((o.skirt ?? o.armpits) && { uSkirt: o.skirt ?? o.armpits }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
@@ -260,11 +271,12 @@ const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && '
  *  the colour `inside`, or a dye's shadow. Hair brings its own ink. The rounder and thinner a shape, the further round its contour reaches.
  *  `cloth`: drawn in the darker ink of the clothes.
  *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well.
+ *  `tuck`: as in ToonOptions.
  *  `skirt`: cloth whose colour says so (LINED in build.py) has an inner side of its own. Pulled askew, the contour would come out in front of it. */
-export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside), skirt = false) => new THREE.ShaderMaterial({
+export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside), skirt = false, tuck?: { value: number }) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  defines: skirt ? { SPREADS: '' } : {},
-  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 }, uSkirt: { value: skirt ? 1 : 0 } },
+  defines: { ...(skirt && { SPREADS: '' }), ...(tuck && { TUCKED: '' }) },
+  uniforms: { ...look, ...(tuck && { uTuck: tuck }), ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 }, uSkirt: { value: skirt ? 1 : 0 } },
   vertexShader: /* glsl */ `
     ${SKIN}
     attribute vec4 color;
