@@ -117,7 +117,8 @@ export class DancerModel {
   private readonly dyes = new Map<string, Dye>();
   /** 1 while she wears a skirt (materials.ts). */
   private readonly skirt = { value: 0 };
-  private readonly tuck = { value: 0 };
+  /** How much thinner that makes her legs, and how much further from the camera they count as (TUCK). */
+  private readonly tuck = { value: new THREE.Vector2() };
   private readonly arms = { value: new THREE.Vector2() };
   private readonly bare = { value: new THREE.Vector2() };
   /** What belongs to the hairstyle she has now, and goes with it. */
@@ -231,7 +232,7 @@ export class DancerModel {
     for (const name of meshes) if (!this.parts.has(name)) throw new Error(`mesh "${name}" has not been loaded`);
     for (const slot of SLOTS) for (const p of pieces(slot)) for (const name of p.meshes) for (const o of this.parts.get(name) ?? []) o.visible = meshes.has(name);
     this.skirt.value = now.some(({ piece }) => piece.skirt) ? 1 : 0;
-    this.tuck.value = this.skirt.value * TUCK.by;
+    this.tuck.value.set(this.skirt.value * TUCK.by, 0);
     for (const { piece, colour } of now) {
       const dye = this.dyes.get(piece.id);
       if (!colour || !dye) continue;
@@ -243,9 +244,10 @@ export class DancerModel {
     }
   }
 
-  /** What a dress has to know once she is in her pose: how far her arms are from hanging, and the share of the skirt that has slid back from each leg. */
-  dressed(bare: [number, number]) {
+  /** What a dress has to know once she is in her pose: how far her arms are from hanging, the share of the skirt that has slid back from each leg, and how late it is. */
+  dressed(bare: [number, number], late: number) {
     this.bare.value.set(...bare);
+    this.tuck.value.y = this.skirt.value * TUCK.behind * late;
     this.arms.value.set(...(['L', 'R'].map((side) => {
       const [arm, fore] = [`arm${side}`, `fore${side}`], hangs = v.subVectors(this.rest.get(fore)!, this.rest.get(arm)!).normalize().applyQuaternion(this.bone('chest').quaternion);
       return THREE.MathUtils.smoothstep(1 - hangs.dot(w.subVectors(this.bone(fore).position, this.bone(arm).position).normalize()), 0.005, 0.02);

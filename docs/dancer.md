@@ -321,6 +321,7 @@ What it measures: 46 cm from her waist to the hem, which moves 3–4 cm in the g
 What the shaders do for a skirt (`materials.ts`):
 - **Shadow on her legs** (`SKIRT`). It is painted on by height and draws back from a leg the skirt has slid off (`bare`).
 - **Thinner thighs** (`TUCK`). A lifted thigh loses 13 mm under a skirt, so it stays below the cloth. The drawn line on the hem of her shorts is left out there, because it lies in front of its surface and would show through.
+- **Fast legs** (`TUCK.behind`). At the start of `dropLow` and `floorSlap` she drops within 0.05 s, and cloth can't be thrown that fast. Her legs go through it for a few pictures, so until it has caught up they are drawn as if they were 8 cm further from the camera. `through.ts` still lists these moments, because it doesn't look through a camera.
 - **Flat folds** (`SPREADS`). Where cloth lies level, its folds are pressed to a third, as real ones open there.
 - **Outline.** Cloth with an inner side of its own says so in its colour (`LINED` in `build.py`), or its outline would come out in front of it.
 

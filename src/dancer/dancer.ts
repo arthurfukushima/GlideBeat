@@ -533,7 +533,7 @@ export class Dancer {
     this.swingHair(dt, skull, headC, pivot, qc);
     if (this.cloth) {
       this.cloth.update(dt, this.trousers, group.matrixWorld);
-      model.dressed(this.cloth.bare);
+      model.dressed(this.cloth.bare, this.cloth.late);
     }
 
     // Face.

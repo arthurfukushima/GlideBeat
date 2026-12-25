@@ -25,6 +25,8 @@ const SHORTEST = 0.2;
 const SLIDE = 8, START = 0.08;
 /** The furthest a leg or anything else throws cloth, in metres per second and seen from her hips. */
 const FASTEST = 7;
+/** Cloth that is held back by this much, in metres, is late, and this is how fast it catches up, per second. */
+const LAG = [0.05, 12];
 /** What a hand on her hip leaves for the skirt to sway, in metres. */
 const HAND = 0.006;
 /** Whatever is further from a chain than this can't touch it before the next picture, in metres. */
@@ -62,6 +64,8 @@ export class Cloth {
   readonly chains: Chain[];
   /** The share of it that has slid back from the left and the right leg. */
   readonly bare: [number, number] = [0, 0];
+  /** How much it lags behind something that is faster than cloth can be thrown, from 0 to 1. */
+  late = 0;
   private readonly hips: THREE.Bone;
   private readonly pelvis: { rod: Rod; at: THREE.Vector3; to: THREE.Vector3 }[];
   private readonly limbs: Limb[];
@@ -269,7 +273,7 @@ export class Cloth {
     this.aim(qHips, jumped ? 1 : dt);
     for (const { strand, place } of chains) strand.move(place, dt, []);
     Strand.link(chains.map((l) => l.strand), skirt.linked, dt, true);
-    this.settle(jumped ? 30 : ROUNDS, jumped ? Infinity : FASTEST * dt);
+    this.settle(jumped ? 30 : ROUNDS, jumped ? Infinity : FASTEST * dt, dt);
     for (const r of rods) { r.wasAt.copy(r.at); r.wasTo.copy(r.to); }
     this.started = true;
     this.pose(group);
@@ -406,7 +410,7 @@ export class Cloth {
   }
 
   /** Puts right what the strands can't see alone: their distance, and the cloth between them, which has to stay off her legs too. Nothing gains speed by it. */
-  private settle(rounds: number, most: number) {
+  private settle(rounds: number, most: number, dt: number) {
     const { chains, skirt } = this, last = chains[0].strand.pts.length - 1, n = chains.length;
     const before = chains.map(({ strand }) => strand.pts.map((p) => p.clone()));
     const clear = () => { for (const { strand: { pts } } of chains) for (let i = 1; i <= last; i++) pts[i].y = Math.max(skirt.floor, Math.min(this.top[i], pts[i].y)); };
@@ -458,11 +462,15 @@ export class Cloth {
       clear();
     }
     // What a leg meets within a single frame doesn't get out of its way at once.
+    let late = 0;
     for (const { strand: { pts }, was } of chains) for (let i = 1; i <= last; i++) {
       a.subVectors(pts[i], pts[0]).sub(was[i]);
       const far = a.length();
-      if (far > most) pts[i].addScaledVector(a, most / far - 1);
+      if (far <= most) continue;
+      pts[i].addScaledVector(a, most / far - 1);
+      late = Math.max(late, far - most);
     }
+    this.late = Math.max(this.late * Math.exp(-LAG[1] * dt), smooth(late / LAG[0]));
     clear();
     for (const { strand: { pts }, was } of chains) pts.forEach((p, i) => was[i].subVectors(p, pts[0]));
     chains.forEach(({ strand: { pts, old } }, j) => pts.forEach((p, i) => old[i].add(p).sub(before[j][i])));

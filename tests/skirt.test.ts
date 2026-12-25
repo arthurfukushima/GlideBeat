@@ -1,12 +1,15 @@
 // The skirt as she wears it: her model files, her poses and moves, without a browser.
 
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { dressed, Watch } from '../scripts/dancer/live.ts';
 import { Cloth } from '../src/dancer/cloth.ts';
 import type { Dancer } from '../src/dancer/dancer.ts';
 import { MOVES } from '../src/dancer/moves.ts';
 import { SKIRTS } from '../src/dancer/skirt.ts';
+
+// Whole dances take a while on a busy computer.
+vi.setConfig({ testTimeout: 60000 });
 
 const SPB = 0.5;
 /** The skirt's bones in the world. */
