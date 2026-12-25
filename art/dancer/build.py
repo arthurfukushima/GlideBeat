@@ -972,7 +972,7 @@ tucked = lambda by: lambda q: shorts.below(q) > by
 above = lambda row: lambda q: FLOOR - q[:, 1] < row
 for name, end, *tests in (('tee', 'tee_hem', *[tucked(shorts.TUCK)] * 2), ('tee_lines', 'tee_hem_lines', *[tucked(shorts.TUCK)] * 2),   # the points where shirt and end meet stay where they are
                           ('cami', 'cami_hem', tucked(3)), ('lines_top', 'lines_hem', tucked(3)), ('pants', 'pants_top', above(748)), ('shorts', 'shorts_top', above(748)), ('skin_bottom', 'skin_seat', above(858), above(848)),
-                          ('skin_top', 'skin_vest', lambda q: np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -8)):
+                          ('skin_top', 'skin_vest', lambda q: np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -2)):
     apart(name, end, *tests)
     log(name, 'and', end, *(sum(map(len, L[k].f)) for k in (name, end)))
 
@@ -1057,7 +1057,9 @@ def make_sandals():
 def vest(p):
     v = R['upper'][0]
     v = v[(np.abs(v[:, 0]) < 88) & (np.abs(FLOOR - 530 - v[:, 1]) < 100)]
-    return rig.vest(p, like(v, rig.upper(v)))
+    skin_ = like(v, rig.upper(v))
+    # Behind her armpits her skin has a sharp divide between arm and chest. Cloth goes over it in a curve.
+    return rig.vest(p, lambda q: sum(skin_(q + np.outer(smooth(5, -15, q[:, 2]), [0, up, 0])) * k for up, k in ((-16, .1), (-8, .22), (0, .36), (8, .22), (16, .1))))
 
 
 def make_sports():
