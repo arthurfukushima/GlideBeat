@@ -5,12 +5,13 @@ import { Face } from './face.ts';
 import { type Dye, faceMaterial, HAIR_TONES, type HairTone, look, newDye, newHairDye, outline, toon, type ToonOptions } from './materials.ts';
 import { type Print, printTexture } from './print.ts';
 import { SKIRTS } from './skirt.ts';
-import { defaultOutfit, type HairColour, hairOf, type Outfit, type Piece, pieces, shown, SLOTS } from './wardrobe.ts';
+import { defaultOutfit, type HairColour, hairOf, meshesOf, type Outfit, type Piece, pieces, shown, SLOTS, visible } from './wardrobe.ts';
 
 type Look = ToonOptions & { /** Has an outline, and this is its inner side (materials.ts). */ inside?: Parameters<typeof outline> };
 const SKIN: Look = { shade: '#e5cec9', edge: 0.24, inside: ['#ddb2a1', 0.7] };
 const CREAM: Look = { shade: '#e5dcd2', edge: 0.3, inside: ['#cfbfab', 0.7] };
 const LINES: Look = { flat: true };
+const METAL: Look = { shade: '#a89f99', edge: 0.35, inside: ['#5b5550', 0.7, false, true] };
 
 /** The colour of her hair right now. */
 const HAIR = newHairDye();
@@ -19,13 +20,14 @@ const HAIR_LINES: Look = { flat: true, hair: { dye: HAIR, as: 'lines' } };
 
 /** How each mesh of dancer.glb and of the clothes with their own file is shaded. Colours are in the file; shadow tones were measured on the sheet. */
 const LOOKS: Record<string, Look> = {
-  skin_ankles: SKIN, skin_shoes: SKIN, sandals_foot: SKIN,
+  skin_ankles: SKIN, skin_shoes: SKIN, sandals_foot: SKIN, waist_skin: SKIN,
   /** Flat, as on the sheet; its shadows are painted. */
   headskin: { edge: -2, inside: ['#ddb2a1', 0.7], scalp: HAIR },
   fringe: hairLook(0.7), fringe_lines: HAIR_LINES,
-  cami: CREAM,
+  cami: CREAM, cami_hem: CREAM, cream_waist: CREAM,
+  short_pants_shade: LINES, short_pants_metal: METAL, suspenders_metal: METAL, suspenders_tee_metal: METAL,
   soles: { shade: '#d9d3ca', edge: 0.2, inside: ['#bdb3a5', 0.7, false, true] },
-  lines: LINES, lines_top: LINES, lines_shoulders: LINES, lines_bottom: LINES, lines_ankles: LINES, lines_shoes: LINES, sandals_lines: LINES,
+  lines: LINES, lines_top: LINES, lines_shoulders: LINES, lines_bottom: LINES, lines_ankles: LINES, lines_shoes: LINES, sandals_lines: LINES, lines_hem: LINES, waist_lines: LINES,
 };
 /** And each mesh of a hairstyle's file: the hair on the head, separate locks and tails, the drawn lines, hair ties. */
 const hairLooks = (as: 'soft' | 'crisp'): Record<string, Look> => ({
@@ -33,8 +35,12 @@ const hairLooks = (as: 'soft' | 'crisp'): Record<string, Look> => ({
 });
 /** The same for meshes that take the colour the player chose. A piece with a print in its file has it on all of them. */
 const DYED: Record<string, Pick<ToonOptions, 'edge' | 'flat' | 'accent' | 'brown'>> = {
-  tee: { edge: 0.54 }, tee_lines: { flat: true }, pants: { edge: 0.46 }, pants_lines: { flat: true }, sneakers: { edge: 0.4 }, sneakers_lines: { flat: true },
-  sundress: { edge: 0.5, brown: true }, sandals: { edge: 0.4, brown: true }, sandals_soles: { edge: 0.3, brown: true, accent: true },
+  tee: { edge: 0.54 }, tee_lines: { flat: true }, tee_hem: { edge: 0.54 }, tee_hem_lines: { flat: true }, tee_tucked: { edge: 0.54 }, tee_tucked_lines: { flat: true },
+  sports: { edge: 0.5, brown: true }, sports_edge: { edge: 0.46, brown: true, accent: 'own' }, sports_lines: { flat: true },
+  pants: { edge: 0.46 }, pants_top: { edge: 0.46 }, pants_waist: { edge: 0.46 }, pants_lines: { flat: true }, sneakers: { edge: 0.4 }, sneakers_lines: { flat: true },
+  short_pants: { edge: 0.42, brown: true }, short_pants_lines: { flat: true, brown: true }, short_pants_leather: { edge: 0.42, brown: true, accent: 'own' },
+  suspenders: { edge: 0.42, brown: true, accent: 'own' }, suspenders_tee: { edge: 0.42, brown: true, accent: 'own' },
+  sundress: { edge: 0.5, brown: true }, sandals: { edge: 0.4, brown: true }, sandals_soles: { edge: 0.3, brown: true, accent: 'like' },
 };
 
 export interface DancerFile { meshes: Map<string, THREE.BufferGeometry>; bones: Map<string, THREE.Vector3>; print?: Print }
@@ -141,10 +147,10 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt } };
-    for (const slot of SLOTS) for (const { id, meshes } of pieces(slot)) {
-      const dye = this.dyes.get(id);
-      if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
+    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, shorts_top: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt }, lines_legs: { ...LINES, skirt: this.skirt } };
+    for (const slot of SLOTS) for (const piece of pieces(slot)) {
+      const dye = this.dyes.get(piece.id);
+      if (dye) for (const name of meshesOf(piece)) if (name in DYED) looks[name] = { ...DYED[name], dye, print, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
     }
     return looks;
   }
@@ -227,9 +233,9 @@ export class DancerModel {
       const looks = this.looks(file.print && printTexture(file.print));
       for (const [name, all] of this.attach(file, (name) => paint(looks[name])).parts) this.parts.set(name, all);
     }
-    const now = shown(outfit), meshes = new Set(now.flatMap(({ piece }) => piece.meshes));
+    const now = shown(outfit), meshes = new Set(visible(outfit));
     for (const name of meshes) if (!this.parts.has(name)) throw new Error(`mesh "${name}" has not been loaded`);
-    for (const slot of SLOTS) for (const p of pieces(slot)) for (const name of p.meshes) for (const o of this.parts.get(name) ?? []) o.visible = meshes.has(name);
+    for (const slot of SLOTS) for (const p of pieces(slot)) for (const name of meshesOf(p)) for (const o of this.parts.get(name) ?? []) o.visible = meshes.has(name);
     this.skirt.value = now.some(({ piece }) => piece.skirt) ? 1 : 0;
     for (const { piece, colour } of now) {
       const dye = this.dyes.get(piece.id);

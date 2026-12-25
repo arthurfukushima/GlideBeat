@@ -155,6 +155,20 @@ def upper(P, cloth=0.0, sleeve=None, body=None):
     return w
 
 
+def vest(P):
+    """A top without sleeves, and the straps on it: like her skin on the shoulders, and like the camisole below them. Under its hem that is the same as her waist."""
+    k = smooth(492, 535, FLOOR - P[:, 1])[:, None]
+    return upper(P) * (1 - k) + upper(P, .8) * k
+
+
+def shorts(P, belt):
+    """Like the legs, but under the belt (it ends at the row `belt`) like the belt, and further down each leg on its own. Give it soften() as well."""
+    r, start = FLOOR - P[:, 1], 748 + 24 * smooth(-10, -55, P[:, 2])
+    late = np.maximum(belt + 2 - start, 0) * (1 - smooth(belt, belt + 45, r))
+    apart = np.sign(P[:, 0]) * 10 * smooth(832, 848, r)
+    return lower(P + np.stack([apart, late, 0 * r], 1))
+
+
 def lower(P, ankle=1.0):
     """Hips and legs, for skin and cloth alike. ankle is how much the lowest part follows the foot."""
     w = trunk(P)

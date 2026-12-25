@@ -163,7 +163,9 @@ const FRAG = /* glsl */ `
         shadow = max(shadow, print.g);
         line = max(line, print.b);
       #endif
-      #if defined(ACCENT) || defined(PRINT)
+      #if defined(ACCENT) && ACCENT == 2
+        dark = plain * 0.6;
+      #elif defined(ACCENT) || defined(PRINT)
         dark = mix(plain * uDark / max(uMain, vec3(0.01)), uDark, 0.25);
       #endif
       vec3 col = mix(plain, dark, shadow);
@@ -219,8 +221,8 @@ export interface ToonOptions {
   dye?: Dye;
   /** Flowers, shadows and lines on it (print.ts). The flowers have the dye's fourth colour. */
   print?: THREE.Texture;
-  /** All of it has the dye's fourth colour. */
-  accent?: boolean;
+  /** All of it has the dye's fourth colour. `like`: a shade of the first, and so are its shadows. `own`: another colour, with shadows of its own. */
+  accent?: 'like' | 'own';
   /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress, or in the ink its colour brings along. */
   brown?: boolean;
   /** A dress whose skirt has bones of its own (cloth.ts): how far each arm is lifted, from 0 to 1. */
@@ -243,7 +245,7 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: o.accent === 'own' ? 2 : 1 }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
