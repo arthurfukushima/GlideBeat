@@ -735,12 +735,7 @@ def make_sundress():
         if kind == 'strap':
             v, f = mirrored(v, f)
             layer.add(v, f, PLAIN, rig.upper(v, .35), n * [-1, 1, 1], uv * [1, -1] + [0, 1], ink)
-    # What the skirt throws on her legs, in the skin's own shadow tone.
-    dark = Layer()
-    for v, f in sundress.shadow():
-        n = slope(lambda q: body.leg(np.c_[-np.abs(q[:, 0]), q[:, 1:]]), v)
-        dark.add(v + n * 1.1, f, rgb(COLOURS['skin']) * rgb('#e5cec9'), rig.lower(v), n)
-    return {'sundress': layer, 'sundress_shade': dark}, {'print': paint.done()}
+    return {'sundress': layer}, {'print': paint.done()}
 
 
 def make_sandals():

@@ -18,13 +18,13 @@ const HAIR_LINES: Look = { flat: true, hair: { dye: HAIR, as: 'lines' } };
 
 /** How each mesh of dancer.glb and of the clothes with their own file is shaded. Colours are in the file; shadow tones were measured on the sheet. */
 const LOOKS: Record<string, Look> = {
-  skin: SKIN, skin_top: SKIN, skin_bottom: SKIN, skin_ankles: SKIN, skin_shoes: SKIN, sandals_foot: SKIN,
+  skin: SKIN, skin_top: SKIN, skin_ankles: SKIN, skin_shoes: SKIN, sandals_foot: SKIN,
   /** Flat, as on the sheet; its shadows are painted. */
   headskin: { edge: -2, inside: ['#ddb2a1', 0.7], scalp: HAIR },
   fringe: hairLook(0.7), fringe_lines: HAIR_LINES,
-  cami: CREAM, shorts: CREAM,
+  cami: CREAM,
   soles: { shade: '#d9d3ca', edge: 0.2, inside: ['#bdb3a5', 0.7, false, true] },
-  lines: LINES, lines_top: LINES, lines_shoulders: LINES, lines_bottom: LINES, lines_ankles: LINES, lines_shoes: LINES, sandals_lines: LINES, sundress_shade: LINES,
+  lines: LINES, lines_top: LINES, lines_shoulders: LINES, lines_bottom: LINES, lines_ankles: LINES, lines_shoes: LINES, sandals_lines: LINES,
 };
 /** And each mesh of a hairstyle's file: the hair on the head, separate locks and tails, the drawn lines, hair ties. */
 const hairLooks = (as: 'soft' | 'crisp'): Record<string, Look> => ({
@@ -110,6 +110,8 @@ export class DancerModel {
   /** Everything drawn for a mesh of the file: itself, its outline and its mirror image. */
   private readonly parts = new Map<string, THREE.Object3D[]>();
   private readonly dyes = new Map<string, Dye>();
+  /** 1 while she wears a skirt (materials.ts). */
+  private readonly skirt = { value: 0 };
   /** What belongs to the hairstyle she has now, and goes with it. */
   private hair?: ReturnType<DancerModel['attach']>;
   /** Hairstyles share these, so a new one shows without compiling shaders again. */
@@ -130,7 +132,7 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const looks = { ...LOOKS };
+    const looks: Record<string, Look> = { ...LOOKS, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt } };
     for (const slot of SLOTS) for (const { id, meshes } of pieces(slot)) {
       const dye = this.dyes.get(id);
       if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown] };
@@ -219,6 +221,7 @@ export class DancerModel {
     const now = shown(outfit), meshes = new Set(now.flatMap(({ piece }) => piece.meshes));
     for (const name of meshes) if (!this.parts.has(name)) throw new Error(`mesh "${name}" has not been loaded`);
     for (const slot of SLOTS) for (const p of pieces(slot)) for (const name of p.meshes) for (const o of this.parts.get(name) ?? []) o.visible = meshes.has(name);
+    this.skirt.value = now.some(({ piece }) => piece.skirt) ? 1 : 0;
     for (const { piece, colour } of now) {
       const dye = this.dyes.get(piece.id);
       if (!colour || !dye) continue;

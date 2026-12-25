@@ -61,12 +61,18 @@ const VERT = /* glsl */ `
   #ifdef PRINT
     varying vec2 vUv;
   #endif
+  #ifdef SKIRT
+    varying vec3 vRest;
+  #endif
   void main() {
     vec3 at, n;
     place(at, n);
     vTint = color;
     #ifdef PRINT
       vUv = uv;
+    #endif
+    #ifdef SKIRT
+      vRest = position;
     #endif
     #ifdef SCALP
       // How much hair there is on the skin.
@@ -88,6 +94,10 @@ const FRAG = /* glsl */ `
     uniform sampler2D uPrint;
     varying vec2 vUv;
   #endif
+  #ifdef SKIRT
+    uniform float uSkirt;
+    varying vec3 vRest;
+  #endif
   #ifdef HAIR
     uniform vec3 uMain, uEnd, uLow, uUnder, uDark, uLine, uFaint, uShine, uInk;
   #endif
@@ -108,6 +118,11 @@ const FRAG = /* glsl */ `
     #endif
     vec3 L = normalize(V * 0.85 - right * 0.22 + vec3(0.0, uReflect > 0.5 ? -0.5 : 0.5, 0.0));
     float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, dot(N, L)));
+    #ifdef SKIRT
+      // Her legs are in its shadow down to the knees, a little further behind. It goes by where they are at rest, so it keeps its edge as they bend.
+      float end = 0.4345 + 0.12 * vRest.z, soft = fwidth(vRest.y);
+      lit *= 1.0 - uSkirt * smoothstep(end - soft, end + soft, vRest.y);
+    #endif
     #ifdef DYED
       // The colour channels say what a point is: a line, drawn shadow, contour, or none of these.
       vec3 light = uMain, dark = uDark;
@@ -184,6 +199,8 @@ export interface ToonOptions {
   accent?: boolean;
   /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress. */
   brown?: boolean;
+  /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
+  skirt?: { value: number };
   /** The same for hair. `soft`: its shadows are gradients, as on the first model sheet; `crisp`: with an edge, as on the hair sheet. */
   hair?: { dye: HairDye; as: 'soft' | 'crisp' | 'lines' };
   /** Skin with a hairline: its first texture coordinate says how much of it is hair. */
@@ -198,11 +215,12 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
       ...(o.print && { uPrint: { value: o.print } }),
+      ...(o.skirt && { uSkirt: o.skirt }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
       uEdge: { value: o.edge ?? 0 },

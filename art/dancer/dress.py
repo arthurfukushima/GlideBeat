@@ -602,16 +602,6 @@ def between(a, b, u):
     return lambda t: a(t) + (b(t) - a(t)) * u
 
 
-def shadow():
-    """What the skirt throws on her legs: a band round each of them."""
-    a, m = np.linspace(0, 2 * np.pi, 21), 21
-    rows = [np.full(m, 976.0), np.full(m, 1005.0), 1033 + 3 * np.sin(a)]
-    v = np.concatenate([B.ring(B.LEG, r, a, -INK, 2.0) for r in rows])
-    f = np.array([(i * m + j, (i + 1) * m + j, (i + 1) * m + j + 1, i * m + j + 1) for i in range(2) for j in range(m - 1)])
-    for s in (1, -1):
-        yield v * [s, 1, 1], f if s > 0 else f[:, ::-1]
-
-
 def body():
     """Top with its band, and skirt."""
     after = lambda f, d: lambda a: f(a) + d
