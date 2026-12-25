@@ -150,6 +150,9 @@ export class Watch {
   private readonly cloth: { geo: THREE.BufferGeometry; names: string[]; pts: Float32Array; tris: number[]; low: number[]; ring: THREE.Vector3[]; edges: [number, number, number][] };
   private readonly body: { mesh: string; geo: THREE.BufferGeometry; names: string[]; pts: Float32Array; tests: { p: number[]; part: string; side: 'L' | 'R'; bone: 0 | 1 | 2 | 3; share: number }[] }[] = [];
 
+  /** What else can be in front of her shorts: all of the dress with its bows, and the skin that belongs to it. */
+  private readonly covers: { geo: THREE.BufferGeometry; names: string[]; pts: Float32Array }[];
+
   /** `waist`: height of the top of her hips when she stands. */
   constructor(d: Dancer, outfit: Outfit, waist: number) {
     this.d = d;
@@ -174,6 +177,8 @@ export class Watch {
       if (a < b && long > 0.004 && rest(a).y < waist) edges.push([a, b, long]);
     }
     this.cloth = { geo, names: bonesOf(dress.id), pts: new Float32Array(at.count * 3), tris, edges, low: used.filter((i) => at.getY(i) <= free), ring: used.filter((i) => Math.abs(at.getY(i) - waist) < 0.015).map(rest) };
+
+    this.covers = dress.meshes.filter((m) => !/lines/.test(m)).map((mesh) => { const { geometry: g } = find(mesh); return { geo: g, names: bonesOf(mesh), pts: new Float32Array(g.attributes.position.count * 3) }; });
 
     const joint = (n: string) => d.model.rest.get(n)!;
     const meshes = [...now.filter(({ piece }) => piece !== dress).flatMap(({ piece }) => piece.meshes), 'skin'].filter((m) => !/lines|soles/.test(m));
@@ -249,9 +254,13 @@ export class Watch {
     }
     out.through = [...worst.values()].sort((a, b) => b.depth - a.depth);
     const shorts = views && this.body.find((b) => b.mesh === 'shorts');
-    // Her legs and hands hide them too.
+    // The rest of her hides them too.
     let rest: Boxes[] | undefined;
-    const hidden = (a: THREE.Vector3, b: THREE.Vector3) => (rest ??= this.body.filter(({ mesh }) => mesh !== 'shorts').map(({ geo, pts }) => new Boxes(pts, [...geo.index!.array]))).some((x) => x.cross(a, b).length);
+    const others = () => {
+      for (const { geo, names, pts } of this.covers) skinned(d, geo, names, pts);
+      return [...this.body.filter(({ mesh }) => mesh !== 'shorts'), ...this.covers].map(({ geo, pts }) => new Boxes(pts, [...geo.index!.array]));
+    };
+    const hidden = (a: THREE.Vector3, b: THREE.Vector3) => (rest ??= others()).some((x) => x.cross(a, b).length);
     if (shorts) for (const turn of [0, 90, 180]) {
       const eye = new THREE.Vector3(Math.sin(turn / 57.2958) * 5, 1, Math.cos(turn / 57.2958) * 5), index = shorts.geo.index!, [a, b, c] = CORNERS, n = new THREE.Vector3();
       let area = 0;

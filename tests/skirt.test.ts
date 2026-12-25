@@ -104,6 +104,15 @@ describe.each(Object.keys(SKIRTS))('the skirt of %s', (dress) => {
     for (const p of places(d)) expect(p.length()).toBeLessThan(3);
   });
 
+  it.each([['heart', 'floorSlap', 2], ['kneeKnock', 'floorSlap', 2], ['waveL', 'spinR', 3], ['headphones', 'spinL', 3], ['tuckJump', 'bodyWave', 2], ['clapUp', 'tuckJump', 2]])('hides her shorts when %s is followed by %s, at level %i', async (first, move, tier) => {
+    const { d, outfit } = await dressed({ dress }), watch = new Watch(d, outfit, SKIRTS[dress].hips);
+    let t = dance(d, 1, 0.5, 60);
+    for (const name of [first, move]) {
+      d.trigger(name, { t, spb: SPB, tier, hold: 0.5 });
+      t = dance(d, t, name === first ? 0.5 : 0.8, 60, (_, k) => { if (name === move && k % 2) expect(Math.max(...watch.look(true).shorts)).toBeLessThan(5); });
+    }
+  });
+
   /** She holds a pose until everything has settled. */
   const hold = (d: Dancer, t: number, pose?: string) => {
     if (pose) d.freeze(pose, t, 0.1);

@@ -19,6 +19,10 @@ const ROUNDS = 4;
 const HIGHEST = 2;
 /** From which speed of her legs on they carry the cloth along, and from which on all the way, in metres per second and seen from her hips. */
 const CARRY = [2.5, 6];
+/** How far it can fly above the place it belongs, in metres. More would show her shorts in a fast drop or spin. */
+const FLOAT = 0.04;
+/** How much rounder her hips are with a leg lifted all the way: her shorts fold there. */
+const FOLD = 0.008;
 /** What a hand on her hip leaves for the skirt to sway, in metres. */
 const HAND = 0.014;
 /** Whatever is further from a chain than this can't touch it before the next picture, in metres. */
@@ -91,7 +95,7 @@ export class Cloth {
     const at = (name: string) => model.rest.get(name)!, hips = at('hips'), { over } = skirt;
     this.hips = model.bone('hips');
     const rod = (from: THREE.Vector3, to: THREE.Vector3, r: number, end = r): Rod => ({ at: from.clone(), to: to.clone(), r, end, wasAt: from.clone(), wasTo: to.clone() });
-    this.pelvis = [at('thighL').y, hips.y + 0.012].map((y) => {
+    this.pelvis = [at('thighL').y - 0.03, hips.y + 0.012].map((y) => {
       const from = vec(-0.05, y, 0), to = vec(0.05, y, 0);
       return { rod: rod(from, to, over.hips), at: from.sub(hips), to: to.sub(hips) };
     });
@@ -203,7 +207,6 @@ export class Cloth {
     for (const { rod, at, to } of this.pelvis) {
       rod.at.copy(at).applyQuaternion(hips.quaternion).add(hips.position).applyMatrix4(group);
       rod.to.copy(to).applyQuaternion(hips.quaternion).add(hips.position).applyMatrix4(group);
-      rod.r = rod.end = over.hips + extra;
     }
     for (const limb of this.limbs) {
       const { rod, from, to, rest, turn, leg, thigh } = limb;
@@ -219,6 +222,12 @@ export class Cloth {
       limb.calm = leg ? 1 - smooth((2 * Math.acos(Math.min(1, Math.abs(turn.w))) - 0.3) / 0.8) : 1;
       turn.multiply(qHips);
     }
+    for (const leg of this.legs) {
+      const { rod: { at, to } } = leg.limb, d = a.subVectors(to, at).normalize();
+      leg.to = Math.atan2(d.x, d.z);
+      leg.up = smooth(Math.acos(Math.max(-1, Math.min(1, -d.y))) / 1.4);
+    }
+    for (const { rod } of this.pelvis) rod.r = rod.end = over.hips + extra + FOLD * Math.max(...this.legs.map(({ up }) => up));
     const rods = [...this.limbs.map((l) => l.rod), ...this.pelvis.map((p) => p.rod)];
     const jumped = !this.started || rods[0].at.distanceTo(rods[0].wasAt) > 0.9;
     if (jumped) for (const r of rods) { r.wasAt.copy(r.at); r.wasTo.copy(r.to); }
@@ -248,11 +257,6 @@ export class Cloth {
       qBone.setFromAxisAngle(c.crossVectors(DOWN, out), open);
       links.forEach((l, i) => l.copy(drawn[i]).applyQuaternion(qBone));
       place.copy(root).applyQuaternion(hips.quaternion).add(hips.position).applyMatrix4(group);
-    }
-    for (const leg of this.legs) {
-      const { rod: { at, to } } = leg.limb, d = a.subVectors(to, at).normalize();
-      leg.to = Math.atan2(d.x, d.z);
-      leg.up = smooth(Math.acos(Math.max(-1, Math.min(1, -d.y))) / 1.4);
     }
     this.carry(qHips, by, jumped ? 0 : dt);
     for (const { strand, place } of chains) strand.move(place, dt, []);
@@ -377,7 +381,7 @@ export class Cloth {
   private settle(rounds: number) {
     const { chains, skirt } = this, last = chains[0].strand.pts.length - 1, n = chains.length;
     const before = chains.map(({ strand }) => strand.pts.map((p) => p.clone()));
-    const clear = () => { for (const { strand: { pts } } of chains) for (let i = 1; i <= last; i++) pts[i].y = Math.max(skirt.floor, Math.min(this.top[i], pts[i].y)); };
+    const clear = () => { for (const { strand: { pts, goal } } of chains) for (let i = 1; i <= last; i++) pts[i].y = Math.max(skirt.floor, Math.min(this.top[i], goal[i].y + FLOAT, pts[i].y)); };
     const { length } = chains[0].guards, { seen } = this, moved = chains.map(() => true);
     // Most of what could be in the way of a chain is nowhere near it.
     const near = chains.map(({ strand: { pts }, guards }) => guards.map(({ rod }) => rounds > ROUNDS || pts.some((p) => beside(p, rod) < (Math.max(rod.r, rod.end) + NEAR) ** 2)));
