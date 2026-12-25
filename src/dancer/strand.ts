@@ -31,11 +31,11 @@ export function deep(beside: number, along: number, thick: number, t: number, re
   return Math.max(0, Math.sqrt(thick * thick - beside) - along) * (reach > BACK || along > 0 ? 1 : 1 + along / BACK);
 }
 
-/** How far a point is from the middle of a rod. */
+/** How far a point is from the middle of a rod, squared. */
 export function beside(p: THREE.Vector3, { at, to }: Rod) {
   const u = to.x - at.x, v = to.y - at.y, w = to.z - at.z, x = p.x - at.x, y = p.y - at.y, z = p.z - at.z, size = u * u + v * v + w * w;
   const t = size ? Math.min(1, Math.max(0, (u * x + v * y + w * z) / size)) : 0;
-  return Math.hypot(x - u * t, y - v * t, z - w * t);
+  return (x - u * t) ** 2 + (y - v * t) ** 2 + (z - w * t) ** 2;
 }
 
 const RATE = 1 / 120;

@@ -295,7 +295,11 @@ export class Cloth {
 
   private lay(toHips: THREE.Quaternion) {
     const { chains, skirt, turns, least, most, top, legs, limbs, ways, calm } = this, n = chains.length, count = chains[0].guards.length, last = chains[0].strand.pts.length - 1;
-    const lead = (j: number, angle: number, out: THREE.Vector3) => out.set(Math.sin(turns[j]) * Math.sin(angle), -Math.cos(angle), Math.cos(turns[j]) * Math.sin(angle));
+    const east: number[] = [], north: number[] = [];
+    const lead = (j: number, angle: number, out: THREE.Vector3) => {
+      const s = Math.sin(angle);
+      return out.set(east[j] * s, -Math.cos(angle), north[j] * s);
+    };
     for (const chain of chains) chain.reach = 1;
     // Arms come first, and nothing hangs over them.
     const first = limbs.findIndex(({ leg }) => leg);
@@ -308,6 +312,8 @@ export class Cloth {
         // Cloth near a lifted leg runs along it, between two of them along the nearer one.
         const offs = legs.map(({ to }) => Math.atan2(Math.sin(to - at), Math.cos(to - at))), near = legs.map(({ up }, k) => up * Math.exp(-6 * Math.abs(offs[k]))), sum = near[0] + near[1] || 1;
         turns[j] = at + legs.reduce((s, { up }, k) => s + (near[k] / sum) * skirt.along * up * offs[k] * smooth((1.8 - Math.abs(offs[k])) / 1.1), 0);
+        east[j] = Math.sin(turns[j]);
+        north[j] = Math.cos(turns[j]);
         least[j] = Math.acos(Math.max(-1, Math.min(1, -h.y)));
         // Never over the top of her hips, whatever a leg does.
         most[j] = Math.max(least[j], Math.min(HIGHEST, Math.acos(Math.max(-1, Math.min(1, (from.y - top[i]) / length)))));
@@ -373,7 +379,7 @@ export class Cloth {
             const deep = Math.max(this.between(j, i, g, 'goal'), this.centre(j, i, g, 'goal'));
             if (deep <= up) continue;
             // Only if lifting helps.
-            const way = (j * count + g) * 6 + 3, angle = least[j] + one.lift[i] + 0.4, by = Math.cos(angle) * (ways[way] * Math.sin(turns[j]) + ways[way + 2] * Math.cos(turns[j])) + Math.sin(angle) * ways[way + 1];
+            const way = (j * count + g) * 6 + 3, angle = least[j] + one.lift[i] + 0.4, by = Math.cos(angle) * (ways[way] * east[j] + ways[way + 2] * north[j]) + Math.sin(angle) * ways[way + 1];
             if (by > 0.2) up = deep;
           }
           if (up) for (const x of [one, two]) x.lift[i] = Math.min(HIGHEST, x.lift[i] + up / (x.strand.lengths[i - 1] * x.strand.short));
@@ -400,7 +406,7 @@ export class Cloth {
     const clear = () => { for (const { strand: { pts } } of chains) for (let i = 1; i <= last; i++) pts[i].y = Math.max(skirt.floor, Math.min(this.top[i], pts[i].y)); };
     const { length } = chains[0].guards, { seen } = this, moved = chains.map(() => true);
     // Most of what could be in the way of a chain is nowhere near it.
-    const near = chains.map(({ strand: { pts }, guards }) => guards.map(({ rod }) => rounds > ROUNDS || pts.some((p) => beside(p, rod) < Math.max(rod.r, rod.end) + NEAR)));
+    const near = chains.map(({ strand: { pts }, guards }) => guards.map(({ rod }) => rounds > ROUNDS || pts.some((p) => beside(p, rod) < (Math.max(rod.r, rod.end) + NEAR) ** 2)));
     for (let r = 0; r < rounds; r++) {
       for (let i = 1; i <= last; i++) for (let j = 0; j < n; j++) {
         const p = chains[j].strand.pts[i], q = this.next(j).strand.pts[i], far = p.distanceTo(q), rest = this.gaps[j][i];
