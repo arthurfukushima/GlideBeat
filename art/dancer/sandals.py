@@ -8,7 +8,7 @@ ANKLE = [  # row, left and right column in the front view, front and back column
     (1236, 270.6, 306.4, 1294.6, 1335), (1243, 270, 307.4, 1293.6, 1335.4), (1250, 267.8, 309.4, 1291, 1337), (1258, 266.8, 309.8, 1288.4, 1337.6), (1268, 265.6, 310.2, 1284, 1339.4),
     (1280, 264.4, 310.8, 1278, 1342), (1292, 263.8, 311.4, 1276, 1344.2), (1304, 263.8, 311.6, 1276, 1345.2), (1312, 265, 310.6, 1277, 1344), (1320, 269, 307, 1280, 1340)]
 FOOT = [  # column in the side view, top and bottom row, left and right column in the front view
-    (1222, 1311, 1330.6, 260, 312), (1230, 1306.4, 1331, 257.4, 313.2), (1240, 1301.4, 1331, 256.2, 314), (1250, 1296.2, 1330.6, 256.6, 314), (1262, 1288, 1329, 258.6, 313),
+    (1222, 1311, 1330.6, 260, 308), (1230, 1306.4, 1331, 257.4, 309.4), (1240, 1301.4, 1331, 256.2, 311.4), (1250, 1296.2, 1330.6, 256.6, 313), (1262, 1288, 1329, 258.6, 313),
     (1274, 1279.6, 1327, 261, 312), (1283, 1271, 1325, 262.6, 311.4), (1291, 1258, 1323, 264.4, 310.6), (1300, 1252, 1321, 267, 309)]
 TOES = [  # base, middle, tip, each with half its height; half its width
     (((299, 1317, 1240), 13), ((302, 1319.4, 1224), 10.4), ((304, 1321, 1213.4), 8.6), 8.4), (((290.6, 1318, 1241), 11.8), ((291.2, 1320.2, 1225), 9.6), ((291.6, 1322.4, 1213), 7.4), 5.6),
@@ -39,11 +39,19 @@ def flesh(P):
 
 
 def drawn(P):
-    """How much contour the skin gets: little on top of the toes, where lines are drawn instead."""
-    x, turn = P[:, 0] + MIDDLE, np.degrees(np.arctan2(P[:, 2] - SIDE + 1238, P[:, 1] - FLOOR + 1324))
+    """How much contour the skin gets: little on the toes, where lines are drawn instead."""
+    x, col, row = P[:, 0] + MIDDLE, SIDE - P[:, 2], FLOOR - P[:, 1]
+    turn = np.degrees(np.arctan2(P[:, 2] - SIDE + 1238, P[:, 1] - FLOOR + 1324))
     near = np.min([np.abs(x - a - (b - a) * (turn - c) / (d - c)) for (a, b), (c, d), _ in TOE_LINES], 0)
-    toes = np.where(P[:, 2] > SIDE - 1238, np.maximum(smooth(2.5, 8, near), smooth(88, 104, turn)), 1)
-    return toes * smooth(1246, 1251, FLOOR - P[:, 1])   # and none under the ankle strap
+    out = slope(flesh, P)
+    # None in the folds, only bits of it would show there: where the way outwards soon meets skin again.
+    ink = smooth(.45, .85, np.min([flesh(P + out * d) / d for d in (2.5, 5)], 0))
+    # The small toes: thin lines from the side, which end before the strap. The line where they stand on the sole is drawn anyway.
+    small = .5 * smooth(1, 3, near) * (1 - smooth(1211, 1231, col)) * (1 - smooth(1323, 1326, row))
+    ink = np.where(x < 295, np.minimum(ink, small + smooth(1256, 1268, col)), ink * np.where(col < 1238, np.maximum(smooth(2.5, 8, near), smooth(88, 104, turn)), 1))
+    # The big toe: none on its inner side in front of the strap and under it.
+    ink = ink * (1 - smooth(301, 304, x) * smooth(1227, 1232, col) * (1 - smooth(1262, 1274, col)))
+    return ink * smooth(1246, 1251, row)   # and none under the ankle strap
 
 
 def foot(P):
@@ -113,8 +121,8 @@ def rests():
     for _ in range(12):
         n = slope(flesh, p) * [1, 0, 1]
         p = p - n * np.clip(flesh(p), -3, 3)[:, None]
-        p[:, 1] = FLOOR - curve(SIDE - p[:, 2], TOP) + .5
-    return p
+        p[:, 1] = FLOOR - curve(SIDE - p[:, 2], TOP) + .3
+    return p + n * .5
 
 
 def shade():
@@ -293,7 +301,7 @@ def crease(points, width, add):
     side /= np.linalg.norm(side, axis=1)[:, None]
     half = (width / 2 * np.sin(np.linspace(.15, np.pi - .5, 11)) ** .5)[:, None]
     m, i = len(p), np.arange(len(p) - 1)
-    v, n = np.r_[p - side * half, p + side * half] + np.tile(n, (2, 1)) * 1.1, np.tile(n, (2, 1))
+    v, n = np.r_[p - side * half, p + side * half] + np.tile(n * (1.7 + 1.3 * np.linspace(0, 1, 11)[:, None] ** 3), (2, 1)), np.tile(n, (2, 1))
     add(v, facing(v, np.stack([i, i + 1, m + i + 1, m + i], 1), n), n)
 
 
