@@ -141,9 +141,9 @@ describe('pieces that affect each other', () => {
   const strap = (names: string[]) => names.filter((n) => n.startsWith('suspenders'));
 
   it('leave everything else as it is', () => {
-    expect(show('tee', 'pants')).toEqual(['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines', 'pants', 'pants_top', 'pants_lines']);
+    expect(show('tee', 'pants')).toEqual(['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines', 'pants', 'pants_top', 'pants_lines', 'pants_top_lines']);
     expect(show('none', 'none')).toEqual([...pieces('top')[0].meshes, ...pieces('bottom')[0].meshes]);
-    expect(show('tee', 'pants', 'sundress')).toEqual(['sundress', 'skin_top', 'skin_vest', 'lines_shoulders', 'pants', 'pants_top', 'pants_lines']);
+    expect(show('tee', 'pants', 'sundress')).toEqual(['sundress', 'skin_top', 'skin_vest', 'lines_shoulders', 'pants', 'pants_top', 'pants_lines', 'pants_top_lines']);
   });
 
   it('let the shorts take the T-shirt in, and the long pants not', () => {

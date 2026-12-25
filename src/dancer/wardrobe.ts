@@ -101,7 +101,8 @@ export const WARDROBE = {
   bottom: [
     { id: 'none', name: 'None', meshes: ['skin_bottom', 'skin_seat', 'lines_legs', 'shorts', 'shorts_top', 'lines_bottom'], next: { short: { hide: ['shorts_top'], show: ['cream_waist'] } }, colours: [] },
     {
-      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_top', 'pants_lines'], trousers: true, next: { short: { hide: ['pants_top'], show: ['pants_waist'] } },
+      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_top', 'pants_lines', 'pants_top_lines'], trousers: true,
+      next: { short: { hide: ['pants_top', 'pants_top_lines'], show: ['pants_waist', 'pants_waist_lines'] } },
       colours: [
         colour('dark-grey', 'Dark grey', '#6e6e6c', '#58575a', '#3b3835'),
         colour('black', 'Black', '#3f3e45'),

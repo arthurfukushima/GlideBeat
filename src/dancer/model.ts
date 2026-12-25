@@ -37,7 +37,7 @@ const hairLooks = (as: 'soft' | 'crisp'): Record<string, Look> => ({
 const DYED: Record<string, Pick<ToonOptions, 'edge' | 'flat' | 'over' | 'accent' | 'brown'>> = {
   tee: { edge: 0.54 }, tee_lines: { flat: true }, tee_hem: { edge: 0.54 }, tee_hem_lines: { flat: true }, tee_tucked: { edge: 0.54 }, tee_tucked_lines: { flat: true },
   sports: { edge: 0.5, brown: true }, sports_edge: { edge: 0.46, brown: true, accent: 'own' }, sports_lines: { flat: true },
-  pants: { edge: 0.46 }, pants_top: { edge: 0.46 }, pants_waist: { edge: 0.46 }, pants_lines: { flat: true }, sneakers: { edge: 0.4 }, sneakers_lines: { flat: true },
+  pants: { edge: 0.46 }, pants_top: { edge: 0.46 }, pants_waist: { edge: 0.46 }, pants_lines: { flat: true }, pants_top_lines: { flat: true }, pants_waist_lines: { flat: true }, sneakers: { edge: 0.4 }, sneakers_lines: { flat: true },
   short_pants: { edge: 0.42, brown: true }, short_pants_lines: { flat: true, brown: true }, short_pants_leather: { edge: 0.42, brown: true, accent: 'own' },
   suspenders: { edge: 0.42, over: true, brown: true, accent: 'own' }, suspenders_tee: { edge: 0.42, over: true, brown: true, accent: 'own' },
   sundress: { edge: 0.5, brown: true }, sandals: { edge: 0.4, brown: true }, sandals_soles: { edge: 0.3, brown: true, accent: 'like' },

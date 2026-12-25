@@ -182,6 +182,15 @@ def belted(w, P, belt):
     return w * k + trunk(P) * (1 - k)
 
 
+def waisted(w, P):
+    """Trousers whose waistband can be seen: it keeps to the hips, and so does the cloth between the legs, or raised thighs would pull it up over the band.
+    From row 870 on nothing is different, so the rest of the legs fits on."""
+    r = FLOOR - P[:, 1]
+    held = .8 * (1 - smooth(20, 90, np.abs(P[:, 0]))) * smooth(-5, 35, P[:, 2])
+    k = (np.maximum(1 - smooth(752, 806, r), held) * (1 - smooth(830, 870, r)))[:, None]
+    return w * (1 - k) + trunk(P) * k
+
+
 def lower(P, ankle=1.0):
     """Hips and legs, for skin and cloth alike. ankle is how much the lowest part follows the foot."""
     w = trunk(P)

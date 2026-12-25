@@ -234,7 +234,7 @@ They are data, not code. A piece says what it is (`is`), and every piece says wh
 | `loose` | A wide top | The suspenders lie on it in another shape |
 
 - `visible(outfit)` works out the meshes from this. The game, the dev pages, the tests and the measuring tools all use it. Never decide anywhere else what shows.
-- A mesh in `show` may be in the other piece's file, because it is only needed with that one: the tucked end of the T-shirt is in `shorts.glb`, the upper edge of the pants in `sports.glb`.
+- A mesh in `show` may be in the other piece's file, because it is only needed with that one: the tucked end of the T-shirt is in `shorts.glb`, the upper part of the pants, with its edge, in `sports.glb`.
 - Two pieces that can't be worn together are kept apart by `goWith`. Nothing with pouches goes under a skirt.
 - To divide a mesh without changing how it looks, use `apart` in `build.py`. It only moves triangles into another mesh.
 
@@ -242,6 +242,7 @@ They are data, not code. A piece says what it is (`is`), and every piece says wh
 
 - Every other bottom needs an upper edge for it: `sports.band` makes one that lies on her skin, and `is: ['short']` shows it. Under a longer top these edges would come through.
 - Around the hem and the waistband everything has the weights of her trunk, so nothing slides against anything else when she bends.
+- Cloth below a waistband that can be seen has to hold on to it (`rig.waisted`, `held` in `rig.shorts`): raised thighs pull it up in front, and in a squat it would climb over the band. So the pants have their upper part (`pants_top`, down to the crotch) twice: as it is under long tops, and held (`pants_waist`). The weights differ only above row 870 and the parts meet below row 871, so the seam can't open. Keep it that way. If the hold ends too high, the cloth climbs over the band again; if it ends too suddenly, long triangles at the groin turn over and show as dark spikes when she spreads her legs.
 - A second layer, such as the black one, is the same shape a little further in (`shift`) with wider cuts, and only exists where it can be seen (`rim`).
 - Behind the armpit her skin has a sharp divide between arm and chest, or a hole opens there. Cloth over it needs a softer one (`vest` in `build.py`), or the armhole gets corners when she lifts her arms.
 
@@ -473,7 +474,7 @@ What counts as good enough: nothing in held poses, in moves at most 5 mm for a t
 `tests/dancer.test.ts` enforces them:
 - **61,000 triangles** for the heaviest mix. It is at 60,809 now: half-up, T-shirt, shorts, sneakers. Gloves will need more, but it should stay below 65,000.
 - **2 MB** for `dancer.glb` and one hairstyle, which everyone downloads. It is at about 1.8 MB.
-- **0.35 MB** for a piece with its own file. The sundress has 0.34, the shorts 0.35 (3 kB below the limit), the sandals 0.20, the sports top 0.19.
+- **0.35 MB** for a piece with its own file. The sundress has 0.34, the shorts 0.35 (3 kB below the limit), the sandals 0.20, the sports top 0.25.
 
 So a new piece is free as long as it stays below the heaviest one in its slot:
 
@@ -552,6 +553,7 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 | Dotted seam above the ear | The hair's back edge starts in front of the ear | `behind_ear` keeps it at `H.LONG` |
 | Tan patches at the temples | Normals of tucked-in hair point down | `crown(v)` as normals |
 | Crumbs of cloth in a crease | A cut left tiny islands | `largest` keeps the biggest part |
+| Cloth climbs over the waistband in a squat | Raised thighs pull it up in front | Hold it there, see "A short top" |
 | Faces of a strap are missing | They look the wrong way | `facing(v, f, n)` turns them to their normals |
 
 ### Lines and shadows

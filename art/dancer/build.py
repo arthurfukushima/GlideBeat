@@ -971,7 +971,7 @@ def apart(name, end, all_of, any_of=None):
 tucked = lambda by: lambda q: shorts.below(q) > by
 above = lambda row: lambda q: FLOOR - q[:, 1] < row
 for name, end, *tests in (('tee', 'tee_hem', *[tucked(shorts.TUCK)] * 2), ('tee_lines', 'tee_hem_lines', *[tucked(shorts.TUCK)] * 2),   # the points where shirt and end meet stay where they are
-                          ('cami', 'cami_hem', tucked(3)), ('lines_top', 'lines_hem', tucked(3)), ('pants', 'pants_top', above(748)), ('shorts', 'shorts_top', above(748)), ('skin_bottom', 'skin_seat', above(858), above(848)),
+                          ('cami', 'cami_hem', tucked(3)), ('lines_top', 'lines_hem', tucked(3)), ('pants', 'pants_top', above(880), above(871)), ('pants_lines', 'pants_top_lines', above(880), above(871)), ('shorts', 'shorts_top', above(748)), ('skin_bottom', 'skin_seat', above(858), above(848)),
                           ('skin_top', 'skin_vest', lambda q: np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -2)):
     apart(name, end, *tests)
     log(name, 'and', end, *(sum(map(len, L[k].f)) for k in (name, end)))
@@ -1063,7 +1063,7 @@ def vest(p):
 
 
 def make_sports():
-    own = {name: Layer() for name in ('sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'pants_waist', 'cream_waist')}
+    own = {name: Layer() for name in ('sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'pants_waist', 'pants_waist_lines', 'cream_waist')}
     tones = np.array([PLAIN, STITCH, SHADE, EDGE])
     raw, field = R['sports'][:2], both(sports.cloth)
     v, f = opened('sports', *raw, field, (sports.neckline, sports.armhole, sports.white_hem), vest, deep=7, layers=own, step=7, k=3, exact=True)
@@ -1115,9 +1115,8 @@ def make_sports():
     cream = like(v, rig.soften(rig.lower(v), f, rig.around_seat(v), 24))
     for name, edge, below, weights, plain in (('pants_waist', sports.edge_row(724, 712, 704), both(clothes.pants), pants, None), ('cream_waist', sports.edge_row(729, 719, 712), both(body.shorts), cream, COLOURS['cloth'])):
         v, f, n, tone, line = sports.band(edge, below, 761)
-        w = weights(v)
-        k = smooth(738, 750, FLOOR - v[:, 1])[:, None]
-        w = rig.trunk(v) * (1 - k) + w * k
+        w, k = weights(v), smooth(738, 750, FLOOR - v[:, 1])[:, None]
+        w = rig.trunk(v) * (1 - k) + w * k if plain else rig.waisted(w, v)
         c = np.array([rgb(plain), rgb(plain), rgb(plain) * rgb('#cfbfab'), rgb(COLOURS['ink'])]) if plain else np.array([PLAIN, STITCH, SHADE, EDGE])
         own[name].add(v, f, c[tone], w, n, ink=line)
         m = sports.COLUMNS
@@ -1125,6 +1124,14 @@ def make_sports():
         flat = np.r_[p + [0, .8, 0], p - [0, .8, 0]] + np.tile(q, (2, 1)) * .5
         i, j = np.arange(m), (np.arange(m) + 1) % m
         own[name].add(flat, np.stack([i, j, m + j, m + i], 1)[:, ::-1], rgb(ink.FOLD) if plain else STITCH, np.tile(w[5 * m:6 * m], (2, 1)), np.tile(q, (2, 1)), ink=0)
+    # Below that waistband the pants are the same, only held by it.
+    for name in ('pants_top', 'pants_top_lines'):
+        whole, at = L[name], 0
+        for v, f, n, c, w, uv, solid in zip(whole.v, whole.f, whole.n, whole.c, whole.w, whole.uv, whole.solid):
+            f, at = f - at, at + len(v)
+            f = f[~above(748)(v)[f].all(1)]
+            if len(f):
+                own[name.replace('top', 'waist')].add(v, f, c[:, :3], rig.waisted(w, v), n, uv, c[:, 3], solid[0])
     return own, None
 
 
