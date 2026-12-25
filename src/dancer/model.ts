@@ -18,7 +18,7 @@ const HAIR_LINES: Look = { flat: true, hair: { dye: HAIR, as: 'lines' } };
 
 /** How each mesh of dancer.glb and of the clothes with their own file is shaded. Colours are in the file; shadow tones were measured on the sheet. */
 const LOOKS: Record<string, Look> = {
-  skin: SKIN, skin_top: SKIN, skin_ankles: SKIN, skin_shoes: SKIN, sandals_foot: SKIN,
+  skin_ankles: SKIN, skin_shoes: SKIN, sandals_foot: SKIN,
   /** Flat, as on the sheet; its shadows are painted. */
   headskin: { edge: -2, inside: ['#ddb2a1', 0.7], scalp: HAIR },
   fringe: hairLook(0.7), fringe_lines: HAIR_LINES,
@@ -132,7 +132,7 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const looks: Record<string, Look> = { ...LOOKS, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt } };
+    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt } };
     for (const slot of SLOTS) for (const { id, meshes } of pieces(slot)) {
       const dye = this.dyes.get(id);
       if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown] };

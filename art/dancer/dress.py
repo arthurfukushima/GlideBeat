@@ -240,9 +240,10 @@ class Print:
 
 # ---------------------------------------------------------------- ribbons
 
-def ribbon(a, b, thick, out, n=7, closed=1, rim=.93):
+def ribbon(a, b, thick, out, n=7, closed=1, rim=.93, round_=0, hangs=0):
     """A flat soft solid between two edges. thick: its thickness from start to end. out: roughly where its upper side faces. closed: how many of
     its ends can be seen, the last one first. rim: size of the flat part of the last one; when small, its rim is where lines at the end lie.
+    round_: points round it, for a knot. hangs: nothing touches it from below, so it has its contour there as well; 1 only below its first edge.
     Gives points, faces, normals, for each point how far along and across it is, and its ink."""
     a, b = spline(a, n), spline(b, n)
     mid = (a + b) / 2
@@ -255,10 +256,17 @@ def ribbon(a, b, thick, out, n=7, closed=1, rim=.93):
     if (up * out).sum() < 0:
         up = -up
     t = pchip(np.linspace(0, 1, n), np.linspace(0, 1, len(thick)), thick)[:, None] / 2
-    ring = [(0, 0), (.15, 1), (.85, 1), (1, 0), (.85, -1), (.15, -1)]
+    # Its underside turns away sideways and hardly swells: so the contour stands beside the ribbon, also where it lies on something. Lines along
+    # its edges go all the way round below.
+    ring, ways = [(0, 0), (.15, 1), (.85, 1), (1, 0), (.85, -1), (.15, -1)], [(-1, .1), (-.15, 1), (.15, 1), (1, .1), (.95, -.3), (-.95, -.3)]
+    across, ink = [0, .15, .85, 1, .98, .02], [1, 1, 1, 1, .4, .4]
+    if hangs:
+        ways[4:], across, ink = [(.6, -.8) if hangs > 1 else ways[4], (-.6, -.8)], [.05, .2, .8, .95 if hangs > 1 else .9, 1, 0], [1, 1, 1, 1, 1 if hangs > 1 else .4, 1]
+    if round_:
+        w = np.linspace(0, 2 * np.pi, round_, endpoint=False) + np.pi / round_
+        ring, ways, across, ink = np.c_[.5 - .5 * np.cos(w), np.sin(w)], np.c_[-np.cos(w), np.sin(w)], .5 - .5 * np.cos(w), np.ones(round_)
     v = np.stack([a + (b - a) * c + up * t * h for c, h in ring], 1)
-    # Its underside turns away sideways and hardly swells: so the contour stands beside the ribbon, also where it lies on something.
-    nr = np.stack([side * s + up * h for s, h in ((-1, .1), (-.15, 1), (.15, 1), (1, .1), (.95, -.3), (-.95, -.3))], 1)
+    nr = np.stack([side * s + up * h for s, h in ways], 1)
     at = np.linspace(0, 1, n)
     if closed:
         # Its end is a face of its own, so the contour goes round it.
@@ -272,14 +280,16 @@ def ribbon(a, b, thick, out, n=7, closed=1, rim=.93):
     n = len(v)
     k = len(ring)
     f = [(i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j) for i in range(n - 1) for j in range(k)]
+    # Upper side and underside are cut into triangles along the same diagonal, or one comes through the other where the ribbon turns.
+    if not round_:
+        f = [(*q[1:], q[0]) if j % k == 4 else q for j, q in enumerate(f)]
     f += [(0, k - 1 - j, k - 2 - j, 0) for j in range(k - 2)] + [((n - 1) * k, (n - 1) * k + j + 1, (n - 1) * k + j + 2, (n - 1) * k) for j in range(k - 2)]
     v, nr, f = v.reshape(-1, 3), nr.reshape(-1, 3), np.array(f)
     q = v[f[1]]
     if np.cross(q[2] - q[0], q[3] - q[1]) @ nr[f[1][0]] < 0:
         f = f[:, ::-1]
-    # Below, the drawn edge goes all the way round.
-    uv = np.stack([np.repeat(at, k), np.tile([0, .15, .85, 1, .98, .02], n)], 1)
-    return v, f, nr / np.linalg.norm(nr, axis=1)[:, None], uv, np.tile([1, 1, 1, 1, .4, .4], n)
+    uv = np.stack([np.repeat(at, k), np.tile(across, n)], 1)
+    return v, f, nr / np.linalg.norm(nr, axis=1)[:, None], uv, np.tile(ink, n)
 
 
 # ---------------------------------------------------------------- what is drawn on it
@@ -402,6 +412,10 @@ def draw():
                         p.line(view, region, pts, w, kind, other)
     around = np.radians(np.linspace(-183, 183, 245))
     p.stroke('top', around, edge(around) + 8.3, 1.1)
+    # Behind her shoulders the straps lie over the contour of the edge.
+    for s in (1, -1):
+        t = np.radians(np.linspace(114, 138, 16)) * s
+        p.stroke('top', t, edge(t) + 1.2, 2.4, 'inks')
     p.stroke('top', around, waist(around) + .2, 1.2, 'inks')
     p.stroke('top', around, belt(around) - .2, 1.6, 'inks')
     # The double seam, interrupted where a fold crosses it.
@@ -440,9 +454,9 @@ point = lambda c, r, s: np.array([c - MIDDLE, FLOOR - r, SIDE - s], float)
 BOW = [
     # what, its two edges, thickness, where its upper side faces, creases and shades (share of length and width)
     ('loop', [(414.5, 465.5, 1309), (416, 470, 1289), (420, 480, 1276), (426, 494, 1266.5)], [(424, 470, 1310), (431, 476, 1301), (438.5, 487, 1289), (443.5, 497, 1278.5)], (3, 8, 9, 7), (.4, .8, .5)),
-    ('back loop', [(422, 461.5, 1320), (430, 462, 1332), (439, 465, 1345), (447.5, 472, 1357)], [(423, 468, 1319), (430, 473.5, 1331), (438, 479, 1338), (444.5, 483, 1344)], (4, 6, 5, 3), (.75, .5, 0)),
+    ('back loop', [(422, 461.5, 1320), (430, 462, 1332), (439, 465, 1345), (447.5, 472, 1357)], [(423, 468, 1319), (430, 474.5, 1331), (438, 482, 1339), (444.5, 487, 1345)], (4, 6, 5, 3), (.75, .5, 0)),
     ('tail', [(422, 490, 1276), (427, 506, 1272), (431.5, 535, 1267.5)], [(434, 489, 1287), (440, 507, 1284), (445.3, 530.5, 1279)], (2.5, 2.5, 2), (.4, .3, .8)),
-    ('back tail', [(421, 484, 1334), (424, 498, 1343), (427, 527, 1349)], [(434, 486, 1345), (438, 503, 1352), (442, 522, 1359)], (2.5, 2.5, 2), (.4, .2, -.9)),
+    ('back tail', [(417, 468, 1316), (419, 483, 1333), (421, 500, 1344), (423, 527, 1349)], [(429, 470, 1318), (433, 486, 1341), (437, 503, 1352), (440, 522, 1359)], (2.5, 2.5, 2), (.4, .2, -.9)),
     ('knot', [(407, 464, 1314), (412, 459.5, 1314), (420, 459.5, 1314), (427, 460.8, 1314)], [(407, 472, 1314), (412, 474, 1314), (420, 474, 1314), (427, 472.5, 1314)], (9, 13, 13, 12.5), (0, 0, 1)),
 ]
 
@@ -493,8 +507,8 @@ def ribbons(paint, skin):
                 paint.shape('bows', name, np.r_[p + side, (p - side)[::-1]])
         if edged:
             # The contour only shows where an edge turns away. Towards the eye it is this line.
-            u0, u1, w = edged
-            for c in (-1, w), (wide - w, wide + 1):
+            u0, u1, w, *only = edged
+            for c in ((wide - w, wide + 1),) if only else ((-1, w), (wide - w, wide + 1)):
                 paint.shape('bows', 'inks', at + np.array([(u0, c[0]), (u1, c[0]), (u1, c[1]), (u0, c[1])]) / [1, wide] * size)
         out.append((kind, v, f, n, (at + uv * size) / PICTURE, ink))
         return at, size
@@ -513,13 +527,13 @@ def ribbons(paint, skin):
     a, b = (np.array([on_skirt(c, r, o) for c, r, o in e]) for e in ([(343, 662.5, 5), (344.2, 668, 7), (346.3, 676, 8)], [(357, 662.5, 5), (355.8, 668, 7), (353.7, 676, 8)]))
     add('waist', ribbon(a, b, (7, 9, 5), (0, 0, 1), 4, 2), 18, 14, [[(.1, .62), (.9, .6), (1, 1), (0, 1)]], [([(.2, .5), (.8, .55)], 1)])
     # Straps and the bows on them.
-    add('strap', strap(skin), 118, 16, [[(.16, 0), (.18, .3), (.14, .5), (.17, .65), (.15, 1), (.5, 1), (.5, 0)], [(.5, .5), (1, .4), (1, 1), (.5, 1)]], edged=(.06, .4, 1.1))
+    add('strap', strap(skin), 118, 16, [[(.16, 0), (.18, .3), (.14, .5), (.17, .65), (.15, 1), (.5, 1), (.5, 0)], [(.5, .5), (1, .4), (1, 1), (.5, 1)]], edged=(.06, .97, 1.1))
     marks = {
         # From the front one long side of the loop faces the eye, from the side the other. The sheet has a fold on it from both.
         'loop': ([[(0, 0), (.9, 0), (.92, .14), (0, .22)], [(0, .7), (.45, .78), (.88, .86), (.9, 1), (0, 1)]], [([(.05, .4), (.3, .42), (.5, .46)], .8)], [([(.03, .22), (.45, .18), (.9, .15)], 1.1), ([(.05, .7), (.4, .77), (.82, .85)], 1.1)]),
         'back loop': ([[(0, .5), (.35, .6), (.7, .66), (.92, .8), (.92, 1), (0, 1)]], [([(0, .3), (.3, .34), (.55, .42)], .8)], [([(.05, .55), (.4, .62), (.7, .68), (.9, .82)], 1.1)]),
         'tail': ([[(0, 0), (.33, 0), (.33, 1), (0, 1)]], [], []),
-        'back tail': ([[(0, 0), (1, 0), (1, 1), (0, 1)]], [], []),
+        'back tail': ([[(0, 0), (.5, 0), (.44, 1), (0, 1)]], [], []),
         'knot': ([[(.5, 0), (.8, 0), (.8, 1), (.5, 1)]], [([(.4, .2), (.5, .75)], .9)], []),
     }
     for name, a, b, thick, up in BOW:
@@ -529,7 +543,7 @@ def ribbons(paint, skin):
             t = max(thick) / 2
             a, b = ground(spline(a, 7), mirrored, t), ground(spline(b, 7), mirrored, t)
         long = np.linalg.norm(np.diff((a + b) / 2, axis=0), axis=1).sum()
-        at, size = add('strap', ribbon(a, b, thick, up, *((5, 2, .78) if name == 'knot' else (7, 1))), long, np.linalg.norm(b - a, axis=1).mean(), *marks[name], edged={'tail': (0, 1, 1.4), 'back tail': (0, 1, 1.4), 'loop': (0, 1, .75), 'back loop': (0, 1, .8)}.get(name))
+        at, size = add('strap', ribbon(a, b, thick, up, *((4, 2, .78, 10) if name == 'knot' else (7, 1, .93, 0, {'loop': 1, 'back loop': 2}.get(name, 0)))), long, np.linalg.norm(b - a, axis=1).mean(), *marks[name], edged={'tail': (0, 1, 1.4), 'back tail': (0, 1, 1.1), 'loop': (0, 1, 1, 'second')}.get(name))
         if name == 'knot':
             paint.shape('bows', 'inks', at + corners([(.93, -.1), (1.05, -.1), (1.05, 1.1), (.93, 1.1)]) * size)
     return out
@@ -540,7 +554,7 @@ def strap(skin):
     n, m = 14, 9
     turn = rad(np.linspace(86, 222, m))
     rows = []
-    for x, f, b, near in ((53, 45, 139, 59.5), (70, 70, 125, 67)):
+    for x, f, b, near in ((53, 45, 139, 59.5), (70, 70, 118, 67)):
         x = near + (x - near) * np.abs(np.linspace(-1, 1, m)) ** 1.5
         o = np.stack([x, np.full(m, FLOOR - 512.0), np.full(m, SIDE - 1301.0)], 1)
         d = np.stack([np.zeros(m), np.sin(turn - rad(55)), np.cos(turn - rad(55))], 1)
@@ -556,6 +570,8 @@ def strap(skin):
     v, f, n, uv, ink = ribbon(a, b, (2, 2.6, 2.6, 2), up, n, False)
     # The light sees it as facing outwards a little, or it would be dark from the side, and its lower end from the front.
     n = n + (np.outer(smooth(.12, .3, uv[:, 0]), [.55, 0, 0]) + np.outer(1 - smooth(.12, .3, uv[:, 0]), [.1, .3, .5])) * (np.abs(uv[:, 1:] - .5) < .4)
+    # On top of her shoulder its inner edge faces away from eyes beside her. Turned up a little it still counts as an edge.
+    n = n + np.outer(smooth(.35, .5, uv[:, 0]) * (1 - smooth(.7, .85, uv[:, 0])) * (uv[:, 1] < .1), [0, .9, 0])
     return v, f, n / np.linalg.norm(n, axis=1)[:, None], uv, ink
 
 

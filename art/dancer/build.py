@@ -724,10 +724,35 @@ for name, own in STYLES.items():
 # ---------------------------------------------------------------- clothes with their own file
 
 
+def under_arms(layer):
+    """Behind her armpits skin comes out over the edge of the dress, so neither has a contour there: a flat line on the skin, for eyes behind her."""
+    harden('sundress', layers={'sundress': layer})
+    seen = lambda x, r, on: hit((x, FLOOR - r, -300), (0, 0, 1), on)
+    p, w = [], []
+    for r in np.linspace(526, 573, 9):
+        for x in np.arange(60, 95, .5):
+            on, cloth = seen(x, r, ('skin', 'skin_top')), seen(x, r, ('sundress',))
+            if on and (not cloth or on[0][2] < cloth[0][2]):
+                p.append((x, FLOOR - r, min(on[0][2], cloth[0][2] if cloth else 0) - .7))
+                w.append(on[2])
+                break
+    p, m = np.array(p), len(p)
+    x = p[:, 0].copy()
+    p[1:-1, 0] = (x[:-2] + 2 * x[1:-1] + x[2:]) / 4
+    wide = np.r_[.5, np.ones(m - 2), .5][:, None] * [1, 0, 0]
+    v, n = np.r_[p - 2.3 * wide, p + .4 * wide + [0, 0, -.8]], np.tile([0, 0, -1.0], (2 * m, 1))
+    f = np.array([(i, i + 1, m + i + 1, m + i) for i in range(m - 1)])
+    if np.cross(v[f[0][2]] - v[f[0][0]], v[f[0][3]] - v[f[0][1]])[2] > 0:
+        f = f[:, ::-1]
+    for v, f in ((v, f), mirrored(v, f)):
+        layer.add(v, f, EDGE, rig.upper(v), n, ink=0, solid=False)
+
+
 def make_sundress():
     layer = Layer()
     for v, f, n, uv, line, inside in sundress.body():
         layer.add(v, f, np.where(inside[:, None], SHADE, PLAIN), rig.trunk(v), n, uv * [1, -1] + [0, 1], line)
+    under_arms(layer)
     paint, more = sundress.draw()
     log('flowers added', more)
     for kind, v, f, n, uv, ink in sundress.ribbons(paint, body.upper):

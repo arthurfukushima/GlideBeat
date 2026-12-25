@@ -61,7 +61,7 @@ const VERT = /* glsl */ `
   #ifdef PRINT
     varying vec2 vUv;
   #endif
-  #ifdef SKIRT
+  #if defined(SKIRT) || defined(ARMPITS)
     varying vec3 vRest;
   #endif
   void main() {
@@ -71,7 +71,7 @@ const VERT = /* glsl */ `
     #ifdef PRINT
       vUv = uv;
     #endif
-    #ifdef SKIRT
+    #if defined(SKIRT) || defined(ARMPITS)
       vRest = position;
     #endif
     #ifdef SCALP
@@ -94,7 +94,7 @@ const FRAG = /* glsl */ `
     uniform sampler2D uPrint;
     varying vec2 vUv;
   #endif
-  #ifdef SKIRT
+  #if defined(SKIRT) || defined(ARMPITS)
     uniform float uSkirt;
     varying vec3 vRest;
   #endif
@@ -117,7 +117,12 @@ const FRAG = /* glsl */ `
       right *= 0.0;
     #endif
     vec3 L = normalize(V * 0.85 - right * 0.22 + vec3(0.0, uReflect > 0.5 ? -0.5 : 0.5, 0.0));
-    float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, dot(N, L)));
+    float light = dot(N, L);
+    #ifdef ARMPITS
+      // Where arm and back meet the skin is creased: next to a dress its shadow would be a few odd corners.
+      light += uSkirt * (1.0 - smoothstep(0.03, 0.055, distance(vec3(abs(vRest.x), vRest.yz), vec3(0.106, 1.15, -0.05))));
+    #endif
+    float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, light));
     #ifdef SKIRT
       // Her legs are in its shadow down to the knees, a little further behind. It goes by where they are at rest, so it keeps its edge as they bend.
       float end = 0.4345 + 0.12 * vRest.z, soft = fwidth(vRest.y);
@@ -125,24 +130,24 @@ const FRAG = /* glsl */ `
     #endif
     #ifdef DYED
       // The colour channels say what a point is: a line, drawn shadow, contour, or none of these.
-      vec3 light = uMain, dark = uDark;
+      vec3 plain = uMain, dark = uDark;
       float shadow = max(vTint.g, 1.0 - lit), line = vTint.r;
       #ifdef ACCENT
-        light = uAccent;
+        plain = uAccent;
       #elif defined(PRINT)
         // Close up, edges stay as sharp as the screen allows; from afar the smaller versions of the picture blend them.
         // Blue holds two things: half of it is a line, all of it ink.
         vec4 print = texture2D(uPrint, vUv).rgbb * vec4(1.0, 1.0, 2.0, 2.0) - vec4(0.0, 0.0, 0.0, 1.0);
         vec2 at = vUv * vec2(textureSize(uPrint, 0));
         print = clamp((print - 0.5) * max(1.0, 1.0 / max(length(dFdx(at)), length(dFdy(at)))) + 0.5, 0.0, 1.0);
-        light = mix(uMain, uAccent, print.r);
+        plain = mix(uMain, uAccent, print.r);
         shadow = max(shadow, print.g);
         line = max(line, print.b);
       #endif
       #if defined(ACCENT) || defined(PRINT)
-        dark = mix(light * uDark / max(uMain, vec3(0.01)), uDark, 0.25);
+        dark = mix(plain * uDark / max(uMain, vec3(0.01)), uDark, 0.25);
       #endif
-      vec3 col = mix(light, dark, shadow);
+      vec3 col = mix(plain, dark, shadow);
       col = mix(col, uLine, line);
       #ifdef PRINT
         col = mix(col, uInk, print.a);
@@ -201,6 +206,8 @@ export interface ToonOptions {
   brown?: boolean;
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
+  /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
+  armpits?: { value: number };
   /** The same for hair. `soft`: its shadows are gradients, as on the first model sheet; `crisp`: with an edge, as on the hair sheet. */
   hair?: { dye: HairDye; as: 'soft' | 'crisp' | 'lines' };
   /** Skin with a hairline: its first texture coordinate says how much of it is hair. */
@@ -215,12 +222,12 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
       ...(o.print && { uPrint: { value: o.print } }),
-      ...(o.skirt && { uSkirt: o.skirt }),
+      ...((o.skirt ?? o.armpits) && { uSkirt: o.skirt ?? o.armpits }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
       uEdge: { value: o.edge ?? 0 },
