@@ -9,14 +9,16 @@ export interface Rod { at: THREE.Vector3; to: THREE.Vector3; r: number; end: num
 export interface Guard { rod: Rod; way: THREE.Vector3; room: number[] }
 
 const start = new THREE.Vector3(), axis = new THREE.Vector3();
-/** How far a point has to move along `way` to be on its side of a rod. Further than `reach` behind its middle it is left alone: it is somewhere else. */
-export function depth(p: THREE.Vector3, { at, to, r, end, wasAt, wasTo }: Rod, way: THREE.Vector3, now = 1, reach = 0.03) {
+/** This far behind the middle of a rod a point still comes back to its side. Further away it is somewhere else. */
+const BACK = 0.03;
+/** How far a point has to move along `way` to be on its side of a rod. `reach`: comes back from further behind, but not beyond the ends. */
+export function depth(p: THREE.Vector3, { at, to, r, end, wasAt, wasTo }: Rod, way: THREE.Vector3, now = 1, reach = BACK) {
   start.lerpVectors(wasAt, at, now);
   axis.lerpVectors(wasTo, to, now).sub(start);
   const size = axis.lengthSq(), t = size ? Math.min(1, Math.max(0, axis.dot(step2.subVectors(p, start)) / size)) : 0;
   step2.subVectors(p, start).addScaledVector(axis, -t);
   const thick = r + (end - r) * t, along = step2.dot(way), beside = step2.lengthSq() - along * along;
-  return beside < thick * thick && along > -reach ? Math.max(0, Math.sqrt(thick * thick - beside) - along) : 0;
+  return beside < thick * thick && along > (t > 0 && t < 1 ? -reach : -BACK) ? Math.max(0, Math.sqrt(thick * thick - beside) - along) : 0;
 }
 
 const RATE = 1 / 120;
