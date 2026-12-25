@@ -187,8 +187,9 @@ def pouch():
         rows.append((pouch_at(q[:, 0], q[:, 1] + TALL / 2, np.full(len(q), o)), n / np.linalg.norm(n, axis=1)[:, None], tone, ink))
     v, f, n, tone, ink = grid(rows, (2, 4, 6))
     k = len(rows[0][0])
-    cap = np.array([(6 * k + j, 6 * k + j + 1, 7 * k - 2 - j, 7 * k - 1 - j) for j in range(k // 2 - 1)])
-    return v, np.r_[f, facing(v, cap, n)], n, tone, ink
+    cap = np.array([(j, j + 1, k - 2 - j, k - 1 - j) for j in range(k // 2 - 1)])
+    f = np.r_[f, facing(v, cap + 6 * k, n), facing(v[:k], cap, np.tile(-OUT, (k, 1))) + len(v)]     # and its back, for when a leg lifts it
+    return np.r_[v, v[:k]], f, np.r_[n, np.tile(-OUT, (k, 1))], np.r_[tone, np.full(k, 2)], np.r_[ink, np.zeros(k)]
 
 
 FLAP = [(-2, 1), (-2.4, DEEP - 5), (-1, DEEP + .4), (3, DEEP + 2), (20, DEEP + 2), (28, DEEP + 2), (32, DEEP + 1.6)]     # down and out
@@ -223,9 +224,10 @@ def stud():
 # ---------------------------------------------------------------- suspenders
 # Column in the front view, row, column in the side view: the narrow strap in front, and the wide one from its rounded end over the shoulder to the back, where the two cross.
 NARROW = [(291.4, 711, 1235), (291, 700, 1236), (289.5, 685, 1238), (287, 670, 1239), (284, 650, 1240.5), (281, 635, 1241), (279.6, 620, 1242), (277.2, 605, 1241.5), (274.3, 590, 1242.5), (272.2, 575, 1245), (272.2, 560, 1248), (273.4, 545, 1254), (274.6, 527, 1261)]
-BROAD = [(274, 537, 1257.5), (275.6, 520, 1265), (281.5, 500, 1275), (285, 490, 1281), (288.7, 480, 1288), (292, 470, 1297), (293.5, 464, 1308), (293, 463, 1318), (292, 468, 1330), (293, 478, 1339), (296, 492, 1345), (303, 512, 1349), (313, 533, 1350), (324, 555, 1349), (337, 581, 1345),
+BROAD = [(274, 537, 1257.5), (276.5, 520, 1265), (283, 500, 1275), (286.5, 490, 1281), (290, 480, 1288), (292.8, 470, 1297), (293.5, 464, 1308), (293, 463, 1318), (292, 468, 1330), (293, 478, 1339), (296, 492, 1345), (303, 512, 1349), (313, 533, 1350), (324, 555, 1349), (337, 581, 1345),
          (350, 612, 1339), (357, 640, 1336), (364.5, 668, 1335), (373, 691, 1338)]
 HOLD = 2.5          # how thick they are
+CLIPS = 718, 700    # rows of her waist that the clips in front and at the back go with
 
 
 def course(points, base, step):
@@ -341,9 +343,9 @@ def suspenders(base, under):
         n, up = n[i], up[i] * np.sign(up[i, 1])
         return p[i] + n * height, np.cross(up, n), up, n
 
-    for points, r, size, stroke in ((BROAD, 508.5, (11.2, 10.5), 3.1), (NARROW, 617.5, (8.8, 8.8), 2.7)):
-        p, a, b, n = on_strap(points, r, HOLD + .6)
-        yield frame(p, a, b, size, stroke, 2.5, 1.6, -3, 1.3), 'metal', p, 0
+    for points, r, size, stroke, high in ((BROAD, 508.5, (11.2, 10.5), 3.1, 1.8), (NARROW, 617.5, (8.8, 8.8), 2.7, .6)):
+        p, a, b, n = on_strap(points, r, HOLD + high)
+        yield frame(p, a, b, size, stroke, 2.5, 1.6, -3, 1.3), 'metal', p - a * np.sign(a[0]) * 4, 0    # raised shoulders push it inwards
     p, a, b, n = on_strap(NARROW, 677, 1)
     yield frame(p, a, b, (9, 2.9), 0, 1.6, HOLD, -1.5, 1.2), 'keeper', p, 0
     p, a, b, n = on_strap(NARROW, 697, HOLD + .5)
@@ -351,7 +353,7 @@ def suspenders(base, under):
     # The clip in front: a frame at the end of the strap, and a plate that holds the waistband.
     top, n = at(706.5, 1.2, -58.8)
     low = lying(-56.8, 731, on_cloth, .5)[0]
-    hold = lying(-60, 740, on_cloth)[0]
+    hold = lying(-60, CLIPS[0], on_cloth)[0]
     c, a, b, n = place(top, low, .43, n)
     yield frame(c, a, b, (10, 10.4), 3, 2.6, 2.6, -.6, 1.3), 'metal', hold, 0
     c, a, b, n = place(top, low, .96, n)
@@ -360,7 +362,7 @@ def suspenders(base, under):
     # The clip at the back.
     top, n = at(688, 1.2, 22.6, True)
     low = lying(28.6, 712, on_cloth, .8, True)[0]
-    hold = lying(28, 716, on_cloth, 0, True)[0]
+    hold = lying(28, CLIPS[1], on_cloth, 0, True)[0]
     c, a, b, n = place(top, low, .5, n)
     yield frame(c, a, b, (6.6, 11.8), 0, 4, 2.6, -1, 1.2), 'metal', hold, 0
     for h, w in ((6, 5), (2.8, 5), (-3, 5.2)):

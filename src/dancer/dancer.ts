@@ -8,6 +8,7 @@ import { type Clothes, type DancerFile, DancerModel } from './model.ts';
 import { type Hairstyle, type Outfit, shown } from './wardrobe.ts';
 import { MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, SKIRT_POSES, type V3 } from './poses.ts';
+import { Pouches } from './pouches.ts';
 import { SKIRTS } from './skirt.ts';
 import { type Ball, Strand } from './strand.ts';
 
@@ -185,6 +186,8 @@ export class Dancer {
   /** Thickness of what she wears on her back. */
   private padding = 0;
   private paddingFront = 0;
+  /** The ones at her sides, if what she wears has any. */
+  private pouches?: Pouches;
   /** The skirt she wears, and whether there are trousers under it. */
   private cloth?: Cloth;
   private trousers = false;
@@ -277,8 +280,9 @@ export class Dancer {
   wear(outfit: Outfit, clothes?: Clothes) {
     this.model.wear(outfit, clothes);
     const now = shown(outfit).map(({ piece }) => piece), skirt = now.map(({ id }) => SKIRTS[id]).find(Boolean);
-    this.padding = Math.max(...now.map(({ thick }) => thick ?? 0));
-    this.paddingFront = Math.max(...now.map(({ front }) => front ?? 0));
+    this.padding = now.reduce((sum, { thick = 0 }) => sum + thick, 0);
+    this.paddingFront = now.reduce((sum, { front = 0 }) => sum + front, 0);
+    this.pouches = now.some(({ pouches }) => pouches) ? new Pouches(this.model) : undefined;
     this.trousers = now.some(({ trousers }) => trousers);
     if (skirt !== this.cloth?.skirt) this.cloth = skirt && new Cloth(skirt, this.model);
     // A pose she holds may look different in a skirt.
@@ -501,6 +505,20 @@ export class Dancer {
     put('neck', neck, qNeck);
     put('head', skull, qHead);
 
+    // Legs: knees point the way the feet do.
+    for (const i of [0, 1] as const) {
+      const L = legs[i];
+      const j = P.leg.copy(L.hip).applyQuaternion(qh).add(hip);
+      const yaw = cur.foot[i].yaw * DEG;
+      const front = P.front.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw));
+      solve(j, tmpC.copy(ankles[i]), this.thigh, this.shin, front, P.knee, P.ankle);
+      L.thigh.position.copy(j);
+      facing(tmpA.subVectors(P.knee, j), front, L.thigh.quaternion).multiply(L.thighRest);
+      L.shin.position.copy(P.knee);
+      facing(tmpA.subVectors(P.ankle, P.knee), front, L.shin.quaternion).multiply(L.shinRest);
+    }
+    this.pouches?.update();
+
     // Arms.
     for (const i of [0, 1] as const) {
       const side = i ? 1 : -1;
@@ -520,24 +538,11 @@ export class Dancer {
       cur.elbow[i].lerpVectors(from.elbow[i], tmpC.set(...h.elbow), kc);
       tmpC.addVectors(sh, out);
       solve(sh, tmpC, this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
-      // A hand on her hip lies on the skirt, not in it.
-      if (this.cloth?.outside(tmpA.subVectors(P.wr[i], P.el[i]).setLength(FIST).add(P.wr[i]), hip, qh, tmpB)) solve(sh, tmpC.add(tmpB), this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
+      // A hand on her hip lies on the skirt or the pouch, not in it.
+      if (this.cloth?.outside(tmpA.subVectors(P.wr[i], P.el[i]).setLength(FIST).add(P.wr[i]), hip, qh, tmpB) || this.pouches?.outside(P.el[i], P.wr[i], tmpB)) solve(sh, tmpC.add(tmpB), this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
       // Fingers take the new shape once most of the way into the pose.
       if (x > 0.35) this.arms[i].shape = h.shape;
       this.placeArm(i, dt);
-    }
-
-    // Legs: knees point the way the feet do.
-    for (const i of [0, 1] as const) {
-      const L = legs[i];
-      const j = P.leg.copy(L.hip).applyQuaternion(qh).add(hip);
-      const yaw = cur.foot[i].yaw * DEG;
-      const front = P.front.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw));
-      solve(j, tmpC.copy(ankles[i]), this.thigh, this.shin, front, P.knee, P.ankle);
-      L.thigh.position.copy(j);
-      facing(tmpA.subVectors(P.knee, j), front, L.thigh.quaternion).multiply(L.thighRest);
-      L.shin.position.copy(P.knee);
-      facing(tmpA.subVectors(P.ankle, P.knee), front, L.shin.quaternion).multiply(L.shinRest);
     }
 
     // Hair, simulated in world space, so spins and jumps throw it around.

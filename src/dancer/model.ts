@@ -20,7 +20,7 @@ const HAIR_LINES: Look = { flat: true, hair: { dye: HAIR, as: 'lines' } };
 
 /** How each mesh of dancer.glb and of the clothes with their own file is shaded. Colours are in the file; shadow tones were measured on the sheet. */
 const LOOKS: Record<string, Look> = {
-  skin_ankles: SKIN, skin_shoes: SKIN, sandals_foot: SKIN, waist_skin: SKIN,
+  skin_ankles: SKIN, skin_shoes: SKIN, sandals_foot: SKIN, waist_skin: SKIN, short_pants_skin: SKIN,
   /** Flat, as on the sheet; its shadows are painted. */
   headskin: { edge: -2, inside: ['#ddb2a1', 0.7], scalp: HAIR },
   fringe: hairLook(0.7), fringe_lines: HAIR_LINES,
@@ -126,6 +126,8 @@ export class DancerModel {
   private readonly dyes = new Map<string, Dye>();
   /** 1 while she wears a skirt (materials.ts). */
   private readonly skirt = { value: 0 };
+  /** The same for whatever leaves her armpits bare. */
+  private readonly armpits = { value: 0 };
   private readonly arms = { value: new THREE.Vector2() };
   /** What belongs to the hairstyle she has now, and goes with it. */
   private hair?: ReturnType<DancerModel['attach']>;
@@ -147,7 +149,7 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, shorts_top: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt }, lines_legs: { ...LINES, skirt: this.skirt } };
+    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.armpits }, skin_top: { ...SKIN, armpits: this.armpits }, skin_vest: { ...SKIN, armpits: this.armpits }, skin_bottom: { ...SKIN, skirt: this.skirt }, skin_seat: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, shorts_top: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt }, lines_legs: { ...LINES, skirt: this.skirt } };
     for (const slot of SLOTS) for (const piece of pieces(slot)) {
       const dye = this.dyes.get(piece.id);
       if (dye) for (const name of meshesOf(piece)) if (name in DYED) looks[name] = { ...DYED[name], dye, print, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
@@ -237,6 +239,7 @@ export class DancerModel {
     for (const name of meshes) if (!this.parts.has(name)) throw new Error(`mesh "${name}" has not been loaded`);
     for (const slot of SLOTS) for (const p of pieces(slot)) for (const name of meshesOf(p)) for (const o of this.parts.get(name) ?? []) o.visible = meshes.has(name);
     this.skirt.value = now.some(({ piece }) => piece.skirt) ? 1 : 0;
+    this.armpits.value = now.some(({ piece }) => piece.skirt || piece.is?.includes('short')) ? 1 : 0;
     for (const { piece, colour } of now) {
       const dye = this.dyes.get(piece.id);
       if (!colour || !dye) continue;

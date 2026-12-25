@@ -45,7 +45,7 @@ const sandal = (...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), 
 
 export const WARDROBE = {
   top: [
-    { id: 'none', name: 'None', meshes: ['skin_top', 'cami', 'cami_hem', 'lines_top', 'lines_hem', 'lines_shoulders'], next: { tucks: { hide: ['cami_hem', 'lines_hem'] } }, colours: [] },
+    { id: 'none', name: 'None', meshes: ['skin_top', 'skin_vest', 'cami', 'cami_hem', 'lines_top', 'lines_hem', 'lines_shoulders'], next: { tucks: { hide: ['cami_hem', 'lines_hem'] } }, colours: [] },
     {
       id: 'tee', name: 'T-shirt', meshes: ['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines'], thick: 0.007,
       is: ['loose'], next: { tucks: { hide: ['tee_hem', 'tee_hem_lines'], show: ['tee_tucked', 'tee_tucked_lines'] } },
@@ -82,7 +82,7 @@ export const WARDROBE = {
   dress: [
     { id: 'none', name: 'None', meshes: [], colours: [] },
     {
-      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
+      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'skin_vest', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
       colours: [
         flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#e0c298', '#8f6c49')),
         flowers('#b7cbe4', colour('white', 'White', '#fbf8f0')),
@@ -99,7 +99,7 @@ export const WARDROBE = {
     },
   ],
   bottom: [
-    { id: 'none', name: 'None', meshes: ['skin_bottom', 'lines_legs', 'shorts', 'shorts_top', 'lines_bottom'], next: { short: { hide: ['shorts_top'], show: ['cream_waist'] } }, colours: [] },
+    { id: 'none', name: 'None', meshes: ['skin_bottom', 'skin_seat', 'lines_legs', 'shorts', 'shorts_top', 'lines_bottom'], next: { short: { hide: ['shorts_top'], show: ['cream_waist'] } }, colours: [] },
     {
       id: 'pants', name: 'Pants', meshes: ['pants', 'pants_top', 'pants_lines'], trousers: true, next: { short: { hide: ['pants_top'], show: ['pants_waist'] } },
       colours: [
@@ -117,7 +117,7 @@ export const WARDROBE = {
     },
     {
       id: 'shorts', name: 'Shorts', file: true, is: ['tucks'], pouches: true, thick: 0.005, front: 0.005,
-      meshes: ['short_pants', 'short_pants_lines', 'short_pants_leather', 'short_pants_metal', 'short_pants_shade', 'suspenders', 'suspenders_metal', 'skin_bottom', 'lines_legs'],
+      meshes: ['short_pants', 'short_pants_lines', 'short_pants_leather', 'short_pants_metal', 'short_pants_shade', 'suspenders', 'suspenders_metal', 'short_pants_skin', 'skin_bottom', 'lines_legs'],
       next: { loose: { hide: ['suspenders', 'suspenders_metal'], show: ['suspenders_tee', 'suspenders_tee_metal'] } },
       colours: [
         gear('#6a5546', 'black', 'Black', '#48453f', '#332e2e', '#1c1614'),

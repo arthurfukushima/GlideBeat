@@ -198,7 +198,7 @@ mark('sports', 'shades', 'side', [[(1234, 580.5), (1250, 579.5), (1270, 577), (1
 # Shorts
 mark('short_pants', 'lines', 'front', [(271, 768.5), (262, 779), (250, 786), (241, 788.5)], 1.5)
 mark('short_pants', 'lines', 'front', [(271.5, 774), (262, 785), (250, 792.3), (241, 795)], 1.2)
-mark('short_pants', 'lines', 'front', [(342.6, 767), (342.8, 800), (345.2, 815), (348, 827), (350, 833)], 1.5, both=False)
+mark('short_pants', 'lines', 'front', [(342.6, 774), (342.8, 800), (345.2, 815), (348, 827), (350, 833)], 1.5, both=False)
 mark('short_pants', 'lines', 'front', [(359, 767), (359.4, 785), (359.5, 801)], 1.3, both=False)
 mark('short_pants', 'lines', 'front', [(359.5, 801), (354, 807.5), (345.8, 812.3)], 1.3, both=False)
 mark('short_pants', 'lines', 'front', [(284, 803), (302, 813), (322, 822.5), (347, 831.5)], 1.5)

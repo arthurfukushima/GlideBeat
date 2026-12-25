@@ -4,6 +4,7 @@ import body as B
 import dress
 import hair as H
 import hairstyles
+import shorts as sportswear
 from shapes import FLOOR, SIDE, pt, slices, smooth, tube
 
 mirror = lambda p: np.asarray(p) * [-1, 1, 1]
@@ -49,6 +50,9 @@ OWN['sundress'] = [f'skirt{i}_{k}' for i in range(SKIRT_CHAINS) for k in range(l
 for i in range(SKIRT_CHAINS):
     for k, p in enumerate(dress.inside(np.full(len(SKIRT_ROWS), 2 * np.pi * i / SKIRT_CHAINS), np.array(SKIRT_ROWS, float))):
         BONES[f'skirt{i}_{k}'] = p
+# The pouches of the shorts hang from their upper edges on the belt, and a raised thigh pushes them out.
+OWN['shorts'] = ['pouchL', 'pouchR']
+BONES |= {'pouchL': sportswear.POUCH, 'pouchR': mirror(sportswear.POUCH)}
 NAMES = list(BONES)
 INDEX = {n: i for i, n in enumerate(NAMES)}
 
@@ -155,10 +159,11 @@ def upper(P, cloth=0.0, sleeve=None, body=None):
     return w
 
 
-def vest(P):
-    """A top without sleeves, and the straps on it: like her skin on the shoulders, and like the camisole below them. Under its hem that is the same as her waist."""
-    k = smooth(492, 535, FLOOR - P[:, 1])[:, None]
-    return upper(P) * (1 - k) + upper(P, .8) * k
+def vest(P, skin):
+    """A top without sleeves, and the straps on it: like her skin as far down as she has any under it, then like the camisole. `skin` gives the weights
+    of the nearest place on it. Under the hem all of this is the same as her waist."""
+    k = smooth(566, 600, FLOOR - P[:, 1])[:, None]
+    return skin(P) * (1 - k) + upper(P, .8) * k
 
 
 def shorts(P, belt):
@@ -166,7 +171,15 @@ def shorts(P, belt):
     r, start = FLOOR - P[:, 1], 748 + 24 * smooth(-10, -55, P[:, 2])
     late = np.maximum(belt + 2 - start, 0) * (1 - smooth(belt, belt + 45, r))
     apart = np.sign(P[:, 0]) * 10 * smooth(832, 848, r)
-    return lower(P + np.stack([apart, late, 0 * r], 1))
+    # In front, between the legs, it stays with the hips: raised thighs would pull it up over the belt.
+    held = .8 * (1 - smooth(10, 48, np.abs(P[:, 0]))) * smooth(-5, 35, P[:, 2]) * (1 - smooth(830, 850, r))
+    return lower(P + np.stack([apart, late, 0 * r], 1)) * (1 - held)[:, None] + trunk(P) * held[:, None]
+
+
+def belted(w, P, belt):
+    """Whatever softening did, the cloth under the belt keeps to it."""
+    k = smooth(belt - 3, belt + 14, FLOOR - P[:, 1])[:, None]
+    return w * k + trunk(P) * (1 - k)
 
 
 def lower(P, ankle=1.0):

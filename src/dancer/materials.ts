@@ -229,7 +229,7 @@ export interface ToonOptions {
   arms?: { value: THREE.Vector2 };
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
-  /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
+  /** Skin of the upper body: 1 while she wears a dress or a top that leaves her armpits bare. */
   armpits?: { value: number };
   /** The same for hair. `soft`: its shadows are gradients, as on the first model sheet; `crisp`: with an edge, as on the hair sheet. */
   hair?: { dye: HairDye; as: 'soft' | 'crisp' | 'lines' };
