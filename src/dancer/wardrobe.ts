@@ -63,7 +63,7 @@ export const WARDROBE = {
       ],
     },
     {
-      id: 'sports', name: 'Sports top', meshes: ['sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_top', 'lines_shoulders'], file: true, is: ['short'], thick: 0.003, front: 0.008,
+      id: 'sports', name: 'Sports top', meshes: ['sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_top', 'lines_shoulders'], file: true, is: ['short'], thick: 0.005, front: 0.008,
       colours: [
         gear('#474643', 'white', 'White', '#f2f0ec', '#cfc3bd', '#8d837d'),
         gear('#f0ede6', 'black', 'Black', '#45444a', '#302e35', '#1d1b20'),
@@ -116,7 +116,7 @@ export const WARDROBE = {
       ],
     },
     {
-      id: 'shorts', name: 'Shorts', file: true, is: ['tucks'], pouches: true, thick: 0.005, front: 0.005,
+      id: 'shorts', name: 'Shorts', file: true, is: ['tucks'], pouches: true, thick: 0.008, front: 0.005,
       meshes: ['short_pants', 'short_pants_lines', 'short_pants_leather', 'short_pants_metal', 'short_pants_shade', 'suspenders', 'suspenders_metal', 'short_pants_skin', 'skin_bottom', 'lines_legs'],
       next: { loose: { hide: ['suspenders', 'suspenders_metal'], show: ['suspenders_tee', 'suspenders_tee_metal'] } },
       colours: [
