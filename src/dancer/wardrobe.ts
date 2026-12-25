@@ -17,6 +17,8 @@ export interface Piece {
   trousers?: true;
   /** How far it stands off her back, in metres. Her hair rests on it. */
   thick?: number;
+  /** How much further than a T-shirt it stands off her chest, in metres: a braid lies on it. */
+  front?: number;
   /** The first one is the model sheet's. Pieces without colours look the way they were modelled. */
   colours: Colour[];
 }
@@ -55,7 +57,7 @@ export const WARDROBE = {
   dress: [
     { id: 'none', name: 'None', meshes: [], colours: [] },
     {
-      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'lines_shoulders'], file: true, skirt: true, thick: 0.007,
+      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
       colours: [
         flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#e0c298', '#8f6c49')),
         flowers('#b7cbe4', colour('white', 'White', '#fbf8f0')),

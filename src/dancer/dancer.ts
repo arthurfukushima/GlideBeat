@@ -181,6 +181,7 @@ export class Dancer {
   private readonly shadows: THREE.Mesh[] = [];
   /** Thickness of what she wears on her back. */
   private padding = 0;
+  private paddingFront = 0;
   /** The skirt she wears, and whether there are trousers under it. */
   private cloth?: Cloth;
   private trousers = false;
@@ -274,6 +275,7 @@ export class Dancer {
     this.model.wear(outfit, clothes);
     const now = shown(outfit).map(({ piece }) => piece), skirt = now.map(({ id }) => SKIRTS[id]).find(Boolean);
     this.padding = Math.max(...now.map(({ thick }) => thick ?? 0));
+    this.paddingFront = Math.max(...now.map(({ front }) => front ?? 0));
     this.trousers = now.some(({ trousers }) => trousers);
     if (skirt !== this.cloth?.skirt) this.cloth = skirt && new Cloth(skirt, this.model);
   }
@@ -617,15 +619,16 @@ export class Dancer {
     for (const side of ['back', 'front'] as const) {
       const balls = this.balls[side];
       let used = 0;
-      const ball = (r: number, set: (at: THREE.Vector3) => THREE.Vector3, push?: THREE.Vector3) => {
+      const ball = (r: number, set: (at: THREE.Vector3) => THREE.Vector3, push?: THREE.Vector3, more = 0) => {
         const b = balls[used++] ??= { at: vec(), r };
         set(b.at).applyMatrix4(matrixWorld);
-        b.r = r;
+        b.r = r + more;
         b.push = push;
+        b.more = more;
       };
       const sweep = side === 'back' ? behind : before;
       ball(0.11, (at) => at.copy(headC));
-      for (const [x, y, z, r] of side === 'back' ? BACK : FRONT) ball(r + padding, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest), side === 'back' ? over : before);
+      for (const [x, y, z, r] of side === 'back' ? BACK : FRONT) ball(r + padding, (at) => at.set(x, y, z).applyQuaternion(qc).add(chest), side === 'back' ? over : before, side === 'back' ? 0 : this.paddingFront);
       for (const i of [0, 1] as const) {
         const [sh, el, wr] = arm(i);
         ball(0.07 + padding, (at) => at.copy(sh), sweep);
@@ -665,7 +668,7 @@ export class Dancer {
     for (const lock of this.locks) {
       const { chain, strand, root, on, onChest, carried } = lock;
       tmpA.copy(root).applyQuaternion(on.quaternion).add(on.position).applyMatrix4(matrixWorld);
-      onChest?.forEach((p, i) => carried![i].copy(p).applyQuaternion(qc).add(chest).applyMatrix4(matrixWorld));
+      onChest?.forEach((p, i) => carried![i].copy(p).setZ(p.z + this.paddingFront).applyQuaternion(qc).add(chest).applyMatrix4(matrixWorld));
       const turn = chain.on ? P.qOn.copy(qGroup).multiply(on.quaternion) : qWorld;
       strand.update(tmpA, turn, chain.on ? P.level.copy(turn).slerp(heading, 0.5) : chain.lies && chain.side === 'back' ? onBack : heading, dt, this.balls[chain.side], carried && { to: carried, share: chain.lies! * lying });
       if (chain.linked) together.push(lock);

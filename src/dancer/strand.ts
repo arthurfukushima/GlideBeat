@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-/** Something hair can't pass through. With `push` it always moves the hair that way instead of the shortest way out. */
-export interface Ball { at: THREE.Vector3; r: number; push?: THREE.Vector3 }
+/** Something hair can't pass through. With `push` it always moves the hair that way instead of the shortest way out. `more`: how much further out than it was modelled the hair has to stay. */
+export interface Ball { at: THREE.Vector3; r: number; push?: THREE.Vector3; more?: number }
 
 /** A leg or an arm in the way of cloth: a line with a thickness at each end. It knows where it was in the last frame, so nothing slips through it. */
 export interface Rod { at: THREE.Vector3; to: THREE.Vector3; r: number; end: number; wasAt: THREE.Vector3; wasTo: THREE.Vector3 }
@@ -133,8 +133,8 @@ export class Strand {
       for (let i = 1; i <= last; i++) {
         const p = pts[i];
         for (let j = 0; j < balls.length; j++) {
-          const { at, push } = balls[j];
-          const r = room ? Math.min(balls[j].r, room[i][j]) : balls[j].r;
+          const { at, push, more = 0 } = balls[j];
+          const r = room ? Math.min(balls[j].r, room[i][j] + more) : balls[j].r;
           step.subVectors(p, at);
           const d = step.length();
           if (d >= r) continue;
