@@ -42,8 +42,9 @@ interface Chain {
   was: THREE.Vector3[];
   /** Links as modelled, and opened by turning. */
   drawn: THREE.Vector3[]; links: THREE.Vector3[];
-  /** What is in its way, and how deep in it each point was modelled. */
-  guards: (Guard & { drawn: number[]; middle: number[]; inner: number[]; lap: number })[];
+  /** What is in its way, how deep in it each point was modelled, the middle of the link above it (half), and the cloth halfway to the next chain
+   *  (middle, and half a link further up inner). */
+  guards: (Guard & { drawn: number[]; middle: number[]; inner: number[]; half: number[] })[];
 }
 
 const a = vec(), b = vec(), c = vec(), along = vec(), round = vec(), away = vec();
@@ -94,7 +95,7 @@ export class Cloth {
     const ring = chainsOf(skirt, model.rest), n = ring.length;
     this.chains = ring.map(({ bones, shape }, i) => {
       const out = vec(Math.sin((2 * Math.PI * i) / n), 0, Math.cos((2 * Math.PI * i) / n)), strand = new Strand(shape, skirt);
-      const guard = (rod: Rod, way: THREE.Vector3) => ({ rod, way, drawn: shape.map((p) => depth(p, rod, way)), room: shape.map((p) => depth(p, rod, way)), middle: shape.map(() => 0), inner: shape.map(() => 0), lap: depth(shape[0].clone().lerp(shape[1], LAP), rod, way, 1, UNDER) });
+      const guard = (rod: Rod, way: THREE.Vector3) => ({ rod, way, drawn: shape.map((p) => depth(p, rod, way)), room: shape.map((p) => depth(p, rod, way)), middle: shape.map(() => 0), inner: shape.map(() => 0), half: shape.map((p, k) => (k ? depth(shape[k - 1].clone().lerp(p, k === 1 ? LAP : 0.5), rod, way, 1, UNDER) : 0)) });
       const guards = [...this.limbs.map(({ rod, leg }) => guard(rod, out.clone().multiplyScalar(leg ? 1 : -1))), ...this.pelvis.map(({ rod }) => guard(rod, out.clone()))];
       strand.guards = guards;
       const own = bones.map((name) => model.bone(name));
@@ -243,7 +244,7 @@ export class Cloth {
           a.copy(from).addScaledVector(c, length * share);
           b.copy(from).addScaledVector(c, length * share * (i === 1 ? LAP : 0.5));
           if (a.y < skirt.floor) return false;
-          return guards.every(({ rod, way, room }, g) => limbs[g]?.leg === false || (depth(a, rod, way, 1, UNDER) <= room[i] + close + 1e-4 && depth(b, rod, way, 1, UNDER) <= Math.max(room[i], i === 1 ? guards[g].lap * (limbs[g]?.calm ?? 1) : room[i - 1]) + close + 1e-4));
+          return guards.every(({ rod, way, room, half }, g) => limbs[g]?.leg === false || (depth(a, rod, way, 1, UNDER) <= room[i] + close + 1e-4 && depth(b, rod, way, 1, UNDER) <= Math.max(room[i], half[i] * (limbs[g]?.calm ?? 1)) + close + 1e-4));
         };
         lift[i] = 0;
         if (free(least[j])) return;
@@ -332,13 +333,13 @@ export class Cloth {
         pts[i].copy(pts[i - 1]).add(a);
       }
       for (let g = 0; g < length; g++) for (let j = 0; j < n; j++) {
-        const one = chains[j], two = this.next(j), { rod, way, room } = one.guards[g];
+        const one = chains[j], two = this.next(j), { rod, way, room, half } = one.guards[g], calm = this.limbs[g]?.calm ?? 1;
         c.addVectors(way, two.guards[g].way).normalize();
         for (let i = 1; i <= last; i++) {
           const p = one.strand.pts, q = two.strand.pts;
           let deep = depth(p[i], rod, way) - room[i];
           if (deep > 0) p[i].addScaledVector(way, deep);
-          deep = depth(a.addVectors(p[i], p[i - 1]).multiplyScalar(0.5), rod, way) - Math.max(room[i], room[i - 1]);
+          deep = depth(a.addVectors(p[i], p[i - 1]).multiplyScalar(0.5), rod, way) - Math.max(room[i], room[i - 1], half[i] * calm);
           if (deep > 0) {
             p[i].addScaledVector(way, i > 1 ? deep : 2 * deep);
             if (i > 1) p[i - 1].addScaledVector(way, deep);

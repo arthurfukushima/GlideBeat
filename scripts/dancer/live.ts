@@ -216,14 +216,20 @@ export class Watch {
     }
   }
 
+  /** Only how high and how low the skirt is. */
+  reach(): Pick<Seen, 'top' | 'low'> {
+    const { d, cloth } = this, { pts } = cloth;
+    skinned(d, cloth.geo, cloth.names, pts);
+    const height = (list: number[], f: (...v: number[]) => number) => list.reduce((x, i) => f(x, pts[i * 3 + 1]), f());
+    const hips = d.model.bone('hips'), line = Math.max(...cloth.ring.map((p) => p.clone().sub(d.model.rest.get('hips')!).applyMatrix4(hips.matrixWorld).y));
+    return { top: height(cloth.low, Math.max) - line, low: height(cloth.low, Math.min) };
+  }
+
   /** `views`: also look for her shorts. */
   look(views = false): Seen {
     const { d, cloth } = this, { pts, tris } = cloth;
-    skinned(d, cloth.geo, cloth.names, pts);
+    const out: Seen = { ...this.reach(), through: [], shorts: [], stretch: 0, squeeze: 9 };
     const boxes = new Boxes(pts, tris), at = (n: string) => d.model.bone(n).getWorldPosition(new THREE.Vector3());
-    const height = (list: number[], f: (...v: number[]) => number) => list.reduce((x, i) => f(x, pts[i * 3 + 1]), f());
-    const hips = d.model.bone('hips'), line = Math.max(...cloth.ring.map((p) => p.clone().sub(d.model.rest.get('hips')!).applyMatrix4(hips.matrixWorld).y));
-    const out: Seen = { through: [], top: height(cloth.low, Math.max) - line, low: height(cloth.low, Math.min), shorts: [], stretch: 0, squeeze: 9 };
     for (const [a, b, long] of cloth.edges) {
       const k = Math.hypot(pts[a * 3] - pts[b * 3], pts[a * 3 + 1] - pts[b * 3 + 1], pts[a * 3 + 2] - pts[b * 3 + 2]) / long;
       out.stretch = Math.max(out.stretch, k);

@@ -4,6 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ALWAYS, HAIR_MOVES } from '../src/dancer/hair.ts';
+import { SKIRTS } from '../src/dancer/skirt.ts';
 import { defaultOutfit, goWith, HAIRSTYLES, type Outfit, type Piece, pieces, shown, SLOTS } from '../src/dancer/wardrobe.ts';
 
 const file = (name: string) => fileURLToPath(new URL(`../src/dancer/${name}.glb`, import.meta.url));
@@ -62,12 +63,14 @@ describe('dancer.glb', () => {
 });
 
 describe.each(clothes)('clothes/$id.glb', ({ id, piece, g }) => {
-  it('has meshes that only show with it, and bones she has anyway', () => {
+  it('has meshes that only show with it, and no bones but those of its skirt', () => {
     for (const name of meshes(g)) {
       bound(g, name);
       expect(SLOTS.flatMap((s) => pieces(s)).filter((p) => p.meshes.includes(name)).map((p) => p.id), name).toEqual([id]);
     }
-    expect([...bones(g)].filter((n) => !bones(dancer).has(n))).toEqual([]);
+    const { name, chains } = SKIRTS[id] ?? { name: '', chains: 0 }, own = [...bones(g)].filter((n) => !bones(dancer).has(n)), links = own.length / chains || 0;
+    expect(own.sort()).toEqual(Array.from({ length: chains }, (_, i) => Array.from({ length: links }, (_, k) => `${name}${i}_${k}`)).flat().sort());
+    if (chains) expect(links).toBeGreaterThanOrEqual(2);
   });
 
   it('has its flowers', () => {
