@@ -62,6 +62,8 @@ export class Cloth {
   private readonly bulge: number[];
   /** Where each thigh leads, and how far it is lifted, from 0 to 1. */
   private readonly legs: { limb: Limb; to: number; up: number }[];
+  /** Its chains as modelled, seen from her hips. */
+  private readonly ring: THREE.Vector3[][];
   /** Turns the frame of each bone at rest upright, and how steeply the cloth falls there: -1 is straight down. */
   private readonly frames: THREE.Quaternion[][];
   private readonly falls: number[][];
@@ -102,6 +104,7 @@ export class Cloth {
       for (const bone of own) bone.matrixAutoUpdate = false;
       return { strand, bones: own, root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), reach: 1, slid: 1, out, now: out.clone(), was: shape.map(() => vec()), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
     });
+    this.ring = ring.map(({ shape }) => shape.map((p) => p.clone().sub(hips)));
     this.gaps = this.chains.map(({ strand }, j) => strand.pts.map((p, i) => p.distanceTo(this.next(j).strand.pts[i])));
     this.bulge = this.chains[0].strand.pts.map((_, i) => (this.gaps.reduce((s, g) => s + g[i], 0) / n) * Math.tan(Math.PI / n / 2) * 0.5);
     this.top = this.bulge.map(() => 9);
@@ -135,6 +138,23 @@ export class Cloth {
       along.addScaledVector(round, -round.dot(along)).normalize();
     }
     return out.setFromRotationMatrix(frame.makeBasis(round, along, away.crossVectors(round, along)));
+  }
+
+  /** How far a hand has to move to be outside the skirt as it hangs on her hips, or nothing if it is. All of it in her own space. */
+  outside(hand: THREE.Vector3, hips: THREE.Vector3, turn: THREE.Quaternion, out: THREE.Vector3) {
+    const p = out.subVectors(hand, hips).applyQuaternion(qBone.copy(turn).invert()), n = this.ring.length, k = ((Math.atan2(p.x, p.z) / (2 * Math.PI)) * n + n) % n, j = Math.floor(k);
+    // Only up where it hardly swings.
+    const [top, low] = [this.ring[0][0].y, this.ring[0][3].y], near = Math.min(smooth((top + 0.09 - p.y) / 0.06), smooth((p.y - low) / 0.06));
+    if (!near) return false;
+    const wide = (shape: THREE.Vector3[]) => {
+      const i = Math.max(1, shape.findIndex(({ y }) => y < p.y));
+      a.lerpVectors(shape[i - 1], shape[i], Math.max(0, (shape[i - 1].y - p.y) / (shape[i - 1].y - shape[i].y)));
+      return Math.hypot(a.x, a.z);
+    };
+    const far = Math.hypot(p.x, p.z), more = near * (THREE.MathUtils.lerp(wide(this.ring[j]), wide(this.ring[(j + 1) % n]), k - j) + this.skirt.over.arm - far);
+    if (more <= 0) return false;
+    p.setY(0).multiplyScalar(more / far).applyQuaternion(turn);
+    return true;
   }
 
   /** `trousers`: she wears some under it. `group`: her place in the world. */

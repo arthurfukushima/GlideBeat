@@ -13,6 +13,8 @@ import { type Ball, Strand } from './strand.ts';
 
 const DEG = Math.PI / 180;
 /** Middle of the head above its joint. */
+/** From her wrist to the middle of her hand. */
+const FIST = 0.06;
 const HEAD_MIDDLE = 0.127;
 /** Hand positions in the poses are given for a head of this size. */
 const HEAD_S = 0.92;
@@ -503,6 +505,8 @@ export class Dancer {
       cur.elbow[i].lerpVectors(from.elbow[i], tmpC.set(...h.elbow), kc);
       tmpC.addVectors(sh, out);
       solve(sh, tmpC, this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
+      // A hand on her hip lies on the skirt, not in it.
+      if (this.cloth?.outside(tmpA.subVectors(P.wr[i], P.el[i]).setLength(FIST).add(P.wr[i]), hip, qh, tmpB)) solve(sh, tmpC.add(tmpB), this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
       // Fingers take the new shape once most of the way into the pose.
       if (x > 0.35) this.arms[i].shape = h.shape;
       this.placeArm(i, dt);
