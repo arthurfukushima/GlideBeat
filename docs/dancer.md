@@ -390,7 +390,7 @@ What the shaders do for a skirt (`materials.ts`):
 node scripts/dancer/swing.ts sundress --try front '{"drag":3}'      # how it moves
 node scripts/dancer/through.ts                                      # what comes through it, all poses and moves, about a minute for each outfit
 node scripts/dancer/through.ts --only kick,spinR --under none --shoes none --every 1
-node scripts/dancer/through.ts --song all                           # real dances of all songs, about 20 minutes
+node scripts/dancer/through.ts --song all                           # real dances of all songs, about 16 minutes
 ```
 
 `through.ts` compares every point of her legs, shorts, pants and hands with the cloth in each pose, without a browser (`live.ts` puts her together in Node). It also lists where the hem is in the floor or too high, and how much of her shorts shows from the front, the side and behind. Check 20 pictures per second too (`--fps 20`), as on a slow phone.
@@ -415,7 +415,7 @@ So a new piece is free as long as it stays below the heaviest one in its slot:
 | Bottom | 8,100 |
 | Shoes | 8,100 |
 
-A skirt costs about 0.8 ms of computing in each picture on a desktop computer. To compare times, let both outfits take turns in one page: the graphics card changes its speed by itself, and in two separate runs the same difference once came out as 3.4 ms.
+A dress costs 0.8 to 1.3 ms more than a T-shirt in each picture on a desktop computer, nearly all of it computing the skirt. To compare times, let both outfits take turns in one page: the graphics card changes its speed by itself, and in two separate runs the same difference once came out as 3.4 ms.
 
 To save triangles, start with what nobody sees: hair under the fringe (`front` in `shell`), hidden parts of lower layers (`top`), rings of ties and cords, points along drawn lines (`step`). Compare at 6× zoom before and after.
 
@@ -540,4 +540,4 @@ Two more traps in measuring: colours can't tell hair from skin on the sheets, si
 - In the deepest crouches the shirt's hem cuts slightly into the pants, and there is a faint glow at the hips.
 - At 6× zoom there are tiny dark specks at the heels and rough skin at the armpits.
 - In the fastest swings, tiny brown flecks appear in the hair.
-- Sundress: in a floor slap, up to 4 mm of her thighs, shorts or pants lie in the cloth of her lap, in the fold between belly and thigh where nobody sees them. In quick moves a hand can touch the cloth by 2–5 mm for a moment.
+- Sundress: in a floor slap, up to 4 mm of her thighs, shorts or pants lie in the cloth of her lap, in the fold between belly and thigh where nobody sees them. Over pants it is up to 7 mm for 0.15 s in two places in all the songs. In quick moves a hand can touch the cloth by 2–5 mm for a moment.
