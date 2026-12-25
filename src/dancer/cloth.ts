@@ -42,7 +42,7 @@ interface Chain {
 
 const a = vec(), b = vec(), c = vec(), along = vec(), round = vec(), away = vec();
 const qHips = new THREE.Quaternion(), qWorld = new THREE.Quaternion(), qLevel = new THREE.Quaternion(), qTurn = new THREE.Quaternion(), qBone = new THREE.Quaternion();
-const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4(), identity = new THREE.Matrix4();
+const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
 
 export class Cloth {
   readonly skirt: Skirt;
@@ -185,7 +185,6 @@ export class Cloth {
     for (const { strand, place } of chains) strand.move(place, dt, []);
     Strand.link(chains.map((l) => l.strand), skirt.linked, dt, true);
     this.settle(jumped ? 30 : ROUNDS);
-    if (typeof location !== 'undefined' && location.search.includes('goal') || (globalThis as any).GOAL) for (const { strand } of chains) strand.pts.forEach((p, i) => p.copy(strand.goal[i])); // TEMP
     for (const r of rods) { r.wasAt.copy(r.at); r.wasTo.copy(r.to); }
     this.started = true;
     this.pose(group);
@@ -351,11 +350,5 @@ export class Cloth {
       this.frame(j, k + 1, qBone).multiply(this.frames[j][k]);
       bone.quaternion.copy(qWorld).multiply(qBone);
     }));
-  }
-
-  /** Back to how it was modelled, for a dancer who has taken it off. */
-  reset() {
-    this.started = false;
-    void identity;
   }
 }
