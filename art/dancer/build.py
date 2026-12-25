@@ -43,6 +43,8 @@ ONLY = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv
 COLOURS = {'skin': '#fbe2cc', 'cloth': '#f0e3d0', 'band': '#7d5b49', 'ink': '#4d2b20', 'sole': '#ebe5d9', 'cap': '#e6dfd2', 'lace': '#f6f3ec'}
 # Cloth that players can colour stores what a point is instead of a colour (materials.ts turns it into one).
 PLAIN, STITCH, SHADE, EDGE = np.eye(4, 3, -1)
+# As good as plain, but tells the contour (materials.ts) that this cloth has an inner side of its own.
+LINED = SHADE / 255
 # So does the hair: its own colour, towards the ends, in the waves, and on the inside. Lines on it: outline, line, faint line, shine.
 MAIN, END, LOW, UNDER = np.eye(4, 3, -1)
 INK, STRAND, FAINT, GLOSS = np.eye(4, 3, -1)
@@ -750,8 +752,8 @@ def under_arms(layer):
 
 def make_sundress():
     layer = Layer()
-    for v, f, n, uv, line, inside in sundress.body():
-        layer.add(v, f, np.where(inside[:, None], SHADE, PLAIN), rig.skirt(v), n, uv * [1, -1] + [0, 1], line)
+    for v, f, n, uv, line, side in sundress.body():
+        layer.add(v, f, np.where(side[:, None] == 1, SHADE, LINED * (side[:, None] == .5)), rig.skirt(v), n, uv * [1, -1] + [0, 1], line)
     under_arms(layer)
     paint, more = sundress.draw()
     log('flowers added', more)

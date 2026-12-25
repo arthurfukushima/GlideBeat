@@ -24,6 +24,8 @@ export interface Skirt extends StrandOptions {
   tent: number;
   /** How much cloth near a lifted leg runs along with it instead of straight away from her, from 0 to 1. */
   along: number;
+  /** Height of the top of her hips as modelled. Below it the skirt moves, and it never rises above that line, wherever it is by then. */
+  hips: number;
   /** Lowest place of the hem above the floor. */
   floor: number;
   /** How thick what it lies on is, folds included, in metres: thigh at hip and knee, shin at knee and ankle, pelvis, forearm and hand. */
@@ -45,8 +47,8 @@ export function chainsOf({ name, chains, top }: Skirt, rest: Map<string, THREE.V
 export const SKIRTS: Record<string, Skirt> = {
   // Light cotton: follows her hips at once and settles within a beat.
   sundress: {
-    name: 'skirt', chains: 12, top: 0.87, pull: [260, 90], drag: 5, hang: 0.9, bend: 0.5, linked: 24,
-    gap: [0.7, 1.15], follow: 0.75, flare: [0.5, 8], open: 0.9, tent: 0.45, along: 0.6, floor: 0.012,
-    over: { thigh: [0.094, 0.066], shin: [0.068, 0.045], hips: 0.105, arm: 0.04 }, trousers: 0.012,
+    name: 'skirt', chains: 12, top: 0.87, pull: [260, 90], drag: 5, hang: 0.9, bend: 0.5, firm: true, linked: 24,
+    gap: [0.7, 1.15], follow: 0.75, flare: [0.5, 8], open: 0.9, tent: 0.9, along: 0.95, hips: 0.932, floor: 0.012,
+    over: { thigh: [0.102, 0.07], shin: [0.068, 0.045], hips: 0.105, arm: 0.04 }, trousers: 0.012,
   },
 };

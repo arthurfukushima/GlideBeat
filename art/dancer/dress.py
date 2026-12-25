@@ -601,10 +601,10 @@ def facing(place, a, row, out=0.0, smoothed=0.0):
 
 
 def cloth(region, rows, columns):
-    """rows: where, how far out, which way it faces (1 out, -1 in, or up and down by a vector's height), ink."""
+    """rows: where, how far out, which way it faces, ink. The last result says for each point if it is on the inner side (1) or in front of it (.5)."""
     v, f, uv = grid(PLACE[region], [(r, o) for r, o, _, _ in rows], columns, region)
     a = angles(region, columns)
-    n, ink, inside = [], [], []
+    n, ink, side, lined = [], [], [], [np.mean(r(a) if callable(r) else r) for r, _, way, _ in rows if way == 'in']
     for r, o, way, k in rows:
         r = r(a) if callable(r) else np.full(len(a), float(r))
         m = facing(PLACE[region], a, r, 0, .85 if region == 'skirt' else 0)
@@ -622,8 +622,8 @@ def cloth(region, rows, columns):
         n.append(m)
         # Contour in the depth of a fold would show beyond the crest in front of it.
         ink.append(np.full(len(a), k) * (1 - .8 * smooth(.2, -.8, wave(a)) if region == 'skirt' and way == 'out' else 1))
-        inside.append(np.full(len(a), way == 'in'))
-    return v, f, np.concatenate(n), uv, np.concatenate(ink), np.concatenate(inside)
+        side.append(np.full(len(a), 1 if way == 'in' else .5 * (region == 'skirt' and way == 'out' and r.mean() >= min(lined))))
+    return v, f, np.concatenate(n), uv, np.concatenate(ink), np.concatenate(side)
 
 
 def between(a, b, u):
@@ -638,9 +638,9 @@ def body():
     rows += [(between(start, waist, u), o, 'out', 1) for u, o in ((.14, .5), (.3, .2), (.46, 0), (.62, 0), (.77, 1), (.87, 2.4), (.95, 3))]
     rows += [(after(waist, -.4), 1.3, 'out', 1), (after(waist, .3), 0, 'out', 1), (belt, 0, 'out', 1), (after(belt, .8), -2, 'out', 0)]
     yield cloth('top', rows, 56)
-    rows = [(after(belt, -2), -4, 'out', 0), (after(belt, .3), -1, 'out', 1)]
-    rows += [(between(belt, seam, u), 0, 'out', 1) for u in (.04, .11, .22, .36, .52, .68, .84)]
-    rows += [(between(seam, hem, u), 0, 'out', 1) for u in (0, .2, .45, .72)]
+    rows = [(after(belt, .3), -1, 'out', 1)]
+    # It bends at the rows of its bones (rig.py). A ring at each of them on both sides keeps the inner one behind the outer one.
+    rows += [(r, 0, 'out', 1) for r in (677, 692, 710, 728, 758, 790, 822, 855, seam, 922, 956)]
     rows += [(after(hem, -1.6), 0, 'out', 1), (hem, -1, 'down', 1), (after(hem, -2.4), -2.2, 'in', 0)]
-    rows += [(after(hem, d), -2.2, 'in', 0) for d in (-30, -100, -190)]
+    rows += [(r, -2.2, 'in', 0) for r in (922, 855, 790, 728)]
     yield cloth('skirt', rows, COLUMNS)

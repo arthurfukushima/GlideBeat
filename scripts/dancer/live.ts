@@ -133,7 +133,7 @@ export interface Found { part: string; mesh: string; depth: number; at: THREE.Ve
 export interface Seen {
   /** Deepest place of each part of her that is on the wrong side of the cloth. */
   through: Found[];
-  /** Of the points below the waist: the highest above the highest place where the skirt hangs on her, and the lowest above the floor. */
+  /** Of the points below the top of her hips: how far the highest is above that line, wherever it is highest now, and the lowest above the floor. */
   top: number; low: number;
   /** Square centimetres of her shorts that nothing covers from the front, from halfway round and from behind. */
   shorts: number[];
@@ -144,13 +144,15 @@ export interface Seen {
 /** Finds out whether a skirt covers what it should. It asks where points are: the way from the middle of a leg to its skin must not cross the cloth. */
 export class Watch {
   private readonly d: Dancer;
-  private readonly cloth: { geo: THREE.BufferGeometry; names: string[]; pts: Float32Array; tris: number[]; low: number[]; ring: number[]; edges: [number, number, number][] };
+  private readonly waist: number;
+  private readonly cloth: { geo: THREE.BufferGeometry; names: string[]; pts: Float32Array; tris: number[]; low: number[]; ring: THREE.Vector3[]; edges: [number, number, number][] };
   private readonly body: { mesh: string; geo: THREE.BufferGeometry; names: string[]; pts: Float32Array; tests: { p: number[]; part: string; side: 'L' | 'R'; bone: 0 | 1 | 2 | 3; share: number }[] }[] = [];
 
-  /** `waist`: height at which the skirt starts to move by itself. */
+  /** `waist`: height of the top of her hips when she stands. */
   constructor(d: Dancer, outfit: Outfit, waist: number) {
     this.d = d;
-    const now = shown(outfit), dress = now.find(({ piece }) => piece.skirt)!.piece, names = [...d.model.rest.keys()];
+    this.waist = waist;
+    const now = shown(outfit), dress = now.find(({ piece }) => piece.skirt)!.piece;
     const find = (mesh: string) => (d.model.group.children as THREE.SkinnedMesh[]).find((m) => m.isSkinnedMesh && meshName(d, m) === mesh && !(m.material as THREE.Material).side)!;
     const geo = find(dress.id).geometry, at = geo.attributes.position;
     const bonesOf = (mesh: string) => find(mesh).skeleton.bones.map((b) => b.name);
@@ -168,8 +170,7 @@ export class Watch {
       const a = tris[t + k], b = tris[t + ((k + 1) % 3)], long = rest(a).distanceTo(rest(b));
       if (a < b && long > 0.004 && rest(a).y < waist) edges.push([a, b, long]);
     }
-    this.cloth = { geo, names: bonesOf(dress.id), pts: new Float32Array(at.count * 3), tris, edges, low: used.filter((i) => at.getY(i) < waist - 0.01), ring: used.filter((i) => Math.abs(at.getY(i) - waist) < 0.008) };
-    void names;
+    this.cloth = { geo, names: bonesOf(dress.id), pts: new Float32Array(at.count * 3), tris, edges, low: used.filter((i) => at.getY(i) < waist), ring: used.filter((i) => Math.abs(at.getY(i) - waist) < 0.015).map(rest) };
 
     const joint = (n: string) => d.model.rest.get(n)!;
     const meshes = [...now.filter(({ piece }) => piece !== dress).flatMap(({ piece }) => piece.meshes), 'skin'].filter((m) => !/lines|soles/.test(m));
@@ -203,7 +204,8 @@ export class Watch {
     skinned(d, cloth.geo, cloth.names, pts);
     const boxes = new Boxes(pts, tris), at = (n: string) => d.model.bone(n).getWorldPosition(new THREE.Vector3());
     const height = (list: number[], f: (...v: number[]) => number) => list.reduce((x, i) => f(x, pts[i * 3 + 1]), f());
-    const out: Seen = { through: [], top: height(cloth.low, Math.max) - height(cloth.ring, Math.max), low: height(cloth.low, Math.min), shorts: [], stretch: 0, squeeze: 9 };
+    const hips = d.model.bone('hips'), line = Math.max(...cloth.ring.map((p) => p.clone().sub(d.model.rest.get('hips')!).applyMatrix4(hips.matrixWorld).y));
+    const out: Seen = { through: [], top: height(cloth.low, Math.max) - line, low: height(cloth.low, Math.min), shorts: [], stretch: 0, squeeze: 9 };
     for (const [a, b, long] of cloth.edges) {
       const k = Math.hypot(pts[a * 3] - pts[b * 3], pts[a * 3 + 1] - pts[b * 3 + 1], pts[a * 3 + 2] - pts[b * 3 + 2]) / long;
       out.stretch = Math.max(out.stretch, k);
@@ -242,6 +244,8 @@ export class Watch {
       const eye = new THREE.Vector3(Math.sin(turn / 57.2958) * 5, 1, Math.cos(turn / 57.2958) * 5), index = shorts.geo.index!, [a, b, c] = CORNERS, n = new THREE.Vector3();
       let area = 0;
       for (let t = 0; t < index.count; t += 3) {
+        // Closed on top, where her body is.
+        if (shorts.geo.attributes.position.getY(index.getX(t)) > this.waist - 0.02) continue;
         CORNERS.forEach((x, k) => x.fromArray(shorts.pts, index.getX(t + k) * 3));
         FLAT.set(a, b, c).getMidpoint(v);
         if (FLAT.getNormal(n).dot(from.subVectors(eye, v)) <= 0) continue;

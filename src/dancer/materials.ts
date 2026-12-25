@@ -244,22 +244,23 @@ const isDye = (x: unknown): x is Dye => typeof x === 'object' && x !== null && '
  *  Faces turned further away than `from` (0 edge-on, 1 fully) are no contour but the inner side of cloth or flying hair, and get
  *  the colour `inside`, or a dye's shadow. Hair brings its own ink. The rounder and thinner a shape, the further round its contour reaches.
  *  `cloth`: drawn in the darker ink of the clothes.
- *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well. */
-export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside)) => new THREE.ShaderMaterial({
+ *  `hair`: where a strand swings out, neighbouring normals drift apart, so there the surface itself decides as well.
+ *  `skirt`: cloth whose colour says so (LINED in build.py) has an inner side of its own. Pulled askew, the contour would come out in front of it. */
+export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from: number, hair = false, cloth = isDye(inside), skirt = false) => new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 } },
+  uniforms: { ...look, ...(cloth && { uInk: { value: CLOTH_INK } }), ...(!cloth && (isHair(inside) || isDye(inside)) && { uInk: inside.uInk }), uInside: isHair(inside) ? inside.uUnder : isDye(inside) ? inside.uDark : { value: new THREE.Color(inside) }, uFrom: { value: from }, uHair: { value: hair ? 1 : 0 }, uSkirt: { value: skirt ? 1 : 0 } },
   vertexShader: /* glsl */ `
     ${SKIN}
     attribute vec4 color;
     uniform float uWidth;
-    uniform float uHair;
+    uniform float uHair, uSkirt;
+    varying float vLined;
     varying float vAway;
     varying float vSwung;
     varying vec3 vP;
     void main() {
       vec3 at, n;
       place(at, n, vSwung);
-      vSwung *= uHair;
       vec4 w = modelMatrix * vec4(at, 1.0);
       vec3 N = normalize(mat3(modelMatrix) * n);
       float facing = dot(N, normalize(cameraPosition - w.xyz));
@@ -267,6 +268,10 @@ export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from:
       // Only the rim: what faces the camera would show as stray ink.
       float rim = 1.0 - smoothstep(0.3, 0.65, facing);
       w.xyz += N * uWidth * color.a * rim;
+      vLined = uSkirt * step(0.002, color.g) * step(color.g, 0.01);
+      // Bones that turned different ways shorten the normal between them.
+      w.xyz += normalize(w.xyz - cameraPosition) * 0.01 * vLined * max(vSwung, smoothstep(0.02, 0.15, 1.0 - length(n)));
+      vSwung *= uHair;
       vP = w.xyz;
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
@@ -275,9 +280,11 @@ export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from:
     uniform float uFrom;
     varying float vAway;
     varying float vSwung;
+    varying float vLined;
     varying vec3 vP;
     void main() {
       float flatness = abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), normalize(cameraPosition - vP)));
+      if (vLined > 0.99 && flatness > 0.3) discard;
       float away = max(vAway, flatness * vSwung);
       gl_FragColor = vec4(mix(uInk, uInside * uKey, smoothstep(uFrom - 0.03, uFrom + 0.03, away)), 1.0);
       #include <colorspace_fragment>

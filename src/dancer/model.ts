@@ -4,6 +4,7 @@ import url from './dancer.glb?url';
 import { Face } from './face.ts';
 import { type Dye, faceMaterial, HAIR_TONES, type HairTone, look, newDye, newHairDye, outline, toon, type ToonOptions } from './materials.ts';
 import { type Print, printTexture } from './print.ts';
+import { SKIRTS } from './skirt.ts';
 import { defaultOutfit, type HairColour, hairOf, type Outfit, pieces, shown, SLOTS } from './wardrobe.ts';
 
 type Look = ToonOptions & { /** Has an outline, and this is its inner side (materials.ts). */ inside?: Parameters<typeof outline> };
@@ -138,7 +139,7 @@ export class DancerModel {
     const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt } };
     for (const slot of SLOTS) for (const { id, meshes } of pieces(slot)) {
       const dye = this.dyes.get(id);
-      if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown] };
+      if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
     }
     return looks;
   }

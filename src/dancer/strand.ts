@@ -9,16 +9,14 @@ export interface Rod { at: THREE.Vector3; to: THREE.Vector3; r: number; end: num
 export interface Guard { rod: Rod; way: THREE.Vector3; room: number[] }
 
 const start = new THREE.Vector3(), axis = new THREE.Vector3();
-/** From deeper than this a point doesn't come back: it is somewhere else. */
-const REACH = 0.14;
-/** How far a point has to move along `way` to be on its side of a rod. A point that has slipped through comes back. */
-export function depth(p: THREE.Vector3, { at, to, r, end, wasAt, wasTo }: Rod, way: THREE.Vector3, now = 1) {
+/** How far a point has to move along `way` to be on its side of a rod. Further than `reach` behind its middle it is left alone: it is somewhere else. */
+export function depth(p: THREE.Vector3, { at, to, r, end, wasAt, wasTo }: Rod, way: THREE.Vector3, now = 1, reach = 0.03) {
   start.lerpVectors(wasAt, at, now);
   axis.lerpVectors(wasTo, to, now).sub(start);
   const size = axis.lengthSq(), t = size ? Math.min(1, Math.max(0, axis.dot(step2.subVectors(p, start)) / size)) : 0;
   step2.subVectors(p, start).addScaledVector(axis, -t);
   const thick = r + (end - r) * t, along = step2.dot(way), beside = step2.lengthSq() - along * along;
-  return beside < thick * thick && along > -REACH ? Math.max(0, Math.sqrt(thick * thick - beside) - along) : 0;
+  return beside < thick * thick && along > -reach ? Math.max(0, Math.sqrt(thick * thick - beside) - along) : 0;
 }
 
 const RATE = 1 / 120;
@@ -37,8 +35,10 @@ export interface StrandOptions {
   drag: number;
   /** 1: hangs down however the head is tilted. 0: keeps its angle to the head. */
   hang: number;
-  /** How far a link may bend away from its drawn angle to the one before, in radians. Keeps hair from crumpling. */
+  /** How far a link may bend away from its drawn angle to the one before, in radians. Keeps hair from crumpling.
+   *  With `firm`, how far it may lead away from where it would come to rest, whatever the one before does. Keeps cloth from turning over. */
   bend: number;
+  firm?: true;
   /** Extra throw: the share of every change of speed at its root that it gets on top of its own inertia. */
   swing?: number;
   /** How much longer it gets when it is thrown, as a share of its length. */
@@ -95,7 +95,7 @@ export class Strand {
     this.move(root, dt, balls);
   }
 
-  /** The same when `goal` is known already, and `links` lead from each of its points to the next. */
+  /** The same when `goal` is known already. */
   move(root: THREE.Vector3, dt: number, balls: Ball[]) {
     const { pts, old, goal, links, lengths, pull, o, room } = this;
     const last = pts.length - 1;
@@ -147,10 +147,10 @@ export class Strand {
         step.subVectors(p, pts[i - 1]);
         const long = Math.min(lengths[i - 1] * (1 + slack), Math.max(lengths[i - 1] * (1 - slack / 3), step.length()));
         step.normalize();
-        if (i > 1) {
+        if (i > 1 && !o.firm) {
           q.setFromUnitVectors(was.copy(links[i - 2]).normalize(), now.subVectors(pts[i - 1], pts[i - 2]).normalize());
           due.copy(links[i - 1]).normalize().applyQuaternion(q);
-        } else due.subVectors(goal[1], goal[0]).normalize();
+        } else due.subVectors(goal[i], goal[i - 1]).normalize();
         const reach = (slack ? long : lengths[i - 1]) * this.short, angle = due.angleTo(step);
         if (angle > o.bend) {
           // Turned back without gaining speed: passed on from link to link, that would crack like a whip.
