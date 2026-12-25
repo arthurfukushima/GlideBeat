@@ -751,12 +751,12 @@ def under_arms(layer):
 def make_sundress():
     layer = Layer()
     for v, f, n, uv, line, inside in sundress.body():
-        layer.add(v, f, np.where(inside[:, None], SHADE, PLAIN), rig.trunk(v), n, uv * [1, -1] + [0, 1], line)
+        layer.add(v, f, np.where(inside[:, None], SHADE, PLAIN), rig.skirt(v), n, uv * [1, -1] + [0, 1], line)
     under_arms(layer)
     paint, more = sundress.draw()
     log('flowers added', more)
     for kind, v, f, n, uv, ink in sundress.ribbons(paint, body.upper):
-        layer.add(v, f, PLAIN, rig.trunk(v) if kind == 'waist' else rig.upper(v, .35), n, uv * [1, -1] + [0, 1], ink)
+        layer.add(v, f, PLAIN, {'waist': rig.trunk, 'skirt': rig.skirt}.get(kind, lambda p: rig.upper(p, .35))(v), n, uv * [1, -1] + [0, 1], ink)
         if kind == 'strap':
             v, f = mirrored(v, f)
             layer.add(v, f, PLAIN, rig.upper(v, .35), n * [-1, 1, 1], uv * [1, -1] + [0, 1], ink)
@@ -800,7 +800,7 @@ OWN_FILES = {'sundress': make_sundress, 'sandals': make_sandals}
 for name, make in OWN_FILES.items():
     if not ONLY or name in ONLY:
         layers, extras = make()
-        export(os.path.join(OUT, 'clothes', f'{name}.glb'), layers, [], extras)
+        export(os.path.join(OUT, 'clothes', f'{name}.glb'), layers, rig.OWN.get(name, []), extras)
 if ONLY:
     sys.exit()
 

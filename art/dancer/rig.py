@@ -1,6 +1,7 @@
 """Skeleton and skin weights. Weights are worked out from positions alone, so skin and the cloth over it move together."""
 import numpy as np
 import body as B
+import dress
 import hair as H
 import hairstyles
 from shapes import FLOOR, SIDE, pt, slices, smooth, tube
@@ -10,6 +11,8 @@ row_y = lambda r: FLOOR - r
 CHAINS = H.ROUND
 CHAIN_ROWS = [385, 435, 485, 535, 585]
 LOCK_ROWS = [335, 378, 412]
+# The skirt of a dress moves by itself from its waist on: twelve chains round it, a bone at each of these rows.
+SKIRT_TOP, SKIRT_ROWS, SKIRT_CHAINS = 674, [728, 790, 855, 922, 990], 12
 AHOGE_AT = [pt(343, 243, 1250), pt(336, 212, 1241), pt(350, 188, 1257)]
 
 
@@ -41,6 +44,11 @@ for style in hairstyles.STYLES:
     more = hairstyles.bones(style)
     OWN[style] = [*(OWN['long'] if style == 'halfup' else []), *more]
     BONES |= more
+# So does a dress. Its chains run along the inner side of the folds, so whatever they keep out stays out of all of the cloth.
+OWN['sundress'] = [f'skirt{i}_{k}' for i in range(SKIRT_CHAINS) for k in range(len(SKIRT_ROWS))]
+for i in range(SKIRT_CHAINS):
+    for k, p in enumerate(dress.inside(np.full(len(SKIRT_ROWS), 2 * np.pi * i / SKIRT_CHAINS), np.array(SKIRT_ROWS, float))):
+        BONES[f'skirt{i}_{k}'] = p
 NAMES = list(BONES)
 INDEX = {n: i for i, n in enumerate(NAMES)}
 
@@ -166,6 +174,22 @@ def lower(P, ankle=1.0):
         w[:, INDEX['foot' + s]] += k * (foot - toe)
         w[:, INDEX['toe' + s]] += k * toe
     return w
+
+
+def skirt(P):
+    """From the waist down the nearest two chains and rows, each by how close it is: that way the cloth can bend, spread and slide together evenly."""
+    w = blank(len(P))
+    r = FLOOR - P[:, 1]
+    u = np.degrees(dress.around(P)) / (360 / SKIRT_CHAINS) % SKIRT_CHAINS
+    i = u.astype(int) % SKIRT_CHAINS
+    k = u - np.floor(u)
+    on = np.interp(r, [SKIRT_TOP, *SKIRT_ROWS], np.arange(len(SKIRT_ROWS) + 1))
+    n = np.arange(len(P))
+    for j in range(len(SKIRT_ROWS)):
+        share = np.maximum(1 - np.abs(on - j - 1), 0)
+        w[n, [INDEX[f'skirt{x}_{j}'] for x in i]] = share * (1 - k)
+        w[n, [INDEX[f'skirt{(x + 1) % SKIRT_CHAINS}_{j}'] for x in i]] = share * k
+    return w + trunk(P) * np.maximum(1 - on, 0)[:, None]
 
 
 def tee(P, sleeve, body):

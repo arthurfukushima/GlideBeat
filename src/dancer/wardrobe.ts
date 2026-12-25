@@ -13,6 +13,8 @@ export interface Piece {
   file?: true;
   /** It has a skirt. Two of these never go together. */
   skirt?: true;
+  /** Long legs, which need more room under a skirt. */
+  trousers?: true;
   /** How far it stands off her back, in metres. Her hair rests on it. */
   thick?: number;
   /** The first one is the model sheet's. Pieces without colours look the way they were modelled. */
@@ -72,7 +74,7 @@ export const WARDROBE = {
   bottom: [
     { id: 'none', name: 'None', meshes: ['skin_bottom', 'shorts', 'lines_bottom'], colours: [] },
     {
-      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_lines'],
+      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_lines'], trousers: true,
       colours: [
         colour('dark-grey', 'Dark grey', '#6e6e6c', '#58575a', '#3b3835'),
         colour('black', 'Black', '#3f3e45'),

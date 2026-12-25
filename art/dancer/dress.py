@@ -64,6 +64,18 @@ def skirt(a, row, out=0.0):
     return B.ring(SKIRT, row, a, out + deep * (wave(a) - 1), 2.05)
 
 
+def inside(a, row):
+    """The skirt without its folds, as deep as they go."""
+    deep = pchip(row, [668, 700, 760, 870, 900, 960, 1010], [0, .3, .7, 1.3, 2.4, 6.6, 8.5])
+    return B.ring(SKIRT, row, a, -2 * deep, 2.05)
+
+
+def around(P):
+    """The angle in skirt() that belongs to a point, wherever it is between the folds."""
+    left, right, near, far = pchip(FLOOR - P[:, 1], [s[0] for s in SKIRT], [s[1:] for s in SKIRT]).T
+    return np.arctan2((P[:, 0] + MIDDLE - (left + right) / 2) / (right - left), (P[:, 2] - SIDE + (near + far) / 2) / (far - near))
+
+
 def angles(region, columns):
     """Where the columns of a grid are: evenly round the skirt, closer together on the top where its edge falls to the armhole."""
     if region == 'skirt':
@@ -520,7 +532,7 @@ def ribbons(paint, skin):
     for s in (1, -1):
         edges = lambda x: [np.array([on_skirt(MIDDLE + s * (c - MIDDLE), r, o) for c, r, o in e]) for e in x]
         a, b = edges(tail)
-        add('waist', ribbon(a, b, (2, 2.4, 2.2, 2), (0, 0, 1)), 92, 15, [[(0, 0), (.16, 0), (.4, .35), (.44, 1), (0, 1)]] if s > 0 else [[(0, 0), (.16, 0), (.42, .2), (.44, 1), (0, 1)]])
+        add('skirt', ribbon(a, b, (2, 2.4, 2.2, 2), (0, 0, 1)), 92, 15, [[(0, 0), (.16, 0), (.4, .35), (.44, 1), (0, 1)]] if s > 0 else [[(0, 0), (.16, 0), (.42, .2), (.44, 1), (0, 1)]])
         a, b = edges(loop)
         add('waist', ribbon(a, b, (5, 10, 12, 6), (0, 0, 1)), 54, 22, [[(0, .4), (.25, .62), (.6, .7), (.94, .74), (.93, .95), (.6, .98), (0, 1)], [(0, .1), (.3, .2), (.5, .42), (.3, .45), (0, .4)]],
             [([(0, .25), (.3, .3), (.62, .32)], .9), ([(.02, .42), (.25, .47), (.45, .5)], .8)], [([(0, .5), (.3, .64), (.6, .71), (.94, .75)], 1.5)])

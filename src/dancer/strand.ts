@@ -3,10 +3,30 @@ import * as THREE from 'three';
 /** Something hair can't pass through. With `push` it always moves the hair that way instead of the shortest way out. */
 export interface Ball { at: THREE.Vector3; r: number; push?: THREE.Vector3 }
 
+/** A leg or an arm in the way of cloth: a line with a thickness at each end. It knows where it was in the last frame, so nothing slips through it. */
+export interface Rod { at: THREE.Vector3; to: THREE.Vector3; r: number; end: number; wasAt: THREE.Vector3; wasTo: THREE.Vector3 }
+/** What a rod is to one strand: the side of it on which the strand belongs, and how deep in it each point was modelled. */
+export interface Guard { rod: Rod; way: THREE.Vector3; room: number[] }
+
+const start = new THREE.Vector3(), axis = new THREE.Vector3();
+/** From deeper than this a point doesn't come back: it is somewhere else. */
+const REACH = 0.14;
+/** How far a point has to move along `way` to be on its side of a rod. A point that has slipped through comes back. */
+export function depth(p: THREE.Vector3, { at, to, r, end, wasAt, wasTo }: Rod, way: THREE.Vector3, now = 1) {
+  start.lerpVectors(wasAt, at, now);
+  axis.lerpVectors(wasTo, to, now).sub(start);
+  const size = axis.lengthSq(), t = size ? Math.min(1, Math.max(0, axis.dot(step2.subVectors(p, start)) / size)) : 0;
+  step2.subVectors(p, start).addScaledVector(axis, -t);
+  const thick = r + (end - r) * t, along = step2.dot(way), beside = step2.lengthSq() - along * along;
+  return beside < thick * thick && along > -REACH ? Math.max(0, Math.sqrt(thick * thick - beside) - along) : 0;
+}
+
 const RATE = 1 / 120;
+/** Neighbours in a ring of twelve and their weights: they leave a push to one side and an even opening as they are, and take out what is uneven. */
+const RING = [[-2, -0.0804], [-1, 0.3], [0, 0.5608], [1, 0.3], [2, -0.0804]];
 /** Faster changes of speed than this, in metres per second, come from a jump of the clock and don't throw anything. */
 const HARDEST = 4;
-const step = new THREE.Vector3(), kick = new THREE.Vector3();
+const step = new THREE.Vector3(), step2 = new THREE.Vector3(), kick = new THREE.Vector3();
 const q = new THREE.Quaternion();
 const was = new THREE.Vector3(), now = new THREE.Vector3(), due = new THREE.Vector3();
 
@@ -23,17 +43,24 @@ export interface StrandOptions {
   swing?: number;
   /** How much longer it gets when it is thrown, as a share of its length. */
   stretch?: number;
+  /** Lowest place above the floor, if that isn't 3 cm. */
+  floor?: number;
 }
 
-/** A springy strand of hair, simulated in world space. At rest it has exactly the shape it was modelled in. */
+/** A springy strand of hair or cloth, simulated in world space. At rest it has exactly the shape it was modelled in. */
 export class Strand {
   readonly pts: THREE.Vector3[];
-  private readonly old: THREE.Vector3[];
+  /** Where they were a step before, which is their speed. */
+  readonly old: THREE.Vector3[];
   /** Where each point would come to rest. */
   readonly goal: THREE.Vector3[];
   /** Links from each point to the next, as modelled. */
   readonly links: THREE.Vector3[];
-  private readonly lengths: number[];
+  readonly lengths: number[];
+  /** 1, or less while it has slid together. */
+  short = 1;
+  /** Legs and arms, for cloth. */
+  guards: Guard[] = [];
   private readonly pull: number[];
   private readonly o: StrandOptions;
   private readonly speed = new THREE.Vector3();
@@ -58,21 +85,27 @@ export class Strand {
   /** `head` is the orientation of what it grows on, `heading` only the direction that faces.
    *  `carry`: where something else would take its points, and how much of that the tip follows. */
   update(root: THREE.Vector3, head: THREE.Quaternion, heading: THREE.Quaternion, dt: number, balls: Ball[], carry?: { to: THREE.Vector3[]; share: number }) {
-    const { pts, old, goal, links, lengths, pull, o, room } = this;
-    const last = pts.length - 1;
+    const { goal } = this, last = goal.length - 1;
     goal[0].copy(root);
     for (let i = 1; i <= last; i++) {
-      q.copy(head).slerp(heading, o.hang * Math.min(1, i * 0.6));
-      goal[i].copy(links[i - 1]).applyQuaternion(q).add(goal[i - 1]);
+      q.copy(head).slerp(heading, this.o.hang * Math.min(1, i * 0.6));
+      goal[i].copy(this.links[i - 1]).applyQuaternion(q).add(goal[i - 1]);
     }
     if (carry) for (let i = 1; i <= last; i++) goal[i].lerp(carry.to[i], (carry.share * i) / last);
+    this.move(root, dt, balls);
+  }
+
+  /** The same when `goal` is known already, and `links` lead from each of its points to the next. */
+  move(root: THREE.Vector3, dt: number, balls: Ball[]) {
+    const { pts, old, goal, links, lengths, pull, o, room } = this;
+    const last = pts.length - 1;
     if (!this.started || pts[0].distanceTo(root) > 0.9) {
       this.started = true;
       this.speed.set(0, 0, 0);
       pts.forEach((p, i) => { p.copy(goal[i]); old[i].copy(p); });
       return;
     }
-    const time = Math.min(dt, 1 / 30);
+    const floor = o.floor ?? 0.03, time = Math.min(dt, 1 / 30);
     const n = Math.max(1, Math.round(time / RATE));
     const h = time / n;
     const keep = Math.exp(-o.drag * h);
@@ -106,7 +139,11 @@ export class Strand {
             p.addScaledVector(push, Math.sqrt(b * b + r * r - d * d) - b);
           } else p.addScaledVector(step, (r - d) / (d || 1e-4));
         }
-        if (p.y < 0.03) p.y = 0.03;
+        for (const { rod, way, room } of this.guards) {
+          const deep = depth(p, rod, way, s / n) - room[i];
+          if (deep > 0) p.addScaledVector(way, deep);
+        }
+        if (p.y < floor) p.y = floor;
         step.subVectors(p, pts[i - 1]);
         const long = Math.min(lengths[i - 1] * (1 + slack), Math.max(lengths[i - 1] * (1 - slack / 3), step.length()));
         step.normalize();
@@ -114,7 +151,7 @@ export class Strand {
           q.setFromUnitVectors(was.copy(links[i - 2]).normalize(), now.subVectors(pts[i - 1], pts[i - 2]).normalize());
           due.copy(links[i - 1]).normalize().applyQuaternion(q);
         } else due.subVectors(goal[1], goal[0]).normalize();
-        const reach = slack ? long : lengths[i - 1], angle = due.angleTo(step);
+        const reach = (slack ? long : lengths[i - 1]) * this.short, angle = due.angleTo(step);
         if (angle > o.bend) {
           // Turned back without gaining speed: passed on from link to link, that would crack like a whip.
           old[i].addScaledVector(step, -reach);
@@ -126,17 +163,18 @@ export class Strand {
     }
   }
 
-  /** Neighbours drag each other along: evens out how far each is from its place, and how fast it moves. */
-  static link(row: Strand[], rate: number, dt: number) {
+  /** Neighbours drag each other along: evens out how far each is from its place, and how fast it moves.
+   *  `closed`: the last is next to the first, as round a skirt. That one takes two on each side into account and doesn't hold back what sways or opens as a whole. */
+  static link(row: Strand[], rate: number, dt: number, closed = false) {
     const k = 1 - Math.exp(-rate * Math.min(dt, 1 / 30));
     const off = row.map(({ pts, goal }) => pts.map((p, i) => p.clone().sub(goal[i])));
     const move = row.map(({ pts, old }) => pts.map((p, i) => p.clone().sub(old[i])));
     row.forEach((s, j) => {
-      const near = [j - 1, j, j + 1].filter((x) => x >= 0 && x < row.length);
+      const near = closed ? RING.map(([x, w]) => [(j + x + row.length) % row.length, w]) : [j - 1, j, j + 1].filter((x) => x >= 0 && x < row.length).map((x, _, all) => [x, 1 / all.length]);
       for (let i = 1; i < s.pts.length; i++) {
         const even = (list: THREE.Vector3[][], out: THREE.Vector3) => {
           out.set(0, 0, 0);
-          for (const x of near) out.addScaledVector(list[x][i], 1 / near.length);
+          for (const [x, w] of near) out.addScaledVector(list[x][i], w);
           return out.sub(list[j][i]).multiplyScalar(k);
         };
         s.pts[i].add(even(off, step));

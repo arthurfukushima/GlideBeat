@@ -58,21 +58,24 @@ export async function loadClothes(outfit: Outfit): Promise<Clothes> {
 function load(from: string): Promise<DancerFile> {
   const known = files.get(from);
   if (known) return known;
-  const file = new GLTFLoader().loadAsync(from).then(({ scene }) => {
-    const out: DancerFile = { meshes: new Map(), bones: new Map(), print: scene.userData.print };
-    scene.updateMatrixWorld(true);
-    let skeleton: THREE.Skeleton | null = null;
-    scene.traverse((o) => {
-      if (!(o instanceof THREE.SkinnedMesh)) return;
-      skeleton = o.skeleton;
-      out.meshes.set(o.name, o.geometry);
-    });
-    for (const b of skeleton!.bones) out.bones.set(b.name, b.getWorldPosition(new THREE.Vector3()));
-    return out;
-  });
+  const file = new GLTFLoader().loadAsync(from).then(unpack);
   files.set(from, file);
   file.catch(() => files.delete(from));
   return file;
+}
+
+/** The meshes and bones of a file that has been read. */
+export function unpack({ scene }: { scene: THREE.Group }): DancerFile {
+  const out: DancerFile = { meshes: new Map(), bones: new Map(), print: scene.userData.print };
+  scene.updateMatrixWorld(true);
+  let skeleton: THREE.Skeleton | null = null;
+  scene.traverse((o) => {
+    if (!(o instanceof THREE.SkinnedMesh)) return;
+    skeleton = o.skeleton;
+    out.meshes.set(o.name, o.geometry);
+  });
+  for (const b of skeleton!.bones) out.bones.set(b.name, b.getWorldPosition(new THREE.Vector3()));
+  return out;
 }
 
 const outlines = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();

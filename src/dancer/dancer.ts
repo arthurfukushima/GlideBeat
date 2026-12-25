@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Judge } from '../game/scoring.ts';
+import { Cloth } from './cloth.ts';
 import type { Mood } from './face.ts';
 import { ALWAYS, type Chain, chainOf, HAIR_MOVES } from './hair.ts';
 import { look } from './materials.ts';
@@ -7,6 +8,7 @@ import { type Clothes, type DancerFile, DancerModel } from './model.ts';
 import { type Hairstyle, type Outfit, shown } from './wardrobe.ts';
 import { MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
+import { SKIRTS } from './skirt.ts';
 import { type Ball, Strand } from './strand.ts';
 
 const DEG = Math.PI / 180;
@@ -177,6 +179,9 @@ export class Dancer {
   private readonly shadows: THREE.Mesh[] = [];
   /** Thickness of what she wears on her back. */
   private padding = 0;
+  /** The skirt she wears, and whether there are trousers under it. */
+  private cloth?: Cloth;
+  private trousers = false;
 
   /** `hair` is the file of `style`. */
   constructor(file: DancerFile, hair: DancerFile, style: Hairstyle) {
@@ -265,7 +270,10 @@ export class Dancer {
   /** `clothes`: files of pieces that are new to her (model.ts). */
   wear(outfit: Outfit, clothes?: Clothes) {
     this.model.wear(outfit, clothes);
-    this.padding = Math.max(...shown(outfit).map(({ piece }) => piece.thick ?? 0));
+    const now = shown(outfit).map(({ piece }) => piece), skirt = now.map(({ id }) => SKIRTS[id]).find(Boolean);
+    this.padding = Math.max(...now.map(({ thick }) => thick ?? 0));
+    this.trousers = now.some(({ trousers }) => trousers);
+    if (skirt !== this.cloth?.skirt) this.cloth = skirt && new Cloth(skirt, this.model);
   }
 
   get shadowMeshes() {
@@ -517,6 +525,7 @@ export class Dancer {
     group.updateMatrixWorld(true);
     this.heart.copy(chestC).applyMatrix4(group.matrixWorld);
     this.swingHair(dt, skull, headC, pivot, qc);
+    this.cloth?.update(dt, this.trousers, group.matrixWorld);
 
     // Face.
     const blinking = t % 3.7 < 0.11 || (t + 1.3) % 5.9 < 0.1;
