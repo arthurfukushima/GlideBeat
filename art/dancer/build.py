@@ -739,7 +739,7 @@ def make_sundress():
     dark = Layer()
     for v, f in sundress.shadow():
         n = slope(lambda q: body.leg(np.c_[-np.abs(q[:, 0]), q[:, 1:]]), v)
-        dark.add(v + n * .3, f, rgb(COLOURS['skin']) * rgb('#e5cec9'), rig.lower(v), n)
+        dark.add(v + n * 1.1, f, rgb(COLOURS['skin']) * rgb('#e5cec9'), rig.lower(v), n)
     return {'sundress': layer, 'sundress_shade': dark}, {'print': paint.done()}
 
 

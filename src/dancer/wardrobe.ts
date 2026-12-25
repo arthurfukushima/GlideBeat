@@ -54,7 +54,7 @@ export const WARDROBE = {
     {
       id: 'sundress', name: 'Sundress', meshes: ['sundress', 'sundress_shade', 'skin_top', 'lines_shoulders'], file: true, skirt: true, thick: 0.007,
       colours: [
-        flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#debe93', '#8f6c49')),
+        flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#e0c298', '#8f6c49')),
         flowers('#b7cbe4', colour('white', 'White', '#fbf8f0')),
         flowers('#8dbde3', colour('sky', 'Sky blue', '#c5e2f4')),
         flowers('#8ccbab', colour('mint', 'Mint', '#cdeedc')),

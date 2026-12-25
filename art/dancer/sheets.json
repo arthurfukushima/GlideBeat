@@ -1,5 +1,5 @@
 {
-  "about": "Where the drawings are on each sheet. A drawing point is at: column = at[0] + (x - middle) * scale, row = at[1] + (row - 439) * scale, in pixels of the sheet at the given width. x and row are the units of sheet.jpg; its middles are front 350, side 1290, back 1731, and 439 is her chin. Found with scripts/dancer/fit.ts.",
+  "about": "Where the drawings are on each sheet. A drawing point is at: column = at[0] + (x - middle) * scale, row = at[1] + (row - 439) * scale, in pixels of the sheet at the given width. x and row are the units of sheet.jpg; its middles are front 350, side 1290, back 1731, and 439 is her chin. guides: how thick a sheet's pale guide lines are at most, if more than 4. Found with scripts/dancer/fit.ts.",
   "sheet": {
     "file": "sheet.jpg", "width": 2576, "scale": 1,
     "box": { "front": [60, 640], "side": [1120, 1490], "back": [1455, 2015] },
@@ -11,9 +11,9 @@
     "drawings": { "clothes": { "page": "wear=tee,pants,sneakers", "rows": [160, 1345], "front": [350, 439], "side": [1290, 439], "back": [1731, 439] } }
   },
   "dress": {
-    "file": "sheet-dress.jpg", "width": 2576, "scale": 1,
+    "file": "sheet-dress.jpg", "width": 2576, "scale": 1, "guides": 5,
     "box": { "front": [60, 640], "side": [1120, 1490], "back": [1455, 2015] },
-    "drawings": { "sundress": { "page": "wear=sundress,none,sandals", "rows": [160, 1345], "front": [350.5, 439.5], "side": [1290, 439], "back": [1731, 440.5] } }
+    "drawings": { "sundress": { "page": "wear=sundress,none,sandals", "rows": [160, 1352], "front": [350.5, 439.5], "side": [1290, 439], "back": [1731, 440.5] } }
   },
   "hair": {
     "file": "sheet-hair.jpg", "width": 1728, "scale": 1.103, "greyBelow": 440,

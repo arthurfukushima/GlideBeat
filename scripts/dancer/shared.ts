@@ -14,7 +14,7 @@ export const VIEWS: View[] = ['front', 'side', 'back'];
 export const MIDDLE: Record<View, number> = { front: 350, side: 1290, back: 1731 };
 export const CHIN = 439;
 type Drawing = { page: string; rows: number[] } & Record<View, number[]>;
-export interface Sheet { file: string; width: number; scale: number; greyBelow?: number; box: Record<View, number[]>; drawings: Record<string, Drawing> }
+export interface Sheet { file: string; width: number; scale: number; greyBelow?: number; guides?: number; box: Record<View, number[]>; drawings: Record<string, Drawing> }
 export const SHEETS = sheets as unknown as Record<string, Sheet>;
 export const sheetPath = (s: Sheet) => `${ROOT}art/dancer/${s.file}`;
 
