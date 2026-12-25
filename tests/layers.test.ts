@@ -47,3 +47,16 @@ describe('the pouches', () => {
     expect(Math.max(...pants.map((p, i) => p.distanceTo(shorts[i])))).toBeGreaterThan(0.005);
   });
 });
+
+describe('clothes on top of each other', () => {
+  // Two places are known and look right: the skin of a raised arm over the armhole, and a thigh in front of a pouch. scripts/dancer/through.ts looks at all poses.
+  const known = /^skin_top > top$|^cloth[LR] > pouch$/;
+  it.each(['sports', 'tee', 'none'])('stay in their order with the shorts and top "%s"', async (top) => {
+    const { d, outfit } = await dressed({ top, bottom: 'shorts' }), layers = new Layers(d, outfit);
+    for (const pose of ['neutral', 'squat', 'lunge', 'elbowR', 'slump', 'bodyWaveB', 'floorSlap']) {
+      hold(d, pose);
+      const wrong = layers.look().filter(({ part, over, seen, depth }) => seen && depth > 0.006 && !known.test(`${part} > ${over}`));
+      expect(wrong.map(({ part, over, depth }) => `${part} > ${over} ${(depth * 1000).toFixed(1)} mm`), pose).toEqual([]);
+    }
+  });
+});

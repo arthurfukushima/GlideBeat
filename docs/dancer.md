@@ -7,6 +7,7 @@ Everything learned while building the dancer, her clothes and five hairstyles, s
 | A colour for clothes or hair | [New colour](#new-colour) | No |
 | A piece of clothing | [New piece of clothing](#new-piece-of-clothing) | Yes |
 | A dress or a skirt | [New dress or skirt](#new-dress-or-skirt) | Yes |
+| Clothes that change what another piece shows, or lie on top of it | [Clothes that affect each other](#clothes-that-affect-each-other) | Yes |
 | A hairstyle | [New hairstyle](#new-hairstyle) | Yes |
 | Something from a new drawing | [New model sheet](#new-model-sheet) first | Yes |
 | Different hair movement | [Physics](#physics) | No |
@@ -37,6 +38,8 @@ src/dancer/skirt.ts       how each skirt moves
 | `art/dancer/clothes.py` | T-shirt, pants, sneakers |
 | `art/dancer/dress.py`, `flowers.json` | Sundress, and the flowers printed on it |
 | `art/dancer/sandals.py` | Sandals and the foot in them |
+| `art/dancer/sports.py` | Sports top, the skin of her waist, and the upper edge of what she wears below a short top |
+| `art/dancer/shorts.py` | Shorts with belt, pouches and suspenders, and the end of the T-shirt when it is tucked in |
 | `art/dancer/ink.py` | Lines, folds and shadows drawn on the surface |
 | `art/dancer/rig.py` | Bones, and which bone moves which point |
 | `art/dancer/shapes.py` | Geometry helpers |
@@ -47,6 +50,7 @@ src/dancer/skirt.ts       how each skirt moves
 | `src/dancer/strand.ts`, `dancer.ts` | Hair simulation, and what hair bumps into |
 | `src/dancer/cloth.ts` | Skirt simulation: a closed ring of the same strands, and what it bumps into |
 | `src/dancer/print.ts` | Paints flowers, folds and lines of a printed piece into one picture |
+| `src/dancer/pouches.ts` | Tilts the pouches away from a raised thigh, and keeps hands off them |
 | `src/app.ts` | Style screen: downloads pieces and puts them on |
 | `scripts/dancer/` | Tools to measure and check, see [Checking](#checking) |
 
@@ -110,6 +114,14 @@ The more a new sheet looks like `sheet-hair.jpg` or `sheet-clothes.jpg`, the les
 - Sundress, hem and seam: every view draws them hanging lower in the middle, as if seen from above. They are modelled level, between the drawn middle and the drawn corners. While she dances the camera looks down at her, and they curve as on the sheet.
 - Sandals: the front view also looks down at them, so the ankle strap and the crossing sit about 10 units higher in it than in the side view. They are modelled after the side view. `?turnaround&at=0,0,1290,8&up=12.5` shows them as the front view does.
 - Sundress, folds: side and back view disagree about which side of the fold behind her arm is dark. No drawing shows her right side; the fold there (-86° in `dress.py`) is a guess.
+- Athletic, suspenders: from the front they are drawn at their full width, and from the side too, which no flat strap can do. Their width also changes from view to view (13 to 17). They follow the side and the 3/4 view, moved a little inwards, so from the front they look narrower than drawn.
+- Athletic, front clips: the side view has them 15 units further back than the front view allows on her body. They follow the front view.
+- Athletic, neckline: the side view shows some of the black layer in front. By the front view it lies behind the white cloth there, and it is modelled that way.
+- Athletic, upper edge of the shorts: row 727 in front, about 713 at the sides, 702 behind. That is one slanted line, and it is modelled so. The turned-up legs, though, are curved in the front and back view and level in the side view. They are modelled nearly level.
+- Athletic, side view: her far leg is further forward than she stands. The near one was followed.
+- Athletic, her body: the waist is drawn narrower and the knees lower than hers. She was left as she is, and the clothes follow her.
+- Athletic, shadow under the bust: at the sides it is higher in the front view than in the side view. It follows the side view.
+- Athletic, back: long hair hides the top's back and where the suspenders cross. Both were invented: a plain tank-top back, and a crossing between the shoulder blades. Flap and stud of the pouches are only in the 3/4 view.
 
 ## New colour
 
@@ -175,12 +187,14 @@ Add the piece's name to `CLOTHES`, then `mark(piece, 'lines', view, points, widt
 Skin under clothes is a mesh of its own (`skin_top`, `skin_bottom`, `skin_shoes`) that is switched off with the piece, so it can't poke through.
 - These are cut to fit the first clothes: T-shirt, long pants, sneakers.
 - A piece that **covers at least as much** can use them as they are.
-- A piece that **shows more skin** (tank top, shorts, sandals) needs a further cut: split the mesh in `split(...)` and list the part that stays visible in the `meshes` of that piece and of `none`. In `split`, each triangle goes to the first part whose test it passes, so list the smaller part first. The new mesh also goes into `NAMES`, `BARE` and `MARKS` in `build.py`, and into `LOOKS` in `model.ts`.
+- A piece that **shows more skin** (camisole, shorts, sandals) needs a further cut: split the mesh in `split(...)` and list the part that stays visible in the `meshes` of that piece and of `none`. In `split`, each triangle goes to the first part whose test it passes, so list the smaller part first. The new mesh also goes into `NAMES`, `BARE` and `MARKS` in `build.py`, and into `LOOKS` in `model.ts`.
+- Skin that only one piece shows belongs in the file of that piece, such as her waist under the sports top (`waist_skin`) or her thighs in the shorts. Let it reach under the cloth and under the skin she already has, give it the same normals and weights there, and nobody sees where one ends.
+- What a piece shows can depend on the others she wears: see [Clothes that affect each other](#clothes-that-affect-each-other).
 
 ### 6. Add it to the game
 
-1. `src/dancer/wardrobe.ts`: a piece with `id`, `name`, `meshes`, `colours`, and for tops `thick`, how far it stands off her back in metres. Her hair rests on it. `front` is how much further than the T-shirt it stands off her chest, for a braid that lies there.
-2. `src/dancer/model.ts`: its meshes in `DYED`. `edge` decides how much of it lies in shadow: 0.54 for the light shirt, 0.46 for the pants, 0.4 for the sneakers. Fixed colours, such as soles, go in `LOOKS`.
+1. `src/dancer/wardrobe.ts`: a piece with `id`, `name`, `meshes`, `colours`, and `thick`, how far it stands off her back in metres. Her hair rests on it, and what several pieces have adds up. `front` is how much further than the T-shirt it stands off her chest, for a braid that lies there.
+2. `src/dancer/model.ts`: its meshes in `DYED`. `edge` decides how much of it lies in shadow: 0.54 for the light shirt, 0.46 for the pants, 0.4 for the sneakers. A mesh in the piece's second tone (`accent` in its colours) says `accent: 'own'`. Fixed colours, such as soles and metal, go in `LOOKS`.
 3. `npm test` checks that every mesh exists and that she stays small enough.
 
 The style screen, saved games, dev pages and tests pick it up from there. A new slot needs a list in `WARDROBE`, an entry in `STYLE_TABS` in `src/ui/screens.ts` and a value in `defaultOutfit`. Six tabs fit a phone 360 pixels wide.
@@ -204,6 +218,60 @@ The game does the rest (`pickClothes` in `app.ts`):
 - **Wide or loose clothes** other than a skirt, such as wide sleeves.
 - **A skirt without a dress.** The rules for it exist and are tested: two pieces with `skirt: true` never go together. It needs its chains in `rig.py` and an entry in `skirt.ts`.
 - **Hats and hair clips.** They would need a new slot, and a place on each hairstyle.
+
+## Clothes that affect each other
+
+The sports top and the shorts are the examples. Read [New piece of clothing](#new-piece-of-clothing) first.
+
+### 1. The rules (`wardrobe.ts`)
+
+They are data, not code. A piece says what it is (`is`), and every piece says what changes about it next to such a one (`next`): which of its meshes go (`hide`) and which come instead (`show`).
+
+| `is` | Means | Pieces that react to it |
+|---|---|---|
+| `short` | Leaves her waist bare | Pants and her cream shorts show a proper upper edge instead of one that hides inside a top |
+| `tucks` | Takes the end of a top in | The T-shirt swaps its lower part, the camisole leaves it out |
+| `loose` | A wide top | The suspenders lie on it in another shape |
+
+- `visible(outfit)` works out the meshes from this. The game, the dev pages, the tests and the measuring tools all use it. Never decide anywhere else what shows.
+- A mesh in `show` may be in the other piece's file, because it is only needed with that one: the tucked end of the T-shirt is in `shorts.glb`, the upper edge of the pants in `sports.glb`.
+- Two pieces that can't be worn together are kept apart by `goWith`. Nothing with pouches goes under a skirt.
+- To divide a mesh without changing how it looks, use `apart` in `build.py`. It only moves triangles into another mesh.
+
+### 2. A short top (`sports.py`)
+
+- Every other bottom needs an upper edge for it: `sports.band` makes one that lies on her skin, and `is: ['short']` shows it. Under a longer top these edges would come through.
+- Around the hem and the waistband everything has the weights of her trunk, so nothing slides against anything else when she bends.
+- A second layer, such as the black one, is the same shape a little further in (`shift`) with wider cuts, and only exists where it can be seen (`rim`).
+- Behind the armpit her skin has a sharp divide between arm and chest, or a hole opens there. Cloth over it needs a softer one (`vest` in `build.py`), or the armhole gets corners when she lifts her arms.
+
+### 3. Things that lie on clothes (`shorts.py`)
+
+- Straps are a `strip` between two edges on the surface below them. They take their weights from that surface (`like`), so they need a shape of their own for each surface that is much different. The camisole and the sports top share one.
+- Buckles, clips, rings and the belt's buckle are stiff: all their points have the weights of one place (`stiff` in `build.py`). Choose a place that moves like the middle of the part. A buckle next to a sleeve or an armpit gets pulled into the fold there: the upper ones on the T-shirt sit 25 units higher than on the sheet, the only height that stays clear of it.
+- What hangs below a belt follows the cloth it lies on, not the belt: the rings vanished in the shorts with every bent leg until they did.
+- On the T-shirt the straps lie up to 9 units further in than on the sheet (`beside_sleeves`), or its sleeves fold over them when her arms come forward.
+- Under a belt cloth keeps to her hips (`belted` in `rig.py`), and between the legs in front partly (`held`), or a squat pushes it up over the belt.
+- A strap that ends at a clip goes a little way into it.
+
+### 4. Pouches (`pouches.ts`)
+
+- Each hangs on a bone of its own (`pouchL`, `pouchR`, in the shorts' file) at its upper edge. A raised thigh tilts it outwards, by at most 0.85 radians. Beyond that it goes into the thigh: a pouch that stands out like a tray looks worse.
+- Hands and forearms that come near are moved outwards, for as long as she wears a piece with `pouches: true`. `POUCH` is the box they keep off, `ARM` how thick an arm is. `tests/layers.test.ts` checks that the box is where the modelled pouch is.
+
+### 5. Check it
+
+`through.ts --dress none` finds what comes through between skin, tops, bottoms, belt and suspenders, and arms in the pouches:
+
+```
+node scripts/dancer/through.ts --dress none --top sports,tee,none --bottom shorts --part poses
+node scripts/dancer/through.ts --dress none --top sports --bottom none,pants --fps 20 --where
+```
+
+- It compares each layer with those over it (`LAYERS` in `live.ts`). A new kind of piece has to be added there.
+- `unseen` means that something else is in front from every side.
+- `suspenders up to … further off than at rest` is how far straps lift off what they lie on.
+- Before you trust a new pair, move one of the two by hand (`position` of its geometry) and see whether the tool finds it.
 
 ## New dress or skirt
 
@@ -402,17 +470,17 @@ What counts as good enough: nothing in held poses, in moves at most 5 mm for a t
 ## Limits
 
 `tests/dancer.test.ts` enforces them:
-- **60,000 triangles** for the heaviest mix. It is at 59,757 now.
+- **61,000 triangles** for the heaviest mix. It is at 60,809 now: half-up, T-shirt, shorts, sneakers. Gloves will need more, but it should stay below 65,000.
 - **2 MB** for `dancer.glb` and one hairstyle, which everyone downloads. It is at about 1.8 MB.
-- **0.35 MB** for a piece with its own file. The sundress has 0.34, the sandals 0.20.
+- **0.35 MB** for a piece with its own file. The sundress has 0.34, the shorts 0.35 (3 kB below the limit), the sandals 0.20, the sports top 0.19.
 
 So a new piece is free as long as it stays below the heaviest one in its slot:
 
 | Slot | Triangles, with lines |
 |---|---|
 | Hairstyle | 18,200 |
-| Top, or a dress with its bows, its lines and the skin it leaves bare | 9,500 (the sundress has 9,342) |
-| Bottom | 8,100 |
+| Top, or a dress with its bows, its lines and the skin it leaves bare | 9,500 (the sundress has 9,342, the T-shirt 8,700, the sports top 8,000) |
+| Bottom, with everything on it and the skin it leaves bare | 10,500 (the shorts have 10,377, the pants 8,100) |
 | Shoes | 8,100 |
 
 A dress costs 0.8 to 1.3 ms more than a T-shirt in each picture on a desktop computer, nearly all of it computing the skirt. To compare times, let both outfits take turns in one page: the graphics card changes its speed by itself, and in two separate runs the same difference once came out as 3.4 ms.
@@ -425,10 +493,10 @@ Every tool starts its own server and browser (Microsoft Edge, or `BROWSER_CHANNE
 
 | Tool in `scripts/dancer/` | Answers |
 |---|---|
-| `compare.ts <folder> hair [bob] [--widths]` | How well does the outline match the sheet? Also writes sheet, model and difference next to each other |
+| `compare.ts <folder> hair [bob] [--widths]` | How well does the outline match the sheet? Also writes sheet, model and difference next to each other. `--skip "front 0,1150,700,1400"` leaves out what isn't modelled yet |
 | `shots.ts out.png "<page>"` or `--close 4 "hair=bob\|90"` | What does it look like, whole or close up? |
 | `swing.ts` | How does the hair move, or a skirt? |
-| `through.ts` | Does anything come through the skirt, does it touch the floor or show her shorts? |
+| `through.ts` | Does anything come through the skirt, does it touch the floor or show her shorts? With `--dress none`: do other clothes come through each other? |
 | `same.ts <commit> <folder> "turnaround"` | Did I change something I didn't mean to? Not with `?dance` alone: that page runs live and differs from itself by 9%. `?dance=spinR` stands still |
 | `grid.ts`, `fit.ts` | Where is something on the sheet? |
 
@@ -452,6 +520,7 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
    | Her, without clothes over the camisole and shorts | 96.5% | 91.0% | 95.2% |
    | T-shirt, pants, sneakers | 96.8% | 91.6% | 95.4% |
    | Sundress, sandals | 96.2% | 91.6% | 95.1% |
+   | Sports top, shorts (without rows from 1150 down, where boots will be) | 96.0% | 91.9% | 95.5% |
    | Ponytail | 76.8% (sheet contradicts itself) | 88.0% | 90.1% |
    | Twin tails | 94.5% | 84.5% | 94.1% |
    | Bob | 94.2% | 90.3% | 95.1% |
@@ -480,6 +549,8 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 | Openings show a dark patch from behind | Triangles without outline still show from inside | `inked()` in `model.ts` drops them; give the inner side `ink=0` |
 | Dotted seam above the ear | The hair's back edge starts in front of the ear | `behind_ear` keeps it at `H.LONG` |
 | Tan patches at the temples | Normals of tucked-in hair point down | `crown(v)` as normals |
+| Crumbs of cloth in a crease | A cut left tiny islands | `largest` keeps the biggest part |
+| Faces of a strap are missing | They look the wrong way | `facing(v, f, n)` turns them to their normals |
 
 ### Lines and shadows
 
@@ -504,6 +575,9 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 | Hair crumples after a big move | Neighbouring chains fly apart | `linked` |
 | Back shows through hair when she bends | The shortest way out of a ball was through her chest | Balls push backwards then, and `lies` |
 | Shirt pokes through the back hair | Balls fit bare skin | `thick` of the piece |
+| A buckle or clip sinks into cloth | It moves like a place that the cloth beside it doesn't follow | Another place for `stiff`, or another height. See [Things that lie on clothes](#3-things-that-lie-on-clothes-shortspy) |
+| An armhole gets corners when an arm is raised | Cloth copies the sharp divide of her skin behind the armpit | `vest` in `build.py` |
+| Cloth climbs over the belt in a squat | It follows the thighs right from the belt on | `belted` and `held` in `rig.py` |
 | Dark dashes on a skirt | A drawn line under it, which lies in front of its surface | Leave it out under a skirt, see `COVERED` in `materials.ts` |
 | Knees or shorts come out of a skirt in one pose | Her knees are as high as her hips, or she gets there too fast | Another pose, see [Poses in a skirt](#poses-in-a-skirt). Tricks in the cloth and the shaders were tried and taken out again |
 | A skirt moves differently on slow and fast screens | Something is counted for each picture instead of over time, or twice: her turning was once also taken for speed of her legs | The test "moves alike on slow and fast screens" catches it; do the sum in her own turned space, as `carry` does |
@@ -533,6 +607,9 @@ Two more traps in measuring: colours can't tell hair from skin on the sheets, si
 - Only the hairstyle she wears is downloaded at the start, and of the clothes only what everyone starts with and what she wears.
 - A dress takes the pants off, but they can go back on under it. The waist bow of the sundress is only in front. The flowers follow the colour of the dress, the soles that of the sandals.
 - No picture from below, and no skirt ever above her hips.
+- The shorts take the T-shirt in, so belt, pouches and clips can be seen. With long pants it hangs loose. The suspenders belong to the shorts and go over any top.
+- Shorts are not offered under a dress.
+- The second tone comes with the main one: the edge of the sports top, the leather of the shorts. Metal is always metal.
 
 ## Known small flaws
 
@@ -541,3 +618,8 @@ Two more traps in measuring: colours can't tell hair from skin on the sheets, si
 - At 6× zoom there are tiny dark specks at the heels and rough skin at the armpits.
 - In the fastest swings, tiny brown flecks appear in the hair.
 - Sundress: in a floor slap, up to 4 mm of her thighs, shorts or pants lie in the cloth of her lap, in the fold between belly and thigh where nobody sees them. Over pants it is up to 7 mm for 0.15 s in two places in all the songs. In quick moves a hand can touch the cloth by 2–5 mm for a moment.
+- Sports top: with stretched or raised arms some skin of the upper arm lies over the black band behind the armpit, by up to 7 mm in held poses and 14 mm in `victory`. The rough skin at the armpits shows there as it does next to the camisole.
+- Shorts: a thigh that is raised beside a pouch goes into it by up to 37 mm (`kick`, `dropLow`, `floorSlap`, `runningMan`). It looks like a pouch behind her leg. In `pointR` a hand touches one by 10 mm for 0.05 s.
+- Shorts: in a floor slap seen straight from behind, the seat folds under the belt and shows a dark patch. Pants and cream shorts have the same fold.
+- Suspenders: where her arms come far forward they end at the crease between chest and sleeve. With raised arms they stand up to 38 mm further off her shoulders.
+- Suspenders on bare shoulders: in `elbow` and `slump` skin comes over the outer edge of an upper buckle by up to 7 mm.
