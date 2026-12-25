@@ -345,7 +345,7 @@ def suspenders(base, under):
 
     for points, r, size, stroke, high in ((BROAD, 508.5, (11.2, 10.5), 3.1, 1.8), (NARROW, 617.5, (8.8, 8.8), 2.7, .6)):
         p, a, b, n = on_strap(points, r, HOLD + high)
-        yield frame(p, a, b, size, stroke, 2.5, 1.6, -3, 1.3), 'metal', p - a * np.sign(a[0]) * 4, 0    # raised shoulders push it inwards
+        yield frame(p, a, b, size, stroke, 2.5, 1.6, -3, 1.3), 'metal', p - a * np.sign(a[0]) * 2.5, 0    # raised shoulders push it inwards
     p, a, b, n = on_strap(NARROW, 677, 1)
     yield frame(p, a, b, (9, 2.9), 0, 1.6, HOLD, -1.5, 1.2), 'keeper', p, 0
     p, a, b, n = on_strap(NARROW, 697, HOLD + .5)

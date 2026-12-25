@@ -821,13 +821,13 @@ def opened(name, v, f, field, cuts, weights, thick=2.6, deep=22, line=1.5, layer
     return v, f
 
 
-def drawn(piece, on, layers=L, step=5):
-    """The folds and seams of a piece. step: how fine its shadows follow the surface."""
+def drawn(piece, on, layers=L, step=5, lift=.65):
+    """The folds and seams of a piece. step: how fine its shadows follow the surface, lift: how far they stand off it."""
     marks, lost = layers[piece + '_lines'], []
     for view, runs in ink.CLOTHES[piece]['shades']:
-        lost += [(view, runs[0][0]) for start, d in VIEWS[view] if not shade(runs, marks, start, d, on, step)]
+        lost += [(view, runs[0][0]) for start, d in VIEWS[view] if not shade(runs, marks, start, d, on, step, lift)]
     for view, pts, w in ink.CLOTHES[piece]['lines']:
-        lost += [(view, pts[0]) for start, d in VIEWS[view] if not along(pts, w * 1.25, STITCH, marks, start, d, on=on, lift=1)]
+        lost += [(view, pts[0]) for start, d in VIEWS[view] if not along(pts, w * 1.25, STITCH, marks, start, d, on=on, lift=max(1, lift + .4))]
     log(piece, layers[piece].count, 'marks', marks.count, 'left out', lost)
 
 
@@ -1141,7 +1141,7 @@ def make_shorts():
     n[:, 1] = np.where((r > 790) & (r < 850), np.maximum(n[:, 1], -.15), n[:, 1])   # no hard shadow between the legs
     fabric.add(v, f, PLAIN, weights, n / np.linalg.norm(n, axis=1)[:, None])
     harden('short_pants', layers=own)
-    drawn('short_pants', ('short_pants',), own, 6)
+    drawn('short_pants', ('short_pants',), own, 6, .95)
     v, f, n, tone, line = shorts.belt_shade()
     marks.add(v, f, SHADE, like(R['short pants'][0], w)(v), n)
     leg = lambda p: rig.shorts(p, 760)

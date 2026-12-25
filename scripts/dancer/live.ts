@@ -114,10 +114,11 @@ class Boxes {
     }
     return out;
   }
-  /** How far a point is from the nearest triangle, up to 12 cm, and with `way` how far that way. */
-  far(p: THREE.Vector3, way?: THREE.Vector3) {
-    let best = 3 * this.size, along = best;
+  /** How far a point is from the nearest triangle, up to 12 cm. After that OFF is the way from there to the point, and FACE where the triangle faces. */
+  far(p: THREE.Vector3) {
+    let best = 3 * this.size;
     const { pts, tris, seen } = this, turn = ++this.turn, at = p.toArray(), [a, b, c] = CORNERS;
+    OFF.set(0, 0, 0);
     for (let n = 0; n * this.size < best; n++) this.each(at.map((v) => v - n * this.size), at.map((v) => v + n * this.size), (key) => {
       for (const t of this.boxes.get(key) ?? []) {
         if (seen[t / 3] === turn) continue;
@@ -126,12 +127,14 @@ class Boxes {
         const far = FLAT.set(a, b, c).closestPointToPoint(p, NEAR).distanceTo(p);
         if (far >= best) continue;
         best = far;
-        if (way) along = NEAR.sub(p).dot(way) * -1;
+        OFF.subVectors(p, NEAR);
+        FLAT.getNormal(FACE);
       }
     });
-    return way ? along : best;
+    return best;
   }
 }
+const OFF = new THREE.Vector3(), FACE = new THREE.Vector3();
 const CORNERS = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], FLAT = new THREE.Triangle(), NEAR = new THREE.Vector3();
 
 /** The part of her a point belongs to, by the bone it follows most. */
@@ -299,8 +302,8 @@ export class Layers {
   private readonly d: Dancer;
   private readonly all: Skin[];
   private readonly layers: { name: string; skins: Skin[] }[];
-  /** Points and middles of triangles of one mesh that lie under a layer, and how far under it. */
-  private readonly pairs: { skin: Skin; part: string; over: number; tests: { p: number[]; far: number }[] }[] = [];
+  /** Points and middles of triangles of one mesh that belong under a layer. */
+  private readonly pairs: { skin: Skin; over: number; tests: number[][] }[] = [];
   /** The same from outside: suspenders on the mesh they lie on. */
   private readonly lying: { skin: Skin; tests: { p: number[]; far: number; on: Skin }[] }[] = [];
   private readonly boxed: { side: number; part: string; skin: Skin; points: number[] }[] = [];
@@ -321,19 +324,25 @@ export class Layers {
     const strongest = ({ geo: { attributes: { skinIndex: s, skinWeight: w } }, names }: Skin, i: number) => names[s.getComponent(i, [0, 1, 2, 3].reduce((x, y) => (w.getComponent(i, y) > w.getComponent(i, x) ? y : x)))];
     const samples = (s: Skin) => [...[...new Set(s.tris)].map((i) => [i]), ...Array.from({ length: s.tris.length / 3 }, (_, t) => s.tris.slice(t * 3, t * 3 + 3))].filter((p) => !/^(arm|fore|twist|hand|thumb|index|middle|ring|little|head)/.test(strongest(s, p[0])));
     const near = (list: Boxes[], way: number) => { to.copy(from).addScaledVector(n, way); return Math.min(...list.flatMap((b) => b.cross(from, to))) * Math.abs(way); };
+    /** It lies on this already as modelled: right above it, and facing the same way. */
+    const on = (list: Boxes[]) => list.some((b) => { const far = b.far(from); return far < 0.012 && OFF.dot(FACE) > far * 0.8 && FACE.dot(n) > 0.5; });
     this.layers.forEach(({ name, skins }, inner) => this.layers.forEach(({ name: outer }, over) => {
       // A wide top hangs over what she wears below, a narrow one goes into it.
       if (over <= inner && !(name === 'bottom' && outer === 'top')) return;
       for (const skin of skins) {
-        const tests = samples(skin).flatMap((p) => { middle(skin, p, from, n); const far = near(boxes[over], REACH.rest); return far <= REACH.rest && near(boxes[over], -REACH.under) > REACH.under ? [{ p, far }] : []; });
-        if (tests.length) this.pairs.push({ skin, part: name, over, tests });
+        // Skin belongs under all cloth, even where it comes out already as modelled. Of cloth that is only known where it is clearly under something:
+        // loops go over the belt, hems are folded round.
+        const sure = name === 'skin' && outer !== 'suspenders';
+        const tests = samples(skin).filter((p) => { middle(skin, p, from, n); return near(boxes[over], REACH.rest) <= REACH.rest ? sure || near(boxes[over], -REACH.under) > REACH.under : sure && on(boxes[over]); });
+        if (tests.length) this.pairs.push({ skin, over, tests });
       }
     }));
-    const on = this.layers.slice(0, 2).flatMap(({ skins }, i) => skins.map((s, k) => ({ s, box: boxes[i][k] })));
+    const under = this.layers.slice(0, 2).flatMap(({ skins }, i) => skins.map((s, k) => ({ s, box: boxes[i][k] })));
     for (const s of this.layers[4].skins) this.lying.push({ skin: s, tests: samples(s).flatMap((p) => {
       middle(s, p, from, n);
-      const [first] = on.map(({ s, box }) => ({ on: s, far: box.far(from), box })).sort((a, b) => a.far - b.far);
-      return near([first.box], -REACH.rest) <= REACH.rest && near([first.box], REACH.rest) > REACH.rest ? [{ p, far: first.far, on: first.on }] : [];
+      // Only their outer side: it faces the same way as what is under it.
+      const [first] = under.map(({ s, box }) => ({ on: s, far: box.far(from), same: FACE.dot(n) > 0.3 })).sort((a, b) => a.far - b.far);
+      return first.far < 0.02 && first.same ? [{ p, far: first.far, on: first.on }] : [];
     }) });
     if (shown(outfit).some(({ piece }) => piece.pouches)) for (const side of [-1, 1]) for (const [part, mesh, r] of [['arm', 'skin', /^(arm|fore|twist)/], ['hand', 'skin', /^(hand|thumb|index|middle|ring|little)/], ['cloth', 'short_pants', /./]] as const) {
       const skin = this.all.find((s) => s.mesh === mesh)!;
@@ -347,19 +356,23 @@ export class Layers {
     const boxes = layers.map(({ skins }) => skins.map((s) => new Boxes(s.pts, s.tris)));
     const near = (list: Boxes[], way: number) => { to.copy(from).addScaledVector(n, way); return Math.min(...list.flatMap((b) => b.cross(from, to))) * Math.abs(way); };
     const add = (part: string, over: string, depth: number, skin: Skin, p: number[]) => { if (depth > 5e-4) found.push({ part, over, depth, seen: false, at: from.clone(), n: n.clone(), rest: rested(skin, p) }); };
-    for (const { skin, over, tests } of this.pairs) for (const { p } of tests) {
+    for (const { skin, over, tests } of this.pairs) for (const p of tests) {
       middle(skin, p, from, n);
       if (near(boxes[over], REACH.over) <= REACH.over || near(boxes[over], -REACH.under) > REACH.under) continue;
       // How far it stands out of the cloth, not how far beside it: what slid out from under an edge is only bare.
-      const [cloth] = boxes[over].map((b) => ({ far: b.far(from), out: b.far(from, n) })).sort((a, b) => a.far - b.far);
+      const [cloth] = boxes[over].map((b) => ({ far: b.far(from), out: OFF.dot(n) })).sort((a, b) => a.far - b.far);
       add(skin.mesh, layers[over].name, cloth.out, skin, p);
     }
     this.loose.most = 0;
     const single = new Map(layers.flatMap(({ skins }, i) => skins.map((s, k) => [s, [boxes[i][k]]] as [Skin, Boxes[]])));
     for (const { skin, tests } of this.lying) for (const { p, far, on } of tests) {
       middle(skin, p, from, n);
-      const box = single.get(on)!, over = near(box, 0.02), off = box[0].far(from);
-      if (over <= 0.02 && near(box, -REACH.over) > far + 0.012) add(on.mesh, skin.mesh, Math.min(over, off), skin, p);
+      const [box] = single.get(on)!, off = box.far(from), out = OFF.dot(FACE);
+      if (out < 0 && FACE.dot(n) > 0.3 && near([box], 0.02) <= 0.02) {
+        // What is to be seen is the cloth over it.
+        from.sub(OFF);
+        add(on.mesh, skin.mesh, -out, skin, p);
+      }
       else if (off - far > this.loose.most) this.loose = { most: off - far, at: rested(skin, p) };
     }
     // Pouches are boxes on their bones.
