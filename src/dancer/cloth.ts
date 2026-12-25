@@ -56,6 +56,8 @@ const frame = new THREE.Matrix4(), inverse = new THREE.Matrix4();
 export class Cloth {
   readonly skirt: Skirt;
   readonly chains: Chain[];
+  /** The share of it that has slid back from the left and the right leg. */
+  readonly bare: [number, number] = [0, 0];
   private readonly hips: THREE.Bone;
   private readonly pelvis: { rod: Rod; at: THREE.Vector3; to: THREE.Vector3 }[];
   private readonly limbs: Limb[];
@@ -245,6 +247,10 @@ export class Cloth {
     // A knee over her hips would lift the cloth higher than it may go. It slides back towards her lap instead, and the knee comes out under the hem.
     for (const chain of chains) chain.strand.short = chain.slid += Math.max(-slide, Math.min(slide, Math.max(SHORTEST, chain.reach) - chain.slid));
     if (chains.some(({ slid }) => slid < 1)) this.lay(toHips);
+    this.legs.forEach(({ to }, k) => {
+      const near = this.turns.map((turn) => Math.exp(-6 * Math.abs(Math.atan2(Math.sin(to - turn), Math.cos(to - turn)))));
+      this.bare[k] = near.reduce((s, x, j) => s + x * (1 - chains[j].slid), 0) / near.reduce((s, x) => s + x);
+    });
   }
 
   private lay(toHips: THREE.Quaternion) {

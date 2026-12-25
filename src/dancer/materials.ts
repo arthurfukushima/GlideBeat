@@ -30,8 +30,9 @@ export const newHairDye = () => Object.fromEntries(Object.values(HAIR_TONES).map
 /** Contour of the clothes, darker than hers. */
 const CLOTH_INK = new THREE.Color('#2b1a16');
 
-/** Under a skirt the top of a lifted leg is this much thinner, in metres, growing between two heights at rest: folded against her belly it leaves no room for cloth. */
-export const TUCK = { by: 0.013, from: 0.587, to: 0.688 };
+/** Under a skirt the top of a lifted leg is this much thinner, in metres, growing between two heights at rest: folded against her belly it leaves no room for cloth.
+ *  `x`: how far beside the middle of her the bone of a leg is. */
+export const TUCK = { by: 0.013, from: 0.587, to: 0.688, x: 0.082 };
 
 const SKIN = /* glsl */ `
   #include <common>
@@ -55,7 +56,8 @@ const SKIN = /* glsl */ `
     n = objectNormal;
     swung = smoothstep(0.08, 0.3, 1.0 - skinMatrix[1][1]);
     #ifdef TUCKED
-      at -= normalize(n) * uTuck * swung * smoothstep(${TUCK.from}, ${TUCK.to}, position.y);
+      vec3 inward = vec3(sign(position.x) * ${TUCK.x} - position.x, 0.0, -position.z);
+      at += normalize(mat3(skinMatrix) * inward) * uTuck * swung * smoothstep(${TUCK.from}, ${TUCK.to}, position.y);
     #endif
   }
   void place(out vec3 at, out vec3 n) {
@@ -125,6 +127,9 @@ const FRAG = /* glsl */ `
     uniform float uSkirt;
     varying vec3 vRest;
   #endif
+  #ifdef SKIRT
+    uniform vec2 uBare;
+  #endif
   #ifdef HAIR
     uniform vec3 uMain, uEnd, uLow, uUnder, uDark, uLine, uFaint, uShine, uInk;
   #endif
@@ -158,8 +163,9 @@ const FRAG = /* glsl */ `
     #endif
     float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, light));
     #ifdef SKIRT
-      // Her legs are in its shadow down to the knees, a little further behind. It goes by where they are at rest, so it keeps its edge as they bend.
-      float end = 0.4345 + 0.12 * vRest.z, soft = fwidth(vRest.y);
+      // Her legs are in its shadow down to the knees, a little further behind. It goes by where they are at rest, so it keeps its edge as they bend,
+      // and draws back with the skirt from a knee above her hips.
+      float end = 0.4345 + 0.12 * vRest.z + 0.42 * (vRest.x < 0.0 ? uBare.x : uBare.y), soft = fwidth(vRest.y);
       lit *= 1.0 - uSkirt * smoothstep(end - soft, end + soft, vRest.y);
     #endif
     #ifdef DYED
@@ -242,6 +248,8 @@ export interface ToonOptions {
   arms?: { value: THREE.Vector2 };
   /** Legs and what covers them: 1 while she wears a skirt, which throws a shadow on them. */
   skirt?: { value: number };
+  /** With it: the share of the skirt that has slid back from each leg. */
+  bare?: { value: THREE.Vector2 };
   /** What a skirt covers: TUCK while she wears one. */
   tuck?: { value: number };
   /** Skin of the upper body: 1 while she wears a dress, which leaves her armpits bare. */
@@ -265,7 +273,7 @@ export function toon(o: ToonOptions, reflect = false) {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
       ...(o.print && { uPrint: { value: o.print } }),
-      ...(o.arms && { uArms: o.arms }), ...(o.tuck && { uTuck: o.tuck }),
+      ...(o.arms && { uArms: o.arms }), ...(o.bare && { uBare: o.bare }), ...(o.tuck && { uTuck: o.tuck }),
       ...((o.skirt ?? o.armpits) && { uSkirt: o.skirt ?? o.armpits }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
@@ -327,6 +335,8 @@ export const outline = (inside: THREE.ColorRepresentation | Dye | HairDye, from:
       float flatness = abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), normalize(cameraPosition - vP)));
       if (vLined > 0.99 && flatness > 0.3) discard;
       float away = max(vAway, flatness * vSwung);
+      // Where its inner side begins, close to her lap.
+      if (vLined > 0.01 && flatness > 0.5) away = 1.0;
       gl_FragColor = vec4(mix(uInk, uInside * uKey, smoothstep(uFrom - 0.03, uFrom + 0.03, away)), 1.0);
       #include <colorspace_fragment>
     }`,

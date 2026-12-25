@@ -119,6 +119,7 @@ export class DancerModel {
   private readonly skirt = { value: 0 };
   private readonly tuck = { value: 0 };
   private readonly arms = { value: new THREE.Vector2() };
+  private readonly bare = { value: new THREE.Vector2() };
   /** What belongs to the hairstyle she has now, and goes with it. */
   private hair?: ReturnType<DancerModel['attach']>;
   /** Hairstyles share these, so a new one shows without compiling shaders again. */
@@ -139,7 +140,8 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, skirt: this.skirt, tuck: this.tuck }, shorts: { ...CREAM, skirt: this.skirt, tuck: this.tuck }, lines_bottom: { ...LINES, tuck: this.tuck } };
+    const legs = { skirt: this.skirt, bare: this.bare, tuck: this.tuck };
+    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.skirt }, skin_top: { ...SKIN, armpits: this.skirt }, skin_bottom: { ...SKIN, ...legs }, shorts: { ...CREAM, ...legs }, lines_bottom: { ...LINES, tuck: this.tuck } };
     for (const slot of SLOTS) for (const { id, meshes, trousers } of pieces(slot)) {
       const dye = this.dyes.get(id);
       if (dye) for (const name of meshes) if (name in DYED) looks[name] = { ...DYED[name], dye, print, tuck: trousers ? this.tuck : undefined, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
@@ -241,8 +243,9 @@ export class DancerModel {
     }
   }
 
-  /** Once her arms are where they belong: how far they are from hanging. */
-  lifted() {
+  /** What a dress has to know once she is in her pose: how far her arms are from hanging, and the share of the skirt that has slid back from each leg. */
+  dressed(bare: [number, number]) {
+    this.bare.value.set(...bare);
     this.arms.value.set(...(['L', 'R'].map((side) => {
       const [arm, fore] = [`arm${side}`, `fore${side}`], hangs = v.subVectors(this.rest.get(fore)!, this.rest.get(arm)!).normalize().applyQuaternion(this.bone('chest').quaternion);
       return THREE.MathUtils.smoothstep(1 - hangs.dot(w.subVectors(this.bone(fore).position, this.bone(arm).position).normalize()), 0.005, 0.02);

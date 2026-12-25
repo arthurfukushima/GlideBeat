@@ -39,7 +39,7 @@ export async function dressed(o: { hair?: string; dress?: string; under?: string
 
 /** Where the points of a mesh are now, in the world: the same sum the graphics card does. `covered`: it is under a skirt (TUCK in materials.ts). */
 export function skinned(d: Dancer, geo: THREE.BufferGeometry, names: string[], out: Float32Array, covered = false) {
-  const { position, skinIndex, skinWeight, normal } = geo.attributes, { smoothstep } = THREE.MathUtils, n = new THREE.Vector3(), own = new THREE.Vector3(), m = names.map((n) => {
+  const { position, skinIndex, skinWeight } = geo.attributes, { smoothstep } = THREE.MathUtils, n = new THREE.Vector3(), own = new THREE.Vector3(), m = names.map((n) => {
     const b = d.model.bone(n), at = d.model.rest.get(n)!;
     return new THREE.Matrix4().multiplyMatrices(b.matrixWorld, new THREE.Matrix4().makeTranslation(-at.x, -at.y, -at.z)).elements;
   });
@@ -58,7 +58,7 @@ export function skinned(d: Dancer, geo: THREE.BufferGeometry, names: string[], o
     if (tuck) {
       n.set(0, 0, 0);
       let up = 0;
-      own.fromBufferAttribute(normal, i);
+      own.set(Math.sign(x) * TUCK.x - x, 0, -z);
       for (let k = 0; k < 4; k++) {
         const w = skinWeight.getComponent(i, k), e = m[skinIndex.getComponent(i, k)];
         up += w * e[5];
@@ -67,7 +67,7 @@ export function skinned(d: Dancer, geo: THREE.BufferGeometry, names: string[], o
         n.z += w * (e[2] * own.x + e[6] * own.y + e[10] * own.z);
       }
       n.setLength(tuck * smoothstep(1 - up, 0.08, 0.3));
-      a -= n.x; b -= n.y; c -= n.z;
+      a += n.x; b += n.y; c += n.z;
     }
     out[i * 3] = a; out[i * 3 + 1] = b; out[i * 3 + 2] = c;
   }
