@@ -43,7 +43,7 @@ Build, from the repo folder:
 
 ```
 blender -b --factory-startup -P art/dancer/build.py                         # everything, under a minute
-blender -b --factory-startup -P art/dancer/build.py -- --only bob,braid     # only these hairstyles, seconds
+blender -b --factory-startup -P art/dancer/build.py -- --only bob,sundress  # only these hairstyles and clothes, seconds
 ```
 
 - On Windows, Blender is usually `"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe"`.
@@ -81,7 +81,7 @@ The more a new sheet looks like `sheet-hair.jpg` or `sheet-clothes.jpg`, the les
    ```
 
    The numbers are the width to read the sheet at, the view, and a first guess for scale, middle column and chin row. The guess has to be within about 16 pixels. Do the front first, then side and back with `--keep`, which holds the scale. Each drawing gets its own offsets: rows on one sheet differ by several pixels. A front view reaches about 0.88 (1 is identical). Side and back only reach about 0.5, so check those with the next step.
-3. Add it to `art/dancer/sheets.json`. A sheet with the clothes sheet's layout and size needs scale 1 and the same offsets.
+3. Add it to `art/dancer/sheets.json`. A sheet with the clothes sheet's layout and size needs scale 1 and the same offsets. When its pale guide lines are thicker than 4 pixels, `compare.ts` takes them for parts of her; `guides` says how thick they are.
 4. **Measure with the grid.** It is labelled in units, so numbers can go straight into the tables:
 
    ```
@@ -94,6 +94,11 @@ The more a new sheet looks like `sheet-hair.jpg` or `sheet-clothes.jpg`, the les
 - Ponytail: the front view shows it blown to one side. It is modelled in the middle.
 - Half-up: the front view shows a bun on top. It is modelled as the small tail of the side and back view.
 - The 3/4 view of the first two sheets has her legs further apart than the front view.
+- Sundress, back bow: the back view draws a second bow at the waist. She only has the one in front; the band simply goes round.
+- Sundress, waist bow: the side view turns it towards us and lets it stand out. It is modelled after the front view, so from the side it is narrower.
+- Sundress, hem and seam: every view draws them hanging lower in the middle, as if seen from above. They are modelled level, between the drawn middle and the drawn corners. While she dances the camera looks down at her, and they curve as on the sheet.
+- Sandals: the front view also looks down at them, so the ankle strap and the crossing sit about 10 units higher in it than in the side view. They are modelled after the side view. `?turnaround&at=0,0,1290,8&up=12.5` shows them as the front view does.
+- Sundress, folds: side and back view disagree about which side of the fold behind her arm is dark. No drawing shows her right side; the fold there (-86° in `dress.py`) is a guess.
 
 ## New colour
 
@@ -315,7 +320,7 @@ Test pages, with the dev server running, all under `/dev-poses.html`:
 | Page | Shows |
 |---|---|
 | `?` | All poses. `&only=squat,kick`, `&yaw=90`, `&zoom=5&bone=handL` |
-| `?turnaround` | The sheet's views. `&over` lays the sheet over them |
+| `?turnaround` | The sheet's views. `&over` lays the sheet over them. `&at=33,0,440,4` is one view close up, `&up=12.5` looks down in it |
 | `?dance` | All hairstyles dancing. `?dance=spinR,kickL` shows moves as rows of pictures |
 | `?colours` | All colours. `?colours=tee` for one piece |
 
@@ -329,6 +334,7 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
    |---|---|---|---|
    | Her, without clothes over the camisole and shorts | 96.5% | 91.0% | 95.2% |
    | T-shirt, pants, sneakers | 96.8% | 91.6% | 95.4% |
+   | Sundress, sandals | 96.2% | 91.6% | 95.1% |
    | Ponytail | 76.8% (sheet contradicts itself) | 88.0% | 90.1% |
    | Twin tails | 94.5% | 84.5% | 94.1% |
    | Bob | 94.2% | 90.3% | 95.1% |
