@@ -730,11 +730,11 @@ def make_sundress():
         layer.add(v, f, np.where(inside[:, None], SHADE, PLAIN), rig.trunk(v), n, uv * [1, -1] + [0, 1], line)
     paint, more = sundress.draw()
     log('flowers added', more)
-    for kind, v, f, n, uv in sundress.ribbons(paint, body.upper):
-        layer.add(v, f, PLAIN, rig.trunk(v) if kind == 'waist' else rig.upper(v, .35), n, uv * [1, -1] + [0, 1])
+    for kind, v, f, n, uv, ink in sundress.ribbons(paint, body.upper):
+        layer.add(v, f, PLAIN, rig.trunk(v) if kind == 'waist' else rig.upper(v, .35), n, uv * [1, -1] + [0, 1], ink)
         if kind == 'strap':
             v, f = mirrored(v, f)
-            layer.add(v, f, PLAIN, rig.upper(v, .35), n * [-1, 1, 1], uv * [1, -1] + [0, 1])
+            layer.add(v, f, PLAIN, rig.upper(v, .35), n * [-1, 1, 1], uv * [1, -1] + [0, 1], ink)
     # What the skirt throws on her legs, in the skin's own shadow tone.
     dark = Layer()
     for v, f in sundress.shadow():
