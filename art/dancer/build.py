@@ -841,7 +841,7 @@ def drawn(piece, on, layers=L, step=5, lift=.65):
     for view, runs in ink.CLOTHES[piece]['shades']:
         lost += [(view, runs[0][0]) for start, d in VIEWS[view] if not shade(runs, marks, start, d, on, step, lift)]
     for view, pts, w in ink.CLOTHES[piece]['lines']:
-        lost += [(view, pts[0]) for start, d in VIEWS[view] if not along(pts, w * 1.25, STITCH, marks, start, d, on=on, lift=max(1, lift + .4))]
+        lost += [(view, pts[0]) for start, d in VIEWS[view] if not along(pts, w * 1.25, STITCH, marks, start, d, on=on, lift=max(1, lift + .35))]
     log(piece, layers[piece].count, 'marks', marks.count, 'left out', lost)
 
 
