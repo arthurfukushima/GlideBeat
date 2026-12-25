@@ -79,7 +79,7 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 ## Change the dancer
 
-**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, pants and sneakers, each in ten colours; every piece of clothing can come off. The choice is saved on the device.
+**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, a sundress, pants, sneakers and sandals, each in ten colours; every piece of clothing can come off. A dress takes the place of the T-shirt, and pants can go under it. The choice is saved on the device.
 
 **In the code:** she is a 3D model, built by a script that follows the drawings in `art/dancer`.
 
@@ -87,9 +87,10 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 |---|---|
 | Colours, and which clothes and hairstyles exist | `src/dancer/wardrobe.ts` |
 | How each hairstyle swings | `src/dancer/hair.ts` |
+| How each skirt swings | `src/dancer/skirt.ts` |
 | Eyes, mouth, expressions (painted while the game runs) | `src/dancer/face.ts` |
 | Shading, outline, stage light on her | `src/dancer/materials.ts` |
-| Poses. Write the left version; the right one is mirrored for you | `src/dancer/poses.ts` |
+| Poses. Write the left version; the right one is mirrored for you. What is different in a skirt is at the end | `src/dancer/poses.ts` |
 | Moves (pose sequences, jumps, spins) | `src/dancer/moves.ts` |
 | Which notes trigger which moves | `src/charts/moveNames.ts`, then `npm run charts` |
 | Her shape, clothes, hair | `art/dancer`, then rebuild |
