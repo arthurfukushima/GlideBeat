@@ -81,10 +81,16 @@ const VERT = /* glsl */ `
   #ifdef SPREADS
     uniform vec2 uArms;
   #endif
+  #ifdef TUCKED
+    varying float vUnder;
+  #endif
   void main() {
     vec3 at, n;
     place(at, n);
     vTint = color;
+    #ifdef TUCKED
+      vUnder = step(0.0001, uTuck) * smoothstep(${TUCK.from}, ${TUCK.to}, position.y);
+    #endif
     #ifdef SPREADS
       // Ink that isn't part of the print is the crease behind an arm that hangs. It goes when the arm does.
       at -= n * 0.03 * color.b * (position.x < 0.0 ? uArms.x : uArms.y);
@@ -122,6 +128,9 @@ const FRAG = /* glsl */ `
   #ifdef HAIR
     uniform vec3 uMain, uEnd, uLow, uUnder, uDark, uLine, uFaint, uShine, uInk;
   #endif
+  #ifdef TUCKED
+    varying float vUnder;
+  #endif
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
@@ -131,6 +140,10 @@ const FRAG = /* glsl */ `
     vec3 V = normalize(cameraPosition - vP);
     // Drawn shapes seen edge-on would only leave ragged bits.
     if (uFlat > 0.5 && uReflect < 0.5 && abs(dot(N, V)) < 0.25) discard;
+    #ifdef TUCKED
+      // They are drawn a little nearer than they are, so under a skirt they would come through it.
+      if (uFlat > 0.5 && vUnder > 0.5) discard;
+    #endif
     // Lit from beside the camera, as every view on the sheet is, in two flat tones.
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), V));
     #ifdef DYED
