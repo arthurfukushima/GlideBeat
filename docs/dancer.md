@@ -9,6 +9,7 @@ Everything learned while building the dancer, her first clothes and five hairsty
 | A hairstyle | [New hairstyle](#new-hairstyle) | Yes |
 | Something from a new drawing | [New model sheet](#new-model-sheet) first | Yes |
 | Different hair movement | [Physics](#physics) | No |
+| Different movement of a skirt | [How a skirt moves](#how-a-skirt-moves) | No |
 
 ## How it fits together
 
@@ -22,6 +23,7 @@ src/dancer/hair/*.glb     one file for each hairstyle, with its own bones
         │ model.ts loads and swaps them
 src/dancer/wardrobe.ts    which pieces, hairstyles and colours exist
 src/dancer/hair.ts        how each hairstyle moves
+src/dancer/skirt.ts       how each skirt moves
 ```
 
 | File | Contents |
@@ -37,6 +39,7 @@ src/dancer/hair.ts        how each hairstyle moves
 | `art/dancer/sheets.json` | Where each drawing is on its sheet, for the checking tools |
 | `src/dancer/materials.ts` | Turns stored tones into colours; shading, outline, stage light |
 | `src/dancer/strand.ts`, `dancer.ts` | Hair simulation, and what hair bumps into |
+| `src/dancer/cloth.ts` | Skirt simulation: a closed ring of the same strands, and what it bumps into |
 | `scripts/dancer/` | Tools to measure and check, see [Checking](#checking) |
 
 Build, from the repo folder:
@@ -98,7 +101,7 @@ The more a new sheet looks like `sheet-hair.jpg` or `sheet-clothes.jpg`, the les
 - Sundress, waist bow: the side view turns it towards us and lets it stand out. It is modelled after the front view, so from the side it is narrower.
 - Sundress, hem and seam: every view draws them hanging lower in the middle, as if seen from above. They are modelled level, between the drawn middle and the drawn corners. While she dances the camera looks down at her, and they curve as on the sheet.
 - Sandals: the front view also looks down at them, so the ankle strap and the crossing sit about 10 units higher in it than in the side view. They are modelled after the side view. `?turnaround&at=0,0,1290,8&up=12.5` shows them as the front view does.
-- Sundress, folds: side and back view disagree about which side of the fold behind her arm is dark. No drawing shows her right side; the fold there (-86� in `dress.py`) is a guess.
+- Sundress, folds: side and back view disagree about which side of the fold behind her arm is dark. No drawing shows her right side; the fold there (-86° in `dress.py`) is a guess.
 
 ## New colour
 
@@ -158,6 +161,9 @@ Add the piece's name to `CLOTHES`, then `mark(piece, 'lines', view, points, widt
 - Weights are worked out from positions, so cloth and the skin under it move together. Use `upper` for tops, `lower` for legs, `shoe` for shoes, `rigid` for anything stiff.
 - Where one piece hangs over another, it must move like the one below: `like(v, weights)` copies the weights of the nearest points. The shirt's hem does this with the pants.
 - `soften` evens out weights where the body bends sharply, such as the seat in a squat.
+- A skirt hangs on bones of its own, which travel in the dress's file (`OWN['sundress']`): twelve chains with a bone on each row in `SKIRT_ROWS`. `skirt` gives each point the nearest two chains and rows. The chains run along the **inner** side of the folds (`dress.inside`), so whatever they keep out stays out of all the cloth.
+- Its mesh needs a ring of points on each of those rows, outside and inside. Cloth only bends there, and without them the inner side comes out in front of the outer one.
+- Bows are stiff: a shoulder bow moves as a whole with the place of its knot, the loops at the waist with her waist, and only the loose ends with the skirt.
 
 ### 5. What it hides
 
@@ -168,13 +174,13 @@ Skin under clothes is a mesh of its own (`skin_top`, `skin_bottom`, `skin_shoes`
 
 ### 6. Add it to the game
 
-1. `src/dancer/wardrobe.ts`: a piece with `id`, `name`, `meshes`, `colours`, and for tops `thick`, how far it stands off her back in metres. Her hair rests on it.
+1. `src/dancer/wardrobe.ts`: a piece with `id`, `name`, `meshes`, `colours`, and for tops `thick`, how far it stands off her back in metres. Her hair rests on it. `front` is how much further than the T-shirt it stands off her chest, for a braid that lies there.
 2. `src/dancer/model.ts`: its meshes in `DYED`. `edge` decides how much of it lies in shadow: 0.54 for the light shirt, 0.46 for the pants, 0.4 for the sneakers. Fixed colours, such as soles, go in `LOOKS`.
 3. `npm test` checks that every mesh exists and that she stays small enough.
 
 ### Not tried yet
 
-- **Skirts and wide or loose clothes.** They need bones and physics of their own. The hair's `Strand` can do it with `linked` chains in a ring, like the bob, but there are no balls for her thighs yet.
+- **Wide or loose clothes** other than a skirt, such as wide sleeves. Skirts work, see [How a skirt moves](#how-a-skirt-moves); a second one needs its chains in `rig.py` and an entry in `skirt.ts`.
 - **Dresses.** They fill two slots; `wardrobe.ts` only knows top, bottom and shoes.
 - **Hats and hair clips.** They would need a new slot, and a place on each hairstyle.
 - **Many more pieces.** All clothes are in `dancer.glb`, and there is room for about one more, see [Limits](#limits). After that, give pieces their own files, as hairstyles have.
@@ -286,6 +292,50 @@ A fifth of the length is a good typical movement for tails, a tenth for calm hai
 
 **What hair bumps into** is a set of balls in `dancer.ts` (`BACK`, `FRONT`, `placeBalls`): head, back or chest, shoulders, arms. A ball that hair touches at rest doesn't push it, so the modelled shape stays (`fit`).
 
+## How a skirt moves
+
+`cloth.ts` works in three steps for each picture:
+
+1. **Goal** (`aim`, `lay`). Where every chain would come to rest in this pose: it hangs, or is lifted outwards just far enough to clear a leg, her hips or the floor. Neighbours follow a lifted chain, so a knee spans the skirt like a tent.
+2. **Swing** (`Strand.move`, `Strand.link`). The same springs as hair, pulled towards the goal, with the neighbours linked in a closed circle.
+3. **Putting right** (`settle`). Distances between neighbours, lengths, legs, arms, floor and the highest place it may reach. None of it adds speed, or the cloth trembles.
+
+`pose` then turns the bones. It has the last word on height, because folds and the cloth between two chains reach higher than the chains.
+
+**The hard limit:** no part of a skirt ever rises above the top of her hips. It is built into steps 1 and 3 and into `pose`, and `tests/skirt.test.ts` checks it for all moves, also at 20 pictures per second and after a jump of the clock. Where a knee is higher than that, the cloth slides back to her lap (`SLIDE`) and the knee comes out under the hem.
+
+Settings are in `src/dancer/skirt.ts`, and `pull`, `drag`, `hang`, `bend`, `linked` mean the same as for hair:
+
+| Setting | Effect | Sundress |
+|---|---|---|
+| `gap` | How close neighbours can get and how far apart, compared with the modelled distance | 0.7–1.15 |
+| `follow` | Share of a turn that carries it along; the rest it is late | 0.75 |
+| `flare` | How far turning opens it, in radians, and the speed that opens it by half | 0.5, 8 |
+| `tent` | How steeply it falls from a lifted leg to the next chain | 0.9 |
+| `along` | How much cloth near a lifted leg runs along with it | 0.95 |
+| `over` | How thick her legs, hips and arms are for the skirt, folds included | |
+| `trousers` | How much more over pants | 0.012 |
+
+What it measures: 46 cm from her waist to the hem, which moves 3–4 cm in the groove; one swing takes 0.88 s; a spin opens it to twice its width.
+
+What the shaders do for a skirt (`materials.ts`):
+- **Shadow on her legs** (`SKIRT`). It is painted on by height and draws back from a leg the skirt has slid off (`bare`).
+- **Thinner thighs** (`TUCK`). A lifted thigh loses 13 mm under a skirt, so it stays below the cloth. The drawn line on the hem of her shorts is left out there, because it lies in front of its surface and would show through.
+- **Flat folds** (`SPREADS`). Where cloth lies level, its folds are pressed to a third, as real ones open there.
+- **Outline.** Cloth with an inner side of its own says so in its colour (`LINED` in `build.py`), or its outline would come out in front of it.
+
+**Hands on her hips** are moved outwards until they lie on the skirt (`outside`).
+
+**Tune with numbers, then with your eyes:**
+
+```
+node scripts/dancer/swing.ts sundress --try front '{"drag":3}'      # how it moves
+node scripts/dancer/through.ts                                      # what comes through it, all poses and moves, about 7 minutes
+node scripts/dancer/through.ts --only kick,spinR --under none --shoes none --every 1
+```
+
+`through.ts` compares every point of her legs, shorts, pants and hands with the cloth in each pose, without a browser (`live.ts` puts her together in Node). It also lists where the hem is in the floor or too high, and how much of her shorts shows from the front, the side and behind.
+
 ## Limits
 
 `tests/dancer.test.ts` enforces them:
@@ -311,7 +361,8 @@ Every tool starts its own server and browser (Microsoft Edge, or `BROWSER_CHANNE
 |---|---|
 | `compare.ts <folder> hair [bob] [--widths]` | How well does the outline match the sheet? Also writes sheet, model and difference next to each other |
 | `shots.ts out.png "<page>"` or `--close 4 "hair=bob\|90"` | What does it look like, whole or close up? |
-| `swing.ts` | How does the hair move? |
+| `swing.ts` | How does the hair move, or a skirt? |
+| `through.ts` | Does anything come through the skirt, does it touch the floor or show her shorts? |
 | `same.ts <commit> <folder> "turnaround"` | Did I change something I didn't mean to? Not with `?dance` alone: that page runs live and differs from itself by 9%. `?dance=spinR` stands still |
 | `grid.ts`, `fit.ts` | Where is something on the sheet? |
 
@@ -387,6 +438,9 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 | Hair crumples after a big move | Neighbouring chains fly apart | `linked` |
 | Back shows through hair when she bends | The shortest way out of a ball was through her chest | Balls push backwards then, and `lies` |
 | Shirt pokes through the back hair | Balls fit bare skin | `thick` of the piece |
+| Dark dashes on a skirt | A drawn line under it, which lies in front of its surface | Leave it out under a skirt, see `TUCKED` in `materials.ts` |
+| A skirt's hem hops for a moment | Its goal jumped, mostly because a leg just reached a chain or a knee went just above her hips | Let the change start slowly, as `START` in `cloth.ts` does |
+| Faster code moves the skirt differently | Skipping what is "far away" too generously | Compare the movement before and after; `NEAR` in `cloth.ts` at 0.16 was too little |
 | Two hairstyles feel the same | Same weight, different shape | The last test in `strand.test.ts` catches it; change `pull` and `drag` |
 
 ### Building and testing
@@ -417,3 +471,4 @@ Two more traps in measuring: colours can't tell hair from skin on the sheets, si
 - In the deepest crouches the shirt's hem cuts slightly into the pants, and there is a faint glow at the hips.
 - At 6× zoom there are tiny dark specks at the heels and rough skin at the armpits.
 - In the fastest swings, tiny brown flecks appear in the hair.
+- Sundress: in a floor slap her knees are higher than her hips, so they come out under the hem and her shorts show. For a moment that also happens at the start of `dropLow` and in `tuckJump` and `runningMan`.
