@@ -25,7 +25,7 @@ const LOOKS: Record<string, Look> = {
   headskin: { edge: -2, inside: ['#ddb2a1', 0.7], scalp: HAIR },
   fringe: hairLook(0.7), fringe_lines: HAIR_LINES,
   cami: CREAM, cami_hem: CREAM, cream_waist: CREAM,
-  short_pants_shade: LINES, short_pants_metal: METAL, suspenders_metal: METAL, suspenders_tee_metal: METAL,
+  short_pants_shade: LINES, short_pants_metal: METAL, suspenders_metal: { ...METAL, over: true }, suspenders_tee_metal: { ...METAL, over: true },
   soles: { shade: '#d9d3ca', edge: 0.2, inside: ['#bdb3a5', 0.7, false, true] },
   lines: LINES, lines_top: LINES, lines_shoulders: LINES, lines_bottom: LINES, lines_ankles: LINES, lines_shoes: LINES, sandals_lines: LINES, lines_hem: LINES, waist_lines: LINES,
 };
@@ -34,12 +34,12 @@ const hairLooks = (as: 'soft' | 'crisp'): Record<string, Look> => ({
   mane: hairLook(0.45, as), locks: hairLook(0.7, as), lines: HAIR_LINES, ties: { shade: '#b9aaa4', edge: 0.1, inside: ['#5a4035', 0.7] },
 });
 /** The same for meshes that take the colour the player chose. A piece with a print in its file has it on all of them. */
-const DYED: Record<string, Pick<ToonOptions, 'edge' | 'flat' | 'accent' | 'brown'>> = {
+const DYED: Record<string, Pick<ToonOptions, 'edge' | 'flat' | 'over' | 'accent' | 'brown'>> = {
   tee: { edge: 0.54 }, tee_lines: { flat: true }, tee_hem: { edge: 0.54 }, tee_hem_lines: { flat: true }, tee_tucked: { edge: 0.54 }, tee_tucked_lines: { flat: true },
   sports: { edge: 0.5, brown: true }, sports_edge: { edge: 0.46, brown: true, accent: 'own' }, sports_lines: { flat: true },
   pants: { edge: 0.46 }, pants_top: { edge: 0.46 }, pants_waist: { edge: 0.46 }, pants_lines: { flat: true }, sneakers: { edge: 0.4 }, sneakers_lines: { flat: true },
   short_pants: { edge: 0.42, brown: true }, short_pants_lines: { flat: true, brown: true }, short_pants_leather: { edge: 0.42, brown: true, accent: 'own' },
-  suspenders: { edge: 0.42, brown: true, accent: 'own' }, suspenders_tee: { edge: 0.42, brown: true, accent: 'own' },
+  suspenders: { edge: 0.42, over: true, brown: true, accent: 'own' }, suspenders_tee: { edge: 0.42, over: true, brown: true, accent: 'own' },
   sundress: { edge: 0.5, brown: true }, sandals: { edge: 0.4, brown: true }, sandals_soles: { edge: 0.3, brown: true, accent: 'like' },
 };
 

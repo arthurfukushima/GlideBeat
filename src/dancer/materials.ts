@@ -75,6 +75,9 @@ const VERT = /* glsl */ `
   #ifdef SPREADS
     uniform vec2 uArms;
   #endif
+  #ifdef OVER
+    centroid varying vec2 vDepth;
+  #endif
   void main() {
     vec3 at, n;
     place(at, n);
@@ -97,6 +100,9 @@ const VERT = /* glsl */ `
     vP = w.xyz;
     vN = mat3(modelMatrix) * n;
     gl_Position = projectionMatrix * viewMatrix * w;
+    #ifdef OVER
+      vDepth = gl_Position.zw;
+    #endif
   }`;
 
 const FRAG = /* glsl */ `
@@ -119,6 +125,9 @@ const FRAG = /* glsl */ `
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
+  #ifdef OVER
+    centroid varying vec2 vDepth;
+  #endif
   vec3 hue(float h) { return 0.5 + 0.5 * cos(6.28318 * (h + vec3(0.0, 0.33, 0.67))); }
   void main() {
     vec3 N = normalize(vN);
@@ -206,6 +215,12 @@ const FRAG = /* glsl */ `
       float fade = smoothstep(-0.95, 0.0, vP.y);
       col *= fade * fade * 0.8;
     }
+    #ifdef OVER
+      // What polygonOffset does for the drawn shapes. It has no limit, and would pull what is seen edge-on right through her.
+      // For the same reason the depth is that of a place on the face itself, which the middle of the pixel needn't be.
+      float turned = abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), V));
+      gl_FragDepth = 0.5 + 0.5 * vDepth.x / vDepth.y - max(abs(dFdx(gl_FragCoord.z)), abs(dFdy(gl_FragCoord.z))) * min(1.0, turned / 0.25) - 2e-7;
+    #endif
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
   }`;
@@ -217,6 +232,8 @@ export interface ToonOptions {
   edge?: number;
   /** Drawn lines and highlights: one tone, and pulled towards the camera so they never sink into the surface. */
   flat?: boolean;
+  /** Lies on clothes with drawn shapes, and is pulled as far as they are: further the smaller she is on the screen, where they would cover it otherwise. */
+  over?: boolean;
   /** Colours for a mesh whose vertex colours say what a point is (see build.py). */
   dye?: Dye;
   /** Flowers, shadows and lines on it (print.ts). The flowers have the dye's fourth colour. */
@@ -245,7 +262,7 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: o.accent === 'own' ? 2 : 1 }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.over && { OVER: '' }), ...(o.accent && { ACCENT: o.accent === 'own' ? 2 : 1 }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),

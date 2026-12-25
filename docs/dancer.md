@@ -253,6 +253,7 @@ They are data, not code. A piece says what it is (`is`), and every piece says wh
 - On the T-shirt the straps lie up to 9 units further in than on the sheet (`beside_sleeves`), or its sleeves fold over them when her arms come forward.
 - Under a belt cloth keeps to her hips (`belted` in `rig.py`), and between the legs in front partly (`held`), or a squat pushes it up over the belt.
 - A strap that ends at a clip goes a little way into it.
+- Give everything that lies on clothes `over: true` in `model.ts`. Drawn shapes are pulled towards the camera, further the smaller she is on the screen, and a strap is thinner than that: at 400 pixels body height the folds of the shirt covered it.
 
 ### 4. Pouches (`pouches.ts`)
 
@@ -529,6 +530,7 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 
    Outlines don't see folds, shadows or lines. Always look at the pictures too.
 2. **All 36 poses** from the front, 50° and the back. The hard ones: `squat`, `dropLow`, `floorSlap`, `slump`, `tuckJump`, `archer`, `clapUp`, `runA`.
+   Look at them small as well (`?cols=9` or a narrow window), as on a desktop screen. Up close everything can be right and small it still flickers.
 3. **The wildest moves** as rows of pictures, for hair: spins, star jump, kick, windmill, floor slap.
 4. **Mixes.** Each piece with everything else off, and hair with and without the shirt. A dress with every hairstyle, with and without pants, and with all shoes.
 5. **All colours**, also with `&fever`.
@@ -559,6 +561,7 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 | A line jumps between strands | The ray hit another lock | Lines longer than 18 units per step are dropped; move the points |
 | A line is missing | No surface there; see the log | Loose strands take no lines. Draw on the mane, or use `vein` |
 | Hem or edge line is dashed | Flat lines vanish at a shallow angle | `cord` in the piece's own mesh, with `ink=0` |
+| A strap has gaps, but only when she is small | Folds of the cloth below are pulled in front of it | `over: true`, see [Things that lie on clothes](#3-things-that-lie-on-clothes-shortspy) |
 | Holes in a shadow patch | Too few points, or too close to the surface | Smaller `step`, more `lift` |
 | Stray shadow patches on hair | Shadow wedges reach too high | Lower them and draw fine strands instead |
 | Glowing patches on cloth | Stage light catches stretched or hanging surfaces | `materials.ts` already limits it for cloth; check `facing` there |
