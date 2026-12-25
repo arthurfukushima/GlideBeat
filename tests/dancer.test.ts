@@ -4,7 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ALWAYS, HAIR_MOVES } from '../src/dancer/hair.ts';
-import { HAIRSTYLES, pieces, SLOTS } from '../src/dancer/wardrobe.ts';
+import { defaultOutfit, goWith, HAIRSTYLES, type Outfit, type Piece, pieces, shown, SLOTS } from '../src/dancer/wardrobe.ts';
 
 const file = (name: string) => fileURLToPath(new URL(`../src/dancer/${name}.glb`, import.meta.url));
 
@@ -13,6 +13,7 @@ interface Gltf {
   meshes: { name: string; primitives: { attributes: Record<string, number>; indices: number }[] }[];
   skins: { joints: number[] }[];
   accessors: { count: number }[];
+  scenes: { extras?: { print?: unknown } }[];
 }
 
 /** The JSON part of a .glb: 12 bytes of header, then length, type and content of the first chunk. */
@@ -34,6 +35,7 @@ const BODY = ['skin', 'headskin', 'fringe', 'fringe_lines', 'lines', 'face'];
 const HAIR = ['mane', 'locks', 'lines'];
 
 const bones = (g: Gltf) => new Set(g.skins[0].joints.map((i) => g.nodes[i].name));
+const meshes = (g: Gltf) => g.nodes.filter((n) => n.mesh !== undefined).map((n) => n.name);
 const triangles = (g: Gltf, name: string) => g.accessors[g.meshes[g.nodes.find((n) => n.name === name)!.mesh!].primitives[0].indices].count / 3;
 function bound(g: Gltf, name: string) {
   const node = g.nodes.find((n) => n.name === name);
@@ -43,6 +45,7 @@ function bound(g: Gltf, name: string) {
 }
 
 const dancer = read('dancer');
+const clothes = SLOTS.flatMap((s) => pieces(s)).filter((p) => p.file).map((piece) => ({ id: piece.id, piece, g: read(`clothes/${piece.id}`) }));
 const hair = HAIRSTYLES.map((style) => ({ id: style.id, g: read(`hair/${style.id}`) }));
 
 describe('dancer.glb', () => {
@@ -52,7 +55,30 @@ describe('dancer.glb', () => {
   });
 
   it('has every mesh, bound to the skeleton and with what the shaders read', () => {
-    for (const name of [...BODY, ...SLOTS.flatMap((s) => pieces(s).flatMap((p) => p.meshes))]) bound(dancer, name);
+    // A piece with its own file can also show parts of her that are here.
+    const own = new Set(clothes.flatMap(({ g }) => meshes(g)));
+    for (const name of [...BODY, ...SLOTS.flatMap((s) => pieces(s).flatMap((p) => p.meshes)).filter((n) => !own.has(n))]) bound(dancer, name);
+  });
+});
+
+describe.each(clothes)('clothes/$id.glb', ({ id, piece, g }) => {
+  it('has meshes that only show with it, and bones she has anyway', () => {
+    for (const name of meshes(g)) {
+      bound(g, name);
+      expect(SLOTS.flatMap((s) => pieces(s)).filter((p) => p.meshes.includes(name)).map((p) => p.id), name).toEqual([id]);
+    }
+    expect([...bones(g)].filter((n) => !bones(dancer).has(n))).toEqual([]);
+  });
+
+  it('has its flowers', () => {
+    // Only the sundress has any: the picture's shapes, and where each point lies in it.
+    expect(!!g.scenes[0].extras?.print).toBe(id === 'sundress');
+    if (id === 'sundress') expect(g.meshes[g.nodes.find((n) => n.name === id)!.mesh!].primitives[0].attributes).toHaveProperty('TEXCOORD_0');
+  });
+
+  it('is quick to load', () => {
+    expect(piece.colours.length).toBeGreaterThan(0);
+    expect(statSync(file(`clothes/${id}`)).size).toBeLessThan(0.35e6);
   });
 });
 
@@ -70,9 +96,14 @@ describe.each(hair)('hair/$id.glb', ({ id, g }) => {
 
 it('stays small enough for phones, whatever she wears', () => {
   const sum = (g: Gltf, names: string[]) => names.reduce((n, name) => n + triangles(g, name), 0);
-  const meshes = (g: Gltf) => g.nodes.filter((n) => n.mesh !== undefined).map((n) => n.name);
-  const heaviest = SLOTS.reduce((n, s) => n + Math.max(...pieces(s).map((p) => sum(dancer, p.meshes))), sum(dancer, BODY)) + Math.max(...hair.map(({ g }) => sum(g, meshes(g))));
-  expect(heaviest).toBeLessThan(60_000);
+  const files = [dancer, ...clothes.map(({ g }) => g)];
+  const weight = (name: string) => triangles(files.find((g) => meshes(g).includes(name))!, name);
+  // Everything she can have on together: a dress takes the place of the top, and some pieces don't go together.
+  const all = SLOTS.reduce<Outfit['worn'][]>((list, slot) => list.flatMap((worn) => pieces(slot).map((p) => ({ ...worn, [slot]: p.id }))), [defaultOutfit().worn]);
+  const together = (list: Piece[]) => list.every((a, i) => list.slice(i + 1).every((b) => goWith(a, b)));
+  const outfits = all.map((worn) => shown({ ...defaultOutfit(), worn, under: worn.bottom }).map(({ piece }) => piece)).filter(together);
+  const clothing = Math.max(...outfits.map((list) => [...new Set(list.flatMap((p) => p.meshes))].reduce((n, name) => n + weight(name), 0)));
+  expect(sum(dancer, BODY) + clothing + Math.max(...hair.map(({ g }) => sum(g, meshes(g))))).toBeLessThan(60_000);
   const size = (name: string) => statSync(file(name)).size;
   expect(size('dancer') + Math.max(...hair.map(({ id }) => size(`hair/${id}`)))).toBeLessThan(2e6);
 });

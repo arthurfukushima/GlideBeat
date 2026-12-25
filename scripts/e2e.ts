@@ -292,7 +292,7 @@ async function oldSave(b: Browser) {
   const best = { score: 812345, rank: 'A', accuracy: 0.93, fullCombo: true };
   const p = await open(b, 'old save', '', undefined, { style: { hair: 'bob', topColor: 'cherry' }, outfit: { hair: 'mohawk', worn: { top: 'none', shoes: 7 } }, best: { 'neon-skyline:hard': best }, settings: { quality: 'low', offset: 25 }, lastDifficulty: 'hard', tutorialDone: true });
   const kept = await p.evaluate(() => window.__gb.save);
-  check(JSON.stringify([kept.outfit.hair, kept.outfit.worn]) === '["long",{"top":"none","bottom":"pants","shoes":"sneakers"}]', `old save: outfit ${JSON.stringify(kept.outfit)}`);
+  check(JSON.stringify([kept.outfit.hair, kept.outfit.worn]) === '["long",{"top":"none","dress":"none","bottom":"pants","shoes":"sneakers"}]', `old save: outfit ${JSON.stringify(kept.outfit)}`);
   check(!('style' in kept) && JSON.stringify(kept.best['neon-skyline:hard']) === JSON.stringify(best) && kept.settings.offset === 25 && kept.lastDifficulty === 'hard', `old save: ${JSON.stringify(kept)}`);
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');

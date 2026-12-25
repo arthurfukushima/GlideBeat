@@ -1,16 +1,22 @@
-import { defaultOutfit, HAIR_COLOURS, HAIRSTYLES, type Outfit, pieces, SLOTS } from '../dancer/wardrobe.ts';
+import { cleanOutfit, defaultOutfit, HAIR_COLOURS, HAIRSTYLES, type Outfit, pieces, type Slot } from '../dancer/wardrobe.ts';
+
+const PLACES: Slot[][] = [['top', 'dress'], ['bottom'], ['shoes']];
 
 /** Clothes and hair from the address of a dev page.
  *    ?wear=tee:navy,pants,none   top, bottom and shoes; a colour can be left out, and ?wear=none takes everything off
+ *    ?wear=sundress:sky,none,sandals   a dress in place of the top, and what she wears under it
  *    ?hair=bob:pink              hairstyle and colour, both can be left out */
 export function wearFrom(q: URLSearchParams): Outfit {
   const outfit = defaultOutfit(), list = q.get('wear')?.split(',');
-  if (list) SLOTS.forEach((slot, i) => {
+  if (list) PLACES.forEach((slots, i) => {
     const [id, colour] = (list[i] ?? list[list.length - 1]).split(':');
-    if (!pieces(slot).some((p) => p.id === id)) throw new Error(`no "${id}" for ${slot}`);
-    outfit.worn[slot] = id;
+    const slot = slots.find((s) => pieces(s).some((p) => p.id === id));
+    if (!slot) throw new Error(`no "${id}" for ${slots.join(' or ')}`);
+    if (slot === 'bottom' && outfit.worn.dress !== 'none') outfit.under = id;
+    else outfit.worn[slot] = id;
     if (colour) outfit.colours[id] = colour;
   });
+  if (cleanOutfit(outfit).under !== outfit.under) throw new Error(`"${outfit.under}" does not go under "${outfit.worn.dress}"`);
   const [style, dye] = (q.get('hair') ?? '').split(':');
   if (style && !HAIRSTYLES.some((h) => h.id === style)) throw new Error(`no hairstyle "${style}"`);
   if (dye && !HAIR_COLOURS.some((c) => c.id === dye)) throw new Error(`no hair colour "${dye}"`);

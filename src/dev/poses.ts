@@ -8,7 +8,7 @@
 //   ?turnaround  the model sheet's own views (turnaround.ts)
 import * as THREE from 'three';
 import { Dancer } from '../dancer/dancer.ts';
-import { loadDancer, loadHair } from '../dancer/model.ts';
+import { loadClothes, loadDancer, loadHair } from '../dancer/model.ts';
 import { POSES } from '../dancer/poses.ts';
 import { hairOf } from '../dancer/wardrobe.ts';
 import { wearFrom } from './wear.ts';
@@ -29,7 +29,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#1d1840');
 const outfit = wearFrom(q), { style } = hairOf(outfit);
 const d = new Dancer(await loadDancer(), await loadHair(style.id), style);
-d.wear(outfit);
+d.wear(outfit, await loadClothes(outfit));
 scene.add(d.group, d.reflection, ...d.shadowMeshes);
 const floor = new THREE.Mesh(new THREE.CircleGeometry(0.9, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2c2766', transparent: true, opacity: 0.75 }));
 floor.position.y = -0.002;

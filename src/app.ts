@@ -7,8 +7,8 @@ import { makeLayout } from './game/layout.ts';
 import { GameLogic } from './game/logic.ts';
 import { Playfield } from './game/playfield.ts';
 import { Session } from './game/session.ts';
-import { type DancerFile, loadHair } from './dancer/model.ts';
-import { hairOf, HAIRSTYLES, worn } from './dancer/wardrobe.ts';
+import { type Clothes, type DancerFile, loadClothes, loadHair } from './dancer/model.ts';
+import { hairOf, HAIRSTYLES, pieces, worn } from './dancer/wardrobe.ts';
 import type { Section } from './music/score.ts';
 import { MENU, SONGS, type SongDef, TUTORIAL } from './songs/index.ts';
 import { type Shot, Stage } from './stage/stage.ts';
@@ -38,6 +38,7 @@ export class App {
   private before: ScreenName = 'title';
   private styleTab: ui.StyleTab = 'hair';
   private hairJob = 0;
+  private pieceJob = 0;
   private last = performance.now();
   private idleT = 0;
   private idleBeat = -1;
@@ -59,12 +60,12 @@ export class App {
   private warmGame: GameLogic | null = null;
   readonly frameTimes: number[] = [];
 
-  constructor(dancer: DancerFile, hair: DancerFile) {
+  constructor(dancer: DancerFile, hair: DancerFile, clothes: Clothes) {
     const q = new URLSearchParams(location.search);
     const auto = q.get('auto');
     this.bot = auto === 'perfect' || auto === 'sloppy' || auto === 'none' ? auto : null;
     if (q.has('hands')) this.hands = q.get('hands') === '2' ? 2 : 1;
-    this.stage = new Stage(this.stageEl, dancer, hair, save.outfit);
+    this.stage = new Stage(this.stageEl, dancer, hair, clothes, save.outfit);
     this.field = new Playfield(this.fieldEl);
     this.hud = new Hud($('#hud'));
     this.field.onOrb = (p) => {
@@ -171,9 +172,9 @@ export class App {
     }
   }
 
-  private changed() {
+  private changed(clothes?: Clothes) {
     persist();
-    this.stage.dancer.wear(save.outfit);
+    this.stage.dancer.wear(save.outfit, clothes);
     this.stage.dancer.pulse(0.6);
   }
 
@@ -185,15 +186,27 @@ export class App {
     this.changed();
   }
 
-  private pickPiece(id: string) {
-    const tab = this.styleTab;
-    if (tab === 'hair') return void this.pickHair(id);
-    save.outfit.worn[tab] = id;
-    this.mark('pieces', id);
+  /** She keeps what she has on until the new piece has arrived. */
+  private async pickPiece(id: string) {
+    const tab = this.styleTab, job = ++this.pieceJob, { outfit } = save;
+    if (tab === 'hair') return this.pickHair(id);
+    // The rows may show another tab by the time a slow download ends.
+    const mark = (id: string, busy = false) => this.styleTab === tab && this.mark('pieces', id, busy);
+    mark(id, id !== outfit.worn[tab]);
+    try {
+      const clothes = await loadClothes({ ...outfit, worn: { ...outfit.worn, [tab]: id } });
+      if (job !== this.pieceJob) return;
+      outfit.worn[tab] = id;
+      this.changed(clothes);
+    } catch {
+      if (job !== this.pieceJob) return;
+      this.missing(pieces(tab).find((p) => p.id === id)!.name);
+    }
+    mark(outfit.worn[tab]);
+    if (this.styleTab !== tab) return;
     // Every piece has its own colours.
     $('#colours').innerHTML = ui.colourRack(tab);
     this.showPicked();
-    this.changed();
   }
 
   /** She keeps the hairstyle she has until the new one has arrived. */
@@ -213,9 +226,13 @@ export class App {
       if (this.screen === 'style') dancer.trigger('spinR', { t: this.dancerTime, spb: 0.62, tier: 1 });
     } catch {
       if (job !== this.hairJob) return;
-      this.toast(`${HAIRSTYLES.find((h) => h.id === id)!.name} could not be loaded. Check the connection and try again.`);
+      this.missing(HAIRSTYLES.find((h) => h.id === id)!.name);
     }
     mark(save.outfit.hair);
+  }
+
+  private missing(name: string) {
+    this.toast(`${name} could not be loaded. Check the connection and try again.`);
   }
 
   toast(text: string) {
@@ -537,7 +554,7 @@ export class App {
         this.showStyleTab(el.dataset.tab as ui.StyleTab);
         break;
       case 'piece':
-        this.pickPiece(el.dataset.id!);
+        void this.pickPiece(el.dataset.id!);
         break;
       case 'colour':
         this.pickColour(el.dataset.id!);

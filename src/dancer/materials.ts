@@ -18,8 +18,8 @@ export const look = {
 };
 
 /** The colours of a piece players can dye, shared by all its materials. */
-export interface Dye { uMain: { value: THREE.Color }; uDark: { value: THREE.Color }; uLine: { value: THREE.Color } }
-export const newDye = (): Dye => ({ uMain: { value: new THREE.Color() }, uDark: { value: new THREE.Color() }, uLine: { value: new THREE.Color() } });
+export interface Dye { uMain: { value: THREE.Color }; uDark: { value: THREE.Color }; uLine: { value: THREE.Color }; uAccent: { value: THREE.Color } }
+export const newDye = (): Dye => ({ uMain: { value: new THREE.Color() }, uDark: { value: new THREE.Color() }, uLine: { value: new THREE.Color() }, uAccent: { value: new THREE.Color() } });
 /** The tones of her hair, shared by everything that has its colour. */
 export const HAIR_TONES = {
   main: 'uMain', end: 'uEnd', low: 'uLow', under: 'uUnder', dark: 'uDark', line: 'uLine', faint: 'uFaint', shine: 'uShine', ink: 'uInk',
@@ -58,10 +58,16 @@ const VERT = /* glsl */ `
   varying vec3 vN;
   varying vec3 vP;
   varying vec3 vTint;
+  #ifdef PRINT
+    varying vec2 vUv;
+  #endif
   void main() {
     vec3 at, n;
     place(at, n);
     vTint = color;
+    #ifdef PRINT
+      vUv = uv;
+    #endif
     #ifdef SCALP
       // How much hair there is on the skin.
       vTint = mix(vTint, uUnder, uv.x);
@@ -76,7 +82,11 @@ const FRAG = /* glsl */ `
   uniform vec3 uShade, uRimA, uRimB, uKey;
   uniform float uTime, uEdge, uFlash, uReflect, uRainbow, uStage, uFlat;
   #ifdef DYED
-    uniform vec3 uMain, uDark, uLine, uInk;
+    uniform vec3 uMain, uDark, uLine, uInk, uAccent;
+  #endif
+  #ifdef PRINT
+    uniform sampler2D uPrint;
+    varying vec2 vUv;
   #endif
   #ifdef HAIR
     uniform vec3 uMain, uEnd, uLow, uUnder, uDark, uLine, uFaint, uShine, uInk;
@@ -100,8 +110,29 @@ const FRAG = /* glsl */ `
     float lit = max(uFlat, smoothstep(uEdge - 0.035, uEdge + 0.035, dot(N, L)));
     #ifdef DYED
       // The colour channels say what a point is: a line, drawn shadow, contour, or none of these.
-      vec3 col = mix(uMain, uDark, max(vTint.g, 1.0 - lit));
-      col = mix(mix(col, uLine, vTint.r), uInk, vTint.b) * uKey;
+      vec3 light = uMain, dark = uDark;
+      float shadow = max(vTint.g, 1.0 - lit), line = vTint.r;
+      #ifdef ACCENT
+        light = uAccent;
+      #elif defined(PRINT)
+        // Close up, edges stay as sharp as the screen allows; from afar the smaller versions of the picture blend them.
+        // Blue holds two things: half of it is a line, all of it ink.
+        vec4 print = texture2D(uPrint, vUv).rgbb * vec4(1.0, 1.0, 2.0, 2.0) - vec4(0.0, 0.0, 0.0, 1.0);
+        vec2 at = vUv * vec2(textureSize(uPrint, 0));
+        print = clamp((print - 0.5) * max(1.0, 1.0 / max(length(dFdx(at)), length(dFdy(at)))) + 0.5, 0.0, 1.0);
+        light = mix(uMain, uAccent, print.r);
+        shadow = max(shadow, print.g);
+        line = max(line, print.b);
+      #endif
+      #if defined(ACCENT) || defined(PRINT)
+        dark = mix(light * uDark / max(uMain, vec3(0.01)), uDark, 0.25);
+      #endif
+      vec3 col = mix(light, dark, shadow);
+      col = mix(col, uLine, line);
+      #ifdef PRINT
+        col = mix(col, uInk, print.a);
+      #endif
+      col = mix(col, uInk, vTint.b) * uKey;
     #elif defined(HAIR)
       // The channels say what a point is; what is left of 1 is the first tone.
       float rest = 1.0 - vTint.r - vTint.g - vTint.b;
@@ -147,6 +178,12 @@ export interface ToonOptions {
   flat?: boolean;
   /** Colours for a mesh whose vertex colours say what a point is (see build.py). */
   dye?: Dye;
+  /** Flowers, shadows and lines on it (print.ts). The flowers have the dye's fourth colour. */
+  print?: THREE.Texture;
+  /** All of it has the dye's fourth colour. */
+  accent?: boolean;
+  /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress. */
+  brown?: boolean;
   /** The same for hair. `soft`: its shadows are gradients, as on the first model sheet; `crisp`: with an edge, as on the hair sheet. */
   hair?: { dye: HairDye; as: 'soft' | 'crisp' | 'lines' };
   /** Skin with a hairline: its first texture coordinate says how much of it is hair. */
@@ -161,10 +198,11 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.accent && { ACCENT: '' }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }) },
     uniforms: {
       ...look,
-      ...(o.dye && { ...o.dye, uInk: { value: CLOTH_INK } }),
+      ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),
+      ...(o.print && { uPrint: { value: o.print } }),
       ...o.hair?.dye, ...o.scalp,
       uShade: { value: new THREE.Color(o.shade ?? '#d8c3c4') },
       uEdge: { value: o.edge ?? 0 },

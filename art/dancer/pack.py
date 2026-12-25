@@ -1,4 +1,4 @@
-"""Makes an exported .glb smaller: normals, colours and weights fit in single bytes (KHR_mesh_quantization)."""
+"""Makes an exported .glb smaller: normals, colours and weights fit in single bytes (KHR_mesh_quantization). Can add data for the game."""
 import json
 import struct
 import numpy as np
@@ -7,7 +7,7 @@ KINDS = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}
 
 
-def pack(path):
+def pack(path, extras=None):
     raw = open(path, 'rb').read()
     n = struct.unpack('<I', raw[12:16])[0]
     doc, blob = json.loads(raw[20:20 + n]), raw[28 + n:]
@@ -43,6 +43,8 @@ def pack(path):
         out += data + b'\0' * (-len(data) % 4)
     doc |= {'bufferViews': views, 'buffers': [{'byteLength': len(out)}], 'extensionsUsed': ['KHR_mesh_quantization'], 'extensionsRequired': ['KHR_mesh_quantization']}
     doc.pop('materials', None)
+    if extras:
+        doc['scenes'][0]['extras'] = extras
     head = json.dumps(doc, separators=(',', ':')).encode()
     head += b' ' * (-len(head) % 4)
     with open(path, 'wb') as f:

@@ -186,6 +186,12 @@ def shoe(P):
     return w
 
 
+def sandal(P):
+    """A foot that shows in its shoe, and the straps on it: like the leg at the ankle, and like the shoe where it stands on the sole."""
+    foot = smooth(1246, 1276, FLOOR - P[:, 1])[:, None]
+    return lower(P, 0) * (1 - foot) + shoe(P) * foot
+
+
 def rigid(P, name):
     w = blank(len(P))
     w[:, INDEX[name]] = 1

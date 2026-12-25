@@ -6,7 +6,7 @@
 //     &only=pink,mint                    some of the colours                    &hair=bob    hairstyle (clothes only)
 import * as THREE from 'three';
 import { Dancer } from '../dancer/dancer.ts';
-import { loadDancer, loadHair } from '../dancer/model.ts';
+import { loadClothes, loadDancer, loadHair } from '../dancer/model.ts';
 import { HAIR_COLOURS, hairOf, HAIRSTYLES, type Outfit, pieces, SLOTS } from '../dancer/wardrobe.ts';
 import { wearFrom } from './wear.ts';
 
@@ -18,23 +18,27 @@ if (id && !slot) throw new Error(`no piece "${id}"`);
 const only = q.get('only')?.split(',');
 const colours = (slot ? pieces(slot).find((p) => p.id === id)!.colours : HAIR_COLOURS).filter((c) => !only || only.includes(c.id));
 const styles = slot ? [hairOf(outfit).style] : HAIRSTYLES;
+if (slot) outfit.worn[slot] = id!;
+if (slot === 'top') outfit.worn.dress = 'none';
+if (slot === 'bottom') outfit.under = id!;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#c')!;
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
 renderer.setScissorTest(true);
-const file = await loadDancer();
+const file = await loadDancer(), clothes = await loadClothes(outfit);
 const dancers = await Promise.all(styles.map(async (style) => {
   const d = new Dancer(file, await loadHair(style.id), style), scene = new THREE.Scene();
   scene.background = new THREE.Color('#1d1840');
   const floor = new THREE.Mesh(new THREE.CircleGeometry(0.9, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2c2766', transparent: true, opacity: 0.6 }));
   floor.position.y = -0.002;
   scene.add(d.group, d.reflection, ...d.shadowMeshes, floor);
+  d.wear(outfit, clothes);
   return { d, scene };
 }));
 /** What a cell shows: which dancer, from where, wearing what. */
 const cells = colours.flatMap((c) => (slot ? [0, 90, 180] : dancers.map(() => 0)).map((turn, i) => ({
   ...dancers[slot ? 0 : i], turn, name: slot ? c.name : `${c.name}, ${HAIRSTYLES[i].name}`,
-  worn: (slot ? { ...outfit, worn: { ...outfit.worn, [slot]: id! }, colours: { ...outfit.colours, [id!]: c.id } } : { ...outfit, hairColour: c.id }) satisfies Outfit,
+  worn: (slot ? { ...outfit, colours: { ...outfit.colours, [id!]: c.id } } : { ...outfit, hairColour: c.id }) satisfies Outfit,
 })));
 // Whole colours stay together in a row when several fit next to each other.
 const cols = slot ? 6 : dancers.length, rows = Math.ceil(cells.length / cols), w = innerWidth / cols, h = w * num('tall', slot ? 1.3 : 1);

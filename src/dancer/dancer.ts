@@ -3,8 +3,8 @@ import type { Judge } from '../game/scoring.ts';
 import type { Mood } from './face.ts';
 import { ALWAYS, type Chain, chainOf, HAIR_MOVES } from './hair.ts';
 import { look } from './materials.ts';
-import { type DancerFile, DancerModel } from './model.ts';
-import { type Hairstyle, type Outfit, worn } from './wardrobe.ts';
+import { type Clothes, type DancerFile, DancerModel } from './model.ts';
+import { type Hairstyle, type Outfit, shown } from './wardrobe.ts';
 import { MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, type V3 } from './poses.ts';
 import { type Ball, Strand } from './strand.ts';
@@ -262,9 +262,10 @@ export class Dancer {
     }
   }
 
-  wear(outfit: Outfit) {
-    this.model.wear(outfit);
-    this.padding = worn(outfit, 'top').piece.thick ?? 0;
+  /** `clothes`: files of pieces that are new to her (model.ts). */
+  wear(outfit: Outfit, clothes?: Clothes) {
+    this.model.wear(outfit, clothes);
+    this.padding = Math.max(...shown(outfit).map(({ piece }) => piece.thick ?? 0));
   }
 
   get shadowMeshes() {
