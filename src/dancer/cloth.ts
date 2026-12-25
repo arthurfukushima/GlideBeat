@@ -21,8 +21,8 @@ const ROUNDS = 4;
 const HIGHEST = 2;
 /** The least of its length that a chain slides together to. */
 const SHORTEST = 0.2;
-/** How fast it does, in shares per second. */
-const SLIDE = 8;
+/** How fast it does, in shares per second, and how long it takes to get going, in seconds. */
+const SLIDE = 8, START = 0.08;
 /** The furthest a leg or anything else throws cloth, in metres per second and seen from her hips. */
 const FASTEST = 7;
 /** What a hand on her hip leaves for the skirt to sway, in metres. */
@@ -40,6 +40,8 @@ interface Chain {
   lift: number[];
   /** The share of it that has room under a leg above her hips, and the share it has slid together to so far. */
   reach: number; slid: number;
+  /** For how long it has been sliding. */
+  sliding: number;
   /** Which way is out, at rest and now. */
   out: THREE.Vector3; now: THREE.Vector3;
   /** Where its points were in the last frame, seen from its root. */
@@ -119,7 +121,7 @@ export class Cloth {
       strand.guards = guards;
       const own = bones.map((name) => model.bone(name));
       for (const bone of own) bone.matrixAutoUpdate = false;
-      return { strand, bones: own, root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), reach: 1, slid: 1, out, now: out.clone(), was: shape.map(() => vec()), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
+      return { strand, bones: own, root: shape[0].clone().sub(hips), line: shape[0].clone().sub(hips).setY(skirt.hips - hips.y), place: shape[0].clone(), lift: shape.map(() => 0), reach: 1, slid: 1, sliding: 0, out, now: out.clone(), was: shape.map(() => vec()), drawn: strand.links.map((l) => l.clone()), links: strand.links.map((l) => l.clone()), guards };
     });
     this.ring = ring.map(({ shape }) => shape.map((p) => p.clone().sub(hips)));
     this.gaps = this.chains.map(({ strand }, j) => strand.pts.map((p, i) => p.distanceTo(this.next(j).strand.pts[i])));
@@ -264,7 +266,7 @@ export class Cloth {
       leg.to = Math.atan2(d.x, d.z);
       leg.up = smooth(Math.acos(Math.max(-1, Math.min(1, -d.y))) / 1.4);
     }
-    this.aim(qHips, jumped ? 1 : dt * SLIDE);
+    this.aim(qHips, jumped ? 1 : dt);
     for (const { strand, place } of chains) strand.move(place, dt, []);
     Strand.link(chains.map((l) => l.strand), skirt.linked, dt, true);
     this.settle(jumped ? 30 : ROUNDS, jumped ? Infinity : FASTEST * dt);
@@ -275,7 +277,7 @@ export class Cloth {
 
   /** Where everything would come to rest: each link hangs, or is lifted outwards as far as what is under it needs, a leg, her hips or the floor.
    *  Its neighbours hang from it in turn, so a lifted knee spans the skirt like a tent. */
-  private aim(toHips: THREE.Quaternion, slide: number) {
+  private aim(toHips: THREE.Quaternion, dt: number) {
     const { chains } = this;
     const top = this.line = Math.max(...chains.map(({ line }) => a.copy(line).applyMatrix4(this.hips.matrixWorld).y)), [first, last] = this.skirt.folds;
     this.top.forEach((_, i) => { this.top[i] = top - THREE.MathUtils.lerp(first, last, Math.sqrt((i - 1) / (this.top.length - 2))); });
@@ -285,7 +287,11 @@ export class Cloth {
     }
     this.lay(toHips);
     // A knee over her hips would lift the cloth higher than it may go. It slides back towards her lap instead, and the knee comes out under the hem.
-    for (const chain of chains) chain.strand.short = chain.slid += Math.max(-slide, Math.min(slide, Math.max(SHORTEST, chain.reach) - chain.slid));
+    for (const chain of chains) {
+      const to = Math.max(SHORTEST, chain.reach) - chain.slid;
+      chain.sliding = to < 0 ? chain.sliding + dt : 0;
+      chain.strand.short = chain.slid += Math.max(-dt * SLIDE * Math.min(1, chain.sliding / START), Math.min(dt * SLIDE, to));
+    }
     if (chains.some(({ slid }) => slid < 1)) this.lay(toHips);
     this.legs.forEach(({ to }, k) => {
       const near = this.turns.map((turn) => Math.exp(-6 * Math.abs(Math.atan2(Math.sin(to - turn), Math.cos(to - turn)))));
