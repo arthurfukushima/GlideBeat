@@ -768,6 +768,20 @@ def like(v, w):
     return f
 
 
+def beside(p, name, lift):
+    """The nearest places on a mesh that lines can lie on, lifted a little, and the weights there."""
+    tree, F, _, W, V = solid[name]
+    out, w = [], []
+    for q, up in zip(p, lift):
+        at, n, i, _ = tree.find_nearest(Vector(q))
+        a, b, c = V[F[i]]
+        s, t = np.linalg.lstsq(np.stack([b - a, c - a], 1), np.array(at) - a, rcond=None)[0]
+        k = np.clip([1 - s - t, s, t], 0, 1)
+        out.append(np.array(at) + np.array(n) * up)
+        w.append(k / k.sum() @ W[F[i]])
+    return np.array(out), np.array(w)
+
+
 def follow(v, f, c):
     """Lines on a mesh where c is zero, and whether each is a ring."""
     v, f, on = trim(v, f, c)
@@ -1191,16 +1205,22 @@ def make_shorts():
             f, at = f - at, at + len(v)
             if not on[0] or shorts.below(v).min() > 0:   # the hem itself
                 continue
-            for u in (-12, -6, -.5, 3):   # finer where it bends
-                v, f, n, c = parted(v, f, u - shorts.below(v), n, c)
+            for u in (shorts.TUCK, -12, -6, -.5, 3):   # finer where it bends. Above the first nothing changes
+                v, f, n, c, w = parted(v, f, u - shorts.below(v), n, c, w)
             f = f[shorts.below(v)[f].min(1) < 8.5]
             q, k = shorts.tuck(v), smooth(shorts.TUCK, shorts.TUCK + 5, shorts.below(v))[:, None]
-            m = n * (1 - k) + normals(q, f) * k
-            own[name].add(q, f, c[:, :3], shirt_(np.c_[v[:, 0], np.maximum(v[:, 1], FLOOR - 744), v[:, 2]]), m / np.linalg.norm(m, axis=1)[:, None], ink=c[:, 3])
+            soft = slope(shorts.on_cloth, q)    # even light where it is taken in, and shade just above the waistband
+            soft[:, 1] -= .8 * smooth(-7, -1, shorts.below(v))
+            m = n * (1 - k) + soft * k
+            w = w * (1 - k) + shirt_(np.c_[v[:, 0], np.maximum(v[:, 1], FLOOR - 744), v[:, 2]]) * k
+            if name.endswith('lines'):    # on the cloth where it is now, and bending with it
+                q, w = beside(q, 'tee_tucked', np.where(np.abs(c[:, :3] - SHADE).max(1) < .01, .65, 1.05))
+            own[name].add(q, f, c[:, :3], w, m / np.linalg.norm(m, axis=1)[:, None], ink=c[:, 3])
+        harden(name, layers=own)
 
     # Suspenders in two shapes: for the sports top and the camisole, and for the shirt.
     for name, base, under, w in (('suspenders', shorts.bare, shorts.deeper, vest), ('suspenders_tee', shorts.shirt, None, shirt_)):
-        for part, what, at, side in shorts.suspenders(base, under):
+        for part, what, at, side in shorts.suspenders(base, under, on_shirt=w is shirt_):
             layer = own[name + ('_metal' if what in ('metal', 'slot') else '')]
             colours = steel if what in ('metal', 'slot') else tones if what == 'keeper' else dim
             v, f, n, tone, line = part

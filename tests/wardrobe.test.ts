@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { HAIR_MOVES } from '../src/dancer/hair.ts';
-import { choices, choose, cleanOutfit, defaultOutfit, goWith, HAIR_COLOURS, hairOf, HAIRSTYLES, type Outfit, type Piece, pieces, shown, SLOTS, without, worn } from '../src/dancer/wardrobe.ts';
+import { choices, choose, cleanOutfit, defaultOutfit, goWith, HAIR_COLOURS, hairOf, HAIRSTYLES, type Outfit, meshesOf, type Piece, pieces, shown, SLOTS, visible, without, worn } from '../src/dancer/wardrobe.ts';
 import { STYLE_TABS, styleSheet, type StyleTab } from '../src/ui/screens.ts';
 
 const unique = (list: { id: string; name: string }[]) => {
@@ -129,6 +129,71 @@ describe('a dress', () => {
   it('is repaired when its data is broken', () => {
     expect(cleanOutfit({ worn: { dress: 'tee' }, under: 'sundress' })).toEqual(defaultOutfit());
     expect(cleanOutfit({ worn: { dress: 'sundress' }, under: 7 })).toEqual(change({ dress: 'sundress' }));
+  });
+});
+
+describe('pieces that affect each other', () => {
+  /** What shows of an outfit, without what belongs to her shoes. */
+  const show = (top: string, bottom: string, dress = 'none') => {
+    const outfit = { ...defaultOutfit(), worn: { top, dress, bottom, shoes: 'none' }, under: bottom }, feet = pieces('shoes')[0].meshes;
+    return visible(outfit).filter((n) => !feet.includes(n));
+  };
+  const strap = (names: string[]) => names.filter((n) => n.startsWith('suspenders'));
+
+  it('leave everything else as it is', () => {
+    expect(show('tee', 'pants')).toEqual(['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines', 'pants', 'pants_top', 'pants_lines']);
+    expect(show('none', 'none')).toEqual([...pieces('top')[0].meshes, ...pieces('bottom')[0].meshes]);
+    expect(show('tee', 'pants', 'sundress')).toEqual(['sundress', 'skin_top', 'skin_vest', 'lines_shoulders', 'pants', 'pants_top', 'pants_lines']);
+  });
+
+  it('let the shorts take the T-shirt in, and the long pants not', () => {
+    expect(show('tee', 'shorts')).toEqual(expect.arrayContaining(['tee', 'tee_tucked', 'tee_tucked_lines']));
+    expect(show('tee', 'shorts')).not.toContain('tee_hem');
+    expect(show('none', 'shorts')).not.toContain('cami_hem');
+    expect(show('tee', 'none')).toContain('tee_hem');
+  });
+
+  it('give the suspenders the shape of what they lie on, one at a time', () => {
+    for (const top of ['none', 'sports']) expect(strap(show(top, 'shorts')), top).toEqual(['suspenders', 'suspenders_metal']);
+    expect(strap(show('tee', 'shorts'))).toEqual(['suspenders_tee', 'suspenders_tee_metal']);
+    for (const bottom of ['none', 'pants']) expect(strap(show('sports', bottom))).toEqual([]);
+  });
+
+  it('finish the waistband where a short top leaves it bare', () => {
+    const edges = (names: string[]) => names.filter((n) => /^(pants|shorts)_top$|_waist$/.test(n));
+    expect(edges(show('sports', 'pants'))).toEqual(['pants_waist']);
+    expect(edges(show('sports', 'none'))).toEqual(['cream_waist']);
+    expect(edges(show('sports', 'shorts'))).toEqual([]);
+    for (const top of ['none', 'tee']) expect([...edges(show(top, 'pants')), ...edges(show(top, 'none'))]).toEqual(['pants_top', 'shorts_top']);
+  });
+
+  it('hide only meshes they have, and show nothing twice', () => {
+    for (const slot of SLOTS) for (const p of pieces(slot)) {
+      for (const { hide = [] } of Object.values(p.next ?? {})) for (const name of hide) expect(p.meshes, p.id).toContain(name);
+      expect(new Set(meshesOf(p)).size, p.id).toBe(meshesOf(p).length);
+    }
+  });
+});
+
+describe('shorts with pouches', () => {
+  const on = choose(defaultOutfit(), 'bottom', 'shorts');
+
+  it('are not on offer under a dress', () => {
+    const dress = choose(on, 'dress', 'sundress');
+    expect(choices(on, 'bottom').map((p) => p.id)).toContain('shorts');
+    expect(choices(dress, 'bottom').map((p) => p.id)).toEqual(['none', 'pants']);
+    expect(shown(dress).map(({ piece }) => piece.id)).toEqual(['sundress', 'none', 'sneakers']);
+    expect(choose(dress, 'dress', 'none').worn).toEqual(on.worn);
+  });
+
+  it('are taken from under a dress in a broken save', () => {
+    expect(cleanOutfit({ worn: { dress: 'sundress', bottom: 'shorts' }, under: 'shorts' })).toMatchObject({ worn: { dress: 'sundress', bottom: 'shorts' }, under: 'none' });
+  });
+
+  it('survive being saved, and never go on by themselves', () => {
+    const outfit = { ...choose(on, 'top', 'sports'), colours: { sports: 'mint', shorts: 'khaki' } };
+    expect(cleanOutfit(JSON.parse(JSON.stringify(outfit)))).toEqual(outfit);
+    expect(defaultOutfit().worn).toEqual({ top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers' });
   });
 });
 

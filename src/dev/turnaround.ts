@@ -1,5 +1,5 @@
 // The model sheets' views of the dancer at their own scale, to compare with art/dancer/sheet-clothes.jpg, with sheet-dress.jpg when she wears the
-// dress, or with sheet.jpg when she wears nothing over her own clothes. Open /dev-poses.html?turnaround while running `npm run dev`.
+// dress, sheet-athletic.jpg when she wears the sports top or the shorts, or with sheet.jpg when she wears nothing over her own clothes. Open /dev-poses.html?turnaround while running `npm run dev`.
 //   &wear=... &hair=...   clothes and hair, as in poses.ts
 //   &over        lays the sheet over it, half see-through      &mood=joy  another expression, &blink closes the eyes
 //   &turn=28     another camera angle for the 3/4 view, &head=13 how far her head turns back towards us in it
@@ -10,6 +10,7 @@ import type { Mood } from '../dancer/face.ts';
 import { look } from '../dancer/materials.ts';
 import { DancerModel, loadClothes, loadDancer, loadHair } from '../dancer/model.ts';
 import { hairOf } from '../dancer/wardrobe.ts';
+import athleticSheet from '../../art/dancer/sheet-athletic.jpg?url';
 import bareSheet from '../../art/dancer/sheet.jpg?url';
 import clothesSheet from '../../art/dancer/sheet-clothes.jpg?url';
 import dressSheet from '../../art/dancer/sheet-dress.jpg?url';
@@ -30,7 +31,8 @@ const outfit = wearFrom(q);
 const { style } = hairOf(outfit);
 const model = new DancerModel(await loadDancer(), await loadHair(style.id), style.shadows);
 model.wear(outfit, await loadClothes(outfit));
-const sheet = outfit.worn.dress !== 'none' ? dressSheet : Object.values(outfit.worn).every((p) => p === 'none') ? bareSheet : clothesSheet;
+const { top, dress, bottom } = outfit.worn;
+const sheet = dress !== 'none' ? dressSheet : top === 'sports' || bottom === 'shorts' ? athleticSheet : Object.values(outfit.worn).every((p) => p === 'none') ? bareSheet : clothesSheet;
 look.uStage.value = 0;
 const scene = new THREE.Scene();
 scene.add(model.group);

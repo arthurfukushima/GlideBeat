@@ -1,0 +1,49 @@
+// Clothes that lie on each other as she wears them: her model files and poses, without a browser.
+
+import * as THREE from 'three';
+import { describe, expect, it, vi } from 'vitest';
+import { dressed, Layers } from '../scripts/dancer/live.ts';
+import type { Dancer } from '../src/dancer/dancer.ts';
+import { POUCH, type Pouches } from '../src/dancer/pouches.ts';
+
+vi.setConfig({ testTimeout: 60000 });
+
+/** She holds a pose until everything has settled. */
+function hold(d: Dancer, pose: string) {
+  let t = 1;
+  d.relax(t);
+  d.freeze(pose, t, 0.1);
+  for (let k = 0; k < 120; k++) d.update((t += 1 / 60), 0.5, 1 / 60, 0.3);
+}
+const mesh = (d: Dancer, name: string) => (d.model as unknown as { parts: Map<string, THREE.SkinnedMesh[]> }).parts.get(name)![0];
+
+describe('the pouches', () => {
+  it('are where the code that keeps her hands off them expects them', async () => {
+    const { d } = await dressed({ top: 'sports', bottom: 'shorts' }), { geometry: g, skeleton } = mesh(d, 'short_pants_leather'), { position, skinIndex, skinWeight } = g.attributes;
+    const bone = skeleton.bones.findIndex((b) => b.name === 'pouchR'), at = d.model.rest.get('pouchR')!, { at: [x, y, z], out: [ox, oy], half } = POUCH;
+    const reach = [0, 0, 0];
+    for (let i = 0; i < position.count; i++) {
+      if (skinIndex.getX(i) !== bone || skinWeight.getX(i) < 0.99) continue;
+      const p = new THREE.Vector3().fromBufferAttribute(position, i).sub(at), [a, b] = [p.x - x, p.y - y];
+      [a * ox + b * oy, b * ox - a * oy, p.z - z].forEach((v, k) => { reach[k] = Math.max(reach[k], Math.abs(v)); });
+    }
+    reach.forEach((v, k) => expect(Math.abs(v - half[k]), `side ${k}`).toBeLessThan(0.006));
+  });
+
+  it('keep hands on her hips out, which otherwise go into them', async () => {
+    const { d, outfit } = await dressed({ top: 'sports', bottom: 'shorts' }), layers = new Layers(d, outfit), pouches = (d as unknown as { pouches: Pouches }).pouches;
+    const hands = () => layers.look().filter(({ part, over }) => over === 'pouch' && /^(arm|hand)/.test(part)).map(({ depth }) => depth);
+    for (const pose of ['shoulder', 'hipPop', 'hipPopR']) { hold(d, pose); expect(hands(), pose).toEqual([]); }
+    const outside = vi.spyOn(pouches, 'outside').mockReturnValue(false);
+    hold(d, 'shoulder');
+    expect(Math.max(...hands())).toBeGreaterThan(0.008);
+    outside.mockRestore();
+  });
+
+  it('only move her hands with these shorts on', async () => {
+    const place = async (bottom: string) => { const { d } = await dressed({ top: 'sports', bottom }); hold(d, 'hipPop'); return ['handL', 'handR'].map((n) => d.model.bone(n).getWorldPosition(new THREE.Vector3())); };
+    const [pants, bare, shorts] = [await place('pants'), await place('none'), await place('shorts')];
+    pants.forEach((p, i) => expect(p.distanceTo(bare[i])).toBeLessThan(1e-9));
+    expect(Math.max(...pants.map((p, i) => p.distanceTo(shorts[i])))).toBeGreaterThan(0.005);
+  });
+});

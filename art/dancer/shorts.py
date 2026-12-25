@@ -319,18 +319,32 @@ def place(top, bottom, share, n):
     return top + (bottom - top) * share, x, y, np.cross(x, y)
 
 
-def suspenders(base, under):
+def beside_sleeves(points):
+    """On the T-shirt the straps lie further in, or its sleeves fold over them when the arms come forward. They also reach further into the clips,
+    because the shirt hangs a little over the waistband."""
+    row_, column = np.array(points, float).T[1:]
+    x = np.array(points, float)[:, 0] + INWARDS * (1 - smooth(545, 620, row_)) * smooth(464, 490, row_) * (column < 1300)
+    end = [(x[0] + .1, row_[0] + 1.5, column[0] - .5)] if row_[0] > 700 else []
+    return end + list(zip(x, row_, column))
+
+
+INWARDS = 9
+
+
+def suspenders(base, under, on_shirt=False):
     """The left pair of straps: (part, what it is, anchor, side). What it is: 'strap', 'keeper', 'hole', 'metal' or 'slot'.
     Parts without an anchor bend with what they lie on, others are stiff. side: 0 both, else only on that side."""
+    narrow, broad = [beside_sleeves(points) if on_shirt else points for points in (NARROW, BROAD)]
+    upper = ((9.9, 10.5), 2.9, 3.2) if on_shirt else ((11.2, 10.5), 3.1, 1.8)    # smaller and higher where a sleeve can fold over it
     row = lambda p: row_of(p)
     front = lambda p: p[:, 2] > 0
     wide = lambda p: np.where(front(p), pchip(row(p), [462, 480, 500, 525, 531, 537], [20, 20, 18, 16, 15.5, 12]), pchip(row(p), [462, 490, 560], [20, 19, 14.5]))
     tab = lambda p: 2.4 * smooth(516, 526, row(p)) * front(p)
     # Where the two cross at the back, one goes over the other.
     cross = lambda p: 3.0 * (1 - smooth(11, 28, np.hypot(p[:, 0], row(p) - 612))) * ~front(p)
-    yield strap(NARROW, lambda p: np.full(len(p), 14.6), base, under, 13), 'strap', None, 0
-    yield strap(BROAD[::-1], wide, base, under, 13, tab, True), 'strap', None, -1
-    yield strap(BROAD[::-1], wide, base, under, 13, lambda p: tab(p) + cross(p), True), 'strap', None, 1
+    yield strap(narrow, lambda p: np.full(len(p), 14.6), base, under, 13), 'strap', None, 0
+    yield strap(broad[::-1], wide, base, under, 13, tab, True), 'strap', None, -1
+    yield strap(broad[::-1], wide, base, under, 13, lambda p: tab(p) + cross(p), True), 'strap', None, 1
 
     def at(r, height, x, back=False):
         p, _, _, n = lying(x, r, base, height, back)
@@ -343,12 +357,12 @@ def suspenders(base, under):
         n, up = n[i], up[i] * np.sign(up[i, 1])
         return p[i] + n * height, np.cross(up, n), up, n
 
-    for points, r, size, stroke, high in ((BROAD, 508.5, (11.2, 10.5), 3.1, 1.8), (NARROW, 617.5, (8.8, 8.8), 2.7, .6)):
+    for points, r, size, stroke, high in ((broad, 508.5, *upper), (narrow, 617.5, (8.8, 8.8), 2.7, .6)):
         p, a, b, n = on_strap(points, r, HOLD + high)
         yield frame(p, a, b, size, stroke, 2.5, 1.6, -3, 1.3), 'metal', p - a * np.sign(a[0]) * 2.5, 0    # raised shoulders push it inwards
-    p, a, b, n = on_strap(NARROW, 677, 1)
+    p, a, b, n = on_strap(narrow, 677, 1)
     yield frame(p, a, b, (9, 2.9), 0, 1.6, HOLD, -1.5, 1.2), 'keeper', p, 0
-    p, a, b, n = on_strap(NARROW, 697, HOLD + .5)
+    p, a, b, n = on_strap(narrow, 697, HOLD + .5)
     yield (*disc(p, a, b, 2), 3, 0), 'hole', p, 0
     # The clip in front: a frame at the end of the strap, and a plate that holds the waistband.
     top, n = at(706.5, 1.2, -58.8)
