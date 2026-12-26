@@ -85,7 +85,7 @@ export class App {
     this.show(this.bot && want ? 'title' : 'splash');
     if (this.bot && want) void audio.unlock().then(() => this.play(want, d ?? 'easy', Number(q.get('from') ?? 0)));
     const lost = this.lost().map((slot) => worn(save.outfit, slot).piece.name);
-    if (lost.length) this.missing(lost.join(' and '));
+    if (lost.length) this.missing(new Intl.ListFormat('en-GB').format(lost));
     requestAnimationFrame(this.loop);
   }
 
