@@ -164,7 +164,7 @@ export class Watch {
   constructor(d: Dancer, outfit: Outfit, waist: number) {
     this.d = d;
     const now = shown(outfit), dress = now.find(({ piece }) => piece.skirt)!.piece;
-    const find = (mesh: string) => meshOf(d, mesh), bonesOf = (mesh: string) => find(mesh).skeleton.bones.map((b) => b.name);
+    const find = (mesh: string) => meshOf(d, mesh), bonesOf = (mesh: string) => find(mesh).bones;
     const geo = find(dress.id).geometry, at = geo.attributes.position;
     // The dress itself is the largest part that hangs together; bows and tails lie on it.
     const all = [...geo.index!.array], root = all.map((_, i) => i), same = new Map<string, number>();
@@ -284,8 +284,7 @@ export class Watch {
   }
 }
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
-/** What draws a mesh of a file. */
-const meshOf = (d: Dancer, name: string) => (d.model as unknown as { parts: Map<string, THREE.SkinnedMesh[]> }).parts.get(name)![0];
+const meshOf = (d: Dancer, name: string) => d.model.meshes.get(name)!;
 
 /** What she can have on besides a dress, from her skin outwards. Gloves are only over her arms. Something comes through where a point is on the wrong side of a layer that covers it when she stands. */
 const LAYERS: [string, RegExp][] = [
@@ -315,9 +314,9 @@ export class Layers {
     this.d = d;
     const names = ['skin', ...visible(outfit)].filter((m) => !/lines|shade|soles/.test(m));
     this.all = names.map((mesh) => {
-      const { geometry: geo, skeleton } = meshOf(d, mesh), at = geo.attributes.position, known = new Map<string, number>();
+      const { geometry: geo, bones } = meshOf(d, mesh), at = geo.attributes.position, known = new Map<string, number>();
       const same = Array.from({ length: at.count }, (_, i) => { const key = [at.getX(i), at.getY(i), at.getZ(i)].map((v) => Math.round(v * 2e4)).join(); return known.get(key) ?? (known.set(key, i), i); });
-      return { mesh, geo, names: skeleton.bones.map((b) => b.name), pts: Float32Array.from(at.array), tris: [...geo.index!.array], same, n: new Float32Array(at.count * 3) };
+      return { mesh, geo, names: bones, pts: Float32Array.from(at.array), tris: [...geo.index!.array], same, n: new Float32Array(at.count * 3) };
     });
     this.layers = LAYERS.map(([name, r]) => ({ name, skins: this.all.filter(({ mesh }) => r.test(mesh)) }));
     this.all.forEach(normals);

@@ -15,12 +15,11 @@ function hold(d: Dancer, pose: string) {
   d.freeze(pose, t, 0.1);
   for (let k = 0; k < 120; k++) d.update((t += 1 / 60), 0.5, 1 / 60, 0.3);
 }
-const mesh = (d: Dancer, name: string) => (d.model as unknown as { parts: Map<string, THREE.SkinnedMesh[]> }).parts.get(name)![0];
 
 describe('the pouches', () => {
   it('are where the code that keeps her hands off them expects them', async () => {
-    const { d } = await dressed({ top: 'sports', bottom: 'shorts' }), { geometry: g, skeleton } = mesh(d, 'short_pants_leather'), { position, skinIndex, skinWeight } = g.attributes;
-    const bone = skeleton.bones.findIndex((b) => b.name === 'pouchR'), at = d.model.rest.get('pouchR')!, { at: [x, y, z], out: [ox, oy], half } = POUCH;
+    const { d } = await dressed({ top: 'sports', bottom: 'shorts' }), { geometry: g, bones } = d.model.meshes.get('short_pants_leather')!, { position, skinIndex, skinWeight } = g.attributes;
+    const bone = bones.indexOf('pouchR'), at = d.model.rest.get('pouchR')!, { at: [x, y, z], out: [ox, oy], half } = POUCH;
     const reach = [0, 0, 0];
     for (let i = 0; i < position.count; i++) {
       if (skinIndex.getX(i) !== bone || skinWeight.getX(i) < 0.99) continue;

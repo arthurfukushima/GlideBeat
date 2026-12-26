@@ -61,8 +61,8 @@ const toStyle = async (p: Page, tab: string) => {
 const pick = (p: Page, id: string) => p.tap(`[data-act=piece][data-id=${id}]`);
 /** Which of her clothes show, and what the game has saved. */
 const clothes = (p: Page) => p.evaluate(() => {
-  const { parts } = (window.__gb.app.stage.dancer as unknown as { model: { parts: Map<string, { visible: boolean }[]> } }).model;
-  return ['cami', 'tee', 'sundress', 'shorts', 'pants', 'skin_shoes', 'sneakers', 'sandals'].filter((name) => parts.get(name)?.[0].visible).join(' ');
+  const { shows } = (window.__gb.app.stage.dancer as unknown as { model: { shows: Set<string> } }).model;
+  return ['cami', 'tee', 'sundress', 'shorts', 'pants', 'skin_shoes', 'sneakers', 'sandals'].filter((name) => shows.has(name)).join(' ');
 });
 const saved = (p: Page) => p.evaluate(() => { const { worn, under } = window.__gb.save.outfit; return `${worn.top} ${worn.dress} ${worn.bottom} ${worn.shoes} ${under}`; });
 /** Compares both, once they are as expected or a moment has passed. */
@@ -261,8 +261,8 @@ async function style(b: Browser) {
   const p = await open(b, 'style', '', { width: 390, height: 844 });
   /** Meshes on show, and the bones of her hairstyle. */
   const look = () => p.evaluate(() => {
-    const { model } = window.__gb.app.stage.dancer as unknown as { model: { parts: Map<string, { visible: boolean }[]>; bones: Map<string, unknown>; dyes: Map<string, { uMain: { value: { getHexString(): string } } }> } };
-    return { on: [...model.parts].filter(([, [o]]) => o.visible).map(([name]) => name), bones: [...model.bones.keys()], tee: model.dyes.get('tee')!.uMain.value.getHexString() };
+    const { model } = window.__gb.app.stage.dancer as unknown as { model: { shows: Set<string>; bones: Map<string, unknown>; dyes: Map<string, { uMain: { value: { getHexString(): string } } }> } };
+    return { on: [...model.shows], bones: [...model.bones.keys()], tee: model.dyes.get('tee')!.uMain.value.getHexString() };
   });
   const wears = async (when: string) => {
     const l = await look();
