@@ -40,6 +40,14 @@ describe('the pouches', () => {
     outside.mockRestore();
   });
 
+  it('keep hands in gloves out too, which are thicker', async () => {
+    const { d, outfit } = await dressed({ top: 'sports', bottom: 'shorts', gloves: 'gloves' }), layers = new Layers(d, outfit);
+    for (const pose of ['shoulder', 'shoulderR', 'hipPop', 'hipPopR']) {
+      hold(d, pose);
+      expect(layers.look().filter(({ part, over, depth }) => over === 'pouch' && /^(arm|hand)/.test(part) && depth > 0.001).map(({ depth }) => depth), pose).toEqual([]);
+    }
+  });
+
   it('only move her hands with these shorts on', async () => {
     const place = async (bottom: string) => { const { d } = await dressed({ top: 'sports', bottom }); hold(d, 'hipPop'); return ['handL', 'handR'].map((n) => d.model.bone(n).getWorldPosition(new THREE.Vector3())); };
     const [pants, bare, shorts] = [await place('pants'), await place('none'), await place('shorts')];
@@ -52,7 +60,7 @@ describe('clothes on top of each other', () => {
   // Two places are known and look right: the skin of a raised arm over the armhole, and a thigh in front of a pouch. scripts/dancer/through.ts looks at all poses.
   const known = /^skin_(top|sports) > top$|^cloth[LR] > pouch$/;
   it.each(['sports', 'tee', 'none'])('stay in their order with the shorts and top "%s"', async (top) => {
-    const { d, outfit } = await dressed({ top, bottom: 'shorts' }), layers = new Layers(d, outfit);
+    const { d, outfit } = await dressed({ top, bottom: 'shorts', shoes: 'boots', gloves: 'gloves' }), layers = new Layers(d, outfit);
     for (const pose of ['neutral', 'squat', 'lunge', 'elbowR', 'slump', 'bodyWaveB', 'floorSlap']) {
       hold(d, pose);
       const wrong = layers.look().filter(({ part, over, seen, depth }) => seen && depth > 0.006 && !known.test(`${part} > ${over}`));

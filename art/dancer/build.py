@@ -30,6 +30,7 @@ import body
 import boots
 import clothes
 import dress as sundress
+import gloves
 import hair
 import hairstyles
 import head as skull
@@ -121,6 +122,7 @@ PARTS = {
     'sports': (sports.cloth, (-122, FLOOR - 684, -84), (0, FLOOR - 446, 100), True, 2900, 2.0),
     'short pants': (shorts.cloth, (-122, FLOOR - 872, -84), (0, FLOOR - 696, 92), True, 2200, 2.0),
     'boot': (boots.leather, (-104, 4, -66), (-22, FLOOR - 1204, 96), False, 1250, 1.5),
+    'glove': (gloves.leather, (-276, FLOOR - 842, -40), (-170, FLOOR - 734, 42), False, 760, 1.5),
     'sandal foot': (sandals.foot, (-100, 0, -62), (-30, FLOOR - 1238, 96), False, 1500, 1.5),
 }
 
@@ -969,13 +971,14 @@ def apart(name, end, all_of, any_of=None):
 
 
 # Ends that other pieces hide: of the shirt and the camisole, which shorts take in, the waistbands made to lie under a top (a short top brings others),
-# the skin only the cream shorts need, and the skin a sports top covers.
+# the skin only the cream shorts need, and the skin that a sports top and gloves cover.
 tucked = lambda by: lambda q: shorts.below(q) > by
 above = lambda row: lambda q: FLOOR - q[:, 1] < row
 for name, end, *tests in (('tee', 'tee_hem', *[tucked(shorts.TUCK)] * 2), ('tee_lines', 'tee_hem_lines', *[tucked(shorts.TUCK)] * 2),   # the points where shirt and end meet stay where they are
                           ('cami', 'cami_hem', tucked(3)), ('lines_top', 'lines_hem', tucked(3)), ('pants', 'pants_top', above(880), above(871)), ('pants_lines', 'pants_top_lines', above(880), above(871)), ('shorts', 'shorts_top', above(748)), ('skin_bottom', 'skin_seat', above(858), above(848)),
                           ('skin_top', 'skin_vest', lambda q: np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -2),
-                          ('skin_top', 'skin_fold', lambda q: sports.fold(q) > 0, lambda q: sports.fold(q) > 11)):
+                          ('skin_top', 'skin_fold', lambda q: sports.fold(q) > 0, lambda q: sports.fold(q) > 11),
+                          ('skin', 'skin_hands', lambda q: gloves.beneath(q) > 0)):
     apart(name, end, *tests)
     log(name, 'and', end, *(sum(map(len, L[k].f)) for k in (name, end)))
 
@@ -1352,7 +1355,60 @@ def make_shorts():
     return own, None
 
 
-OWN_FILES = {'sports': make_sports, 'shorts': make_shorts, 'sundress': make_sundress, 'sandals': make_sandals, 'boots': make_boots}
+def make_gloves():
+    own = {name: Layer() for name in ('gloves', 'gloves_lines', 'gloves_bands', 'gloves_metal')}
+    leather, marks, cloth, metal = own.values()
+    hold = lambda q: rig.rigid(q, 'handL')
+    steel = np.array([rgb(METAL), rgb(METAL), rgb(METAL_DARK), rgb('#1a1110')])
+
+    def bind(q):
+        """Like her skin, but all of it keeps to the hand and not to forearm or fingers, except for the thumb."""
+        w = rig.upper(q)
+        for i, name in enumerate(rig.NAMES):
+            if name not in ('handL', 'thumbL1', 'thumbL2'):
+                w[:, rig.INDEX['handL']] += w[:, i]
+                w[:, i] = 0
+        return w
+
+    def put(layer, part, weights, colours=TONES, solid=True):
+        v, f, n, tone, line = part
+        layer.add(v, f, colours[tone], weights(v), n, ink=line, solid=solid)
+
+    field = gloves.leather
+    v, f, _ = trim(*R['glove'][:2], gloves.sleeve(R['glove'][0]))
+    v, f = opened('gloves', v, f, field, (gloves.thumb_end,), bind, 1.7, 7, 1, layers=own, step=4, k=3, exact=True)
+    leather.add(v, f, PLAIN, bind(v), slope(field, v))
+    harden('gloves', layers=own)
+    drawn('gloves', ('gloves',), own)
+    for name in gloves.ENDS:
+        part, seams, e = gloves.finger(name)
+        on = lambda q: rig.rigid(q, name + 'L1')
+        put(leather, part, on)
+        for p, n in seams:
+            side = np.cross(e, n)
+            wide = np.array([.4, 1, 1, .8])[:, None] * .55
+            m, n = len(p), np.tile(n, (len(p), 1))
+            q = np.r_[p - side * wide, p + side * wide] + np.tile(n, (2, 1)) * .6
+            marks.add(q, facing(q, np.array([(i, i + 1, m + i + 1, m + i) for i in range(m - 1)]), np.tile(n, (2, 1))), STITCH, on(q), np.tile(n, (2, 1)))
+    put(leather, gloves.cuff(), hold)
+    for p in gloves.cuff_seams():
+        seam(p, 1.2, STITCH, marks, gloves.on_cuff, hold, step=6.5)
+    upper_, lower_ = gloves.bands()
+    put(cloth, upper_, rig.upper)
+    put(cloth, lower_, hold)
+    for p in gloves.wrinkles():
+        seam(p, 1.1, STITCH, own['gloves_lines'], shift(body.upper, -1.4), rig.upper, step=6)
+    plate, more = gloves.plate()
+    put(metal, plate, hold, steel)
+    for q, g, n in more:
+        metal.add(q, g, rgb(METAL_DARK), hold(q), n, ink=0, solid=False)
+    for part in gloves.studs():
+        put(metal, part, hold, steel)
+    twin(own, lambda v, w: w[:, rig.OTHER])
+    return own, None
+
+
+OWN_FILES = {'sports': make_sports, 'shorts': make_shorts, 'sundress': make_sundress, 'sandals': make_sandals, 'boots': make_boots, 'gloves': make_gloves}
 for name, make in OWN_FILES.items():
     if not ONLY or name in ONLY:
         layers, extras = make()

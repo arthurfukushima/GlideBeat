@@ -126,7 +126,7 @@ WAVE_SHINE = [('back', [(1655, 468), (1652, 490), (1660, 512), (1672, 526)], 9),
 
 # ---------------------------------------------------------------- the clothes of sheet-clothes.jpg
 # Lines: view, points, width. Shades: view, runs of points; each run is a smooth curve and they meet in corners.
-CLOTHES = {k: {'lines': [], 'shades': []} for k in ('tee', 'pants', 'sneakers', 'sports', 'short_pants', 'boots')}
+CLOTHES = {k: {'lines': [], 'shades': []} for k in ('tee', 'pants', 'sneakers', 'sports', 'short_pants', 'boots', 'gloves')}
 
 
 def mark(piece, kind, view, shape, *width, both=True):
@@ -231,3 +231,6 @@ mark('boots', 'lines', 'back', [(1786, 1238), (1786.4, 1255), (1786.2, 1271)], 1
 mark('boots', 'lines', 'back', [(1797, 1238), (1796.6, 1255), (1796.8, 1271)], 1.2, both=False)
 mark('boots', 'lines', 'back', [(1777, 1267), (1791, 1265.4), (1806, 1267.4)], 1.0, both=False)
 mark('boots', 'lines', 'back', [(1790.6, 1276), (1790.8, 1287)], 1.0, both=False)
+# Gloves: the right one, as it is on the left of the front view and on the right of the back view
+mark('gloves', 'lines', 'front', [(140.5, 766), (131.5, 778), (127.5, 788), (127.5, 795)], 1.1, both=False)
+mark('gloves', 'lines', 'back', [(1941, 778), (1948, 790), (1960, 799), (1967, 807)], 1.2, both=False)

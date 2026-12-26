@@ -12,6 +12,8 @@ const WIDE = 0.0735, DEEP = 0.097;
 const MOST = 0.85;
 /** Places along an arm that keep off the pouches: metres past her wrist, and how thick it is there. */
 const ARM = [[0.06, 0.04], [0, 0.036], [-0.08, 0.042]] as const;
+/** The same in gloves with their cuffs. */
+const GLOVED = [[0.06, 0.05], [0, 0.045], [-0.04, 0.05], [-0.08, 0.044]] as const;
 /** How far beside a pouch an arm begins to move away. */
 const NEAR = 0.05;
 
@@ -22,9 +24,11 @@ const smooth = (x: number) => { const k = Math.min(1, Math.max(0, x)); return k 
 export class Pouches {
   private readonly sides: { side: number; bone: THREE.Bone; thigh: THREE.Bone; at: THREE.Vector3 }[];
   private readonly hips: THREE.Bone;
+  private readonly arm: readonly (readonly [number, number])[];
 
-  constructor(model: DancerModel) {
+  constructor(model: DancerModel, gloves = false) {
     this.hips = model.bone('hips');
+    this.arm = gloves ? GLOVED : ARM;
     this.sides = (['L', 'R'] as const).map((s, i) => ({ side: i ? 1 : -1, bone: model.bone(`pouch${s}`), thigh: model.bone(`thigh${s}`), at: model.rest.get(`pouch${s}`)!.clone().sub(model.rest.get('hips')!) }));
   }
 
@@ -53,7 +57,7 @@ export class Pouches {
     const [ox, oy] = POUCH.out, { half, at } = POUCH;
     let most = 0;
     along.subVectors(wrist, elbow).normalize();
-    for (const { side, bone } of this.sides) for (const [far, thick] of ARM) {
+    for (const { side, bone } of this.sides) for (const [far, thick] of this.arm) {
       p.copy(wrist).addScaledVector(along, far).sub(bone.position).applyQuaternion(q.copy(bone.quaternion).invert());
       const x = p.x * side - at[0], y = p.y - at[1], off = x * ox + y * oy;
       const near = Math.min(smooth((half[1] + NEAR - Math.abs(y * ox - x * oy)) / NEAR), smooth((half[2] + NEAR - Math.abs(p.z - at[2])) / NEAR)), more = near * (half[0] + thick - off);

@@ -25,7 +25,7 @@ const LOOKS: Record<string, Look> = {
   headskin: { edge: -2, inside: ['#ddb2a1', 0.7], scalp: HAIR },
   fringe: hairLook(0.7), fringe_lines: HAIR_LINES,
   cami: CREAM, cami_hem: CREAM, cream_waist: CREAM,
-  short_pants_shade: LINES, short_pants_metal: METAL, suspenders_metal: { ...METAL, over: true }, suspenders_tee_metal: { ...METAL, over: true },
+  short_pants_shade: LINES, short_pants_metal: METAL, gloves_metal: METAL, suspenders_metal: { ...METAL, over: true }, suspenders_tee_metal: { ...METAL, over: true },
   soles: { shade: '#d9d3ca', edge: 0.2, inside: ['#bdb3a5', 0.7, false, true] },
   boots_soles: { shade: '#c4b9b2', edge: 0.2, inside: ['#2a211d', 0.7, false, true] },
   lines: LINES, lines_top: LINES, lines_shoulders: LINES, lines_bottom: LINES, lines_ankles: LINES, lines_shoes: LINES, sandals_lines: LINES, lines_hem: LINES, waist_lines: LINES,
@@ -45,6 +45,7 @@ const DYED: Record<string, Pick<ToonOptions, 'edge' | 'flat' | 'over' | 'accent'
   boots: { edge: 0.36, brown: true }, boots_shaft: { edge: 0.36, brown: true }, boots_slim: { edge: 0.36, brown: true }, boots_lines: { flat: true, brown: true }, boots_shaft_lines: { flat: true, brown: true }, boots_slim_lines: { flat: true, brown: true },
   boots_shine: { flat: true, accent: 'shine' },
   boots_laces: { edge: 0.6, brown: true, accent: 'own' }, boots_shaft_laces: { edge: 0.6, brown: true, accent: 'own' }, boots_slim_laces: { edge: 0.6, brown: true, accent: 'own' }, boots_socks: { edge: 0.36, brown: true, accent: 'own' },
+  gloves: { edge: 0.42, brown: true }, gloves_lines: { flat: true, brown: true }, gloves_bands: { edge: 0.42, brown: true, accent: 'own' },
 };
 
 export interface DancerFile { meshes: Map<string, THREE.BufferGeometry>; bones: Map<string, THREE.Vector3>; print?: Print }
@@ -153,7 +154,7 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.armpits }, skin_top: { ...SKIN, armpits: this.armpits }, skin_fold: { ...SKIN, armpits: this.armpits }, skin_vest: { ...SKIN, armpits: this.armpits }, skin_sports: { ...SKIN, armpits: this.armpits }, skin_bottom: { ...SKIN, skirt: this.skirt }, skin_seat: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, shorts_top: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt }, lines_legs: { ...LINES, skirt: this.skirt } };
+    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.armpits }, skin_hands: { ...SKIN, armpits: this.armpits }, skin_top: { ...SKIN, armpits: this.armpits }, skin_fold: { ...SKIN, armpits: this.armpits }, skin_vest: { ...SKIN, armpits: this.armpits }, skin_sports: { ...SKIN, armpits: this.armpits }, skin_bottom: { ...SKIN, skirt: this.skirt }, skin_seat: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, shorts_top: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt }, lines_legs: { ...LINES, skirt: this.skirt } };
     for (const slot of SLOTS) for (const piece of pieces(slot)) {
       const dye = this.dyes.get(piece.id);
       if (dye) for (const name of meshesOf(piece)) if (name in DYED) looks[name] = { ...DYED[name], dye, print, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };

@@ -59,7 +59,7 @@ def slimmer(P):
     """The front of the shaft where it goes into long pants: moved back as far as their cuff needs."""
     row, middle = row_of(P), SIDE - 1311.0
     front = curve(row, [(r, SIDE - f) for r, _, _, f, _ in SHAFT[1:]])
-    slim = curve(row, [(1238, 1293), (1256, 1291.6), (1264, 1289), (1269, 1283.4), (1274, 1273.6), (1279, 1264.6), (SPLIT, 1260.8)])
+    slim = curve(row, [(1238, 1290.8), (1256, 1290.4), (1264, 1289), (1269, 1283.4), (1274, 1273.6), (1279, 1264.6), (SPLIT, 1260.8)])
     k = np.where(row < SPLIT, np.minimum(1, (SIDE - slim - middle) / (front - middle)), 1)
     return np.c_[P[:, 0], P[:, 1], np.where(P[:, 2] > middle, middle + (P[:, 2] - middle) * k, P[:, 2])]
 

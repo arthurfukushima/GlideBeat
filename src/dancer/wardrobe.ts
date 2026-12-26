@@ -184,6 +184,24 @@ export const WARDROBE = {
       ],
     },
   ],
+  gloves: [
+    { id: 'none', name: 'None', meshes: ['skin_hands'], colours: [] },
+    {
+      id: 'gloves', name: 'Gloves', meshes: ['gloves', 'gloves_lines', 'gloves_bands', 'gloves_metal'], file: true,
+      colours: [
+        gear('#4c4543', 'red', 'Red', '#9a4f47', '#6b3632', '#2a1512'),
+        gear('#8c8a8c', 'black', 'Black', '#45434a'),
+        gear('#463a34', 'brown', 'Brown', '#8a5c40'),
+        gear('#6f4f38', 'sand', 'Sand', '#d3b183'),
+        gear('#4b4a4c', 'white', 'White', '#f2ede3'),
+        gear('#c6c9d4', 'navy', 'Navy', '#3f4c78'),
+        gear('#2f3a5c', 'sky', 'Sky blue', '#9fcbeb'),
+        gear('#3d4a45', 'mint', 'Mint', '#a9dec5'),
+        gear('#4a4048', 'pink', 'Pink', '#eda3b8'),
+        gear('#4a4458', 'lavender', 'Lavender', '#b9a9e0'),
+      ],
+    },
+  ],
 } satisfies Record<string, Piece[]>;
 
 /** Three flat tones were not enough for her hair: its colour, its ends, the valleys of its waves, its inner side, crisp shadows, two kinds of
@@ -231,7 +249,7 @@ export const pieces = (slot: Slot): Piece[] => WARDROBE[slot];
 export interface Outfit { hair: string; hairColour: string; worn: Record<Slot, string>; under: string; colours: Record<string, string> }
 
 /** T-shirt, pants and sneakers in the sheet's colours. */
-export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers' }, under: 'none', colours: {} });
+export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers', gloves: 'none' }, under: 'none', colours: {} });
 
 /** Whether two pieces can be worn together. */
 export const goWith = (a: Piece, b: Piece) => ![[a, b], [b, a]].some(([x, y]) => x.skirt && (y.skirt || y.pouches));

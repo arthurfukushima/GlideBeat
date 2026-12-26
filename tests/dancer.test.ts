@@ -121,7 +121,7 @@ it('stays small enough for phones, whatever she wears', () => {
   const clothing = Math.max(...outfits.map(({ names }) => sums(names)));
   expect(sum(dancer, BODY) + clothing + Math.max(...hair.map(({ g }) => sum(g, meshes(g))))).toBeLessThan(65_000);
   // Pieces with a limit of their own, with all skin and lines they show next to whatever else she wears.
-  for (const [slot, id, most] of [['top', 'sports', 9_500], ['bottom', 'shorts', 10_500], ['shoes', 'boots', 9_500]] as const) {
+  for (const [slot, id, most] of [['top', 'sports', 9_500], ['bottom', 'shorts', 10_500], ['shoes', 'boots', 9_500], ['gloves', 'gloves', 5_500]] as const) {
     const piece = pieces(slot).find((p) => p.id === id)!, own = new Set(meshesOf(piece));
     expect(Math.max(...outfits.filter(({ on }) => on.includes(piece)).map(({ names }) => sums(names.filter((n) => own.has(n))))), id).toBeLessThan(most);
   }

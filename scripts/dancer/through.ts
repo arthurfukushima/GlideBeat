@@ -2,7 +2,7 @@
 // hips, shorts that show. Without one (--dress none): skin, tops, waistbands and suspenders that come through each other, and arms and hands in the pouches.
 //   node scripts/dancer/through.ts                           all poses and moves in the sundress, for everything she can wear under it
 //   node scripts/dancer/through.ts --only kick,spinR         some poses and moves
-//   node scripts/dancer/through.ts --under pants --shoes sneakers --fps 20 --part poses
+//   node scripts/dancer/through.ts --under pants --shoes sneakers --gloves gloves --fps 20 --part poses
 //   node scripts/dancer/through.ts --dress none --top sports,tee --bottom shorts --shoes none      what several pieces do to each other. Places nobody sees
 //     from any side, because something else is in front of them, are only listed with --all. --where adds the deepest place in the units of the model sheet:
 //     off the middle, row, to the front
@@ -26,7 +26,7 @@ interface Line { at: number; kind: 'poses' | 'moves' | 'songs'; found: boolean; 
 
 const args = process.argv.slice(2);
 const dress = option(args, 'dress', 'sundress'), skirt = dress !== 'none', unders = option(args, skirt ? 'under' : 'bottom', skirt ? 'none,pants' : 'shorts').split(',');
-const shoes = option(args, 'shoes', skirt ? 'none,sandals,sneakers' : 'none').split(','), tops = skirt ? ['none'] : option(args, 'top', 'sports,tee,none').split(',');
+const gloves = option(args, 'gloves', 'none'), shoes = option(args, 'shoes', skirt ? 'none,sandals,sneakers' : 'none').split(','), tops = skirt ? ['none'] : option(args, 'top', 'sports,tee,none').split(',');
 const only = option(args, 'only', ''), fps = Number(option(args, 'fps', '60')), part = option(args, 'part', 'poses,moves'), all = flag(args, 'all'), every = Number(option(args, 'every', '3')), where = flag(args, 'where');
 const songs = option(args, 'song', ''), diffs = option(args, 'diff', 'normal,hard').split(',') as ('normal' | 'hard')[];
 /** What may come through in a song: this many metres for this many seconds, twice as much for a moment, and this many square centimetres of her shorts. */
@@ -44,7 +44,7 @@ if (!share) {
   for (const top of tops) for (const under of unders) for (const shoe of songs && !args.includes('--shoes') ? ['none'] : shoes) {
     const lines = (await Promise.all(Array.from({ length: PROGRAMS }, (_, i) => run(top, under, shoe, i)))).flat().sort((a, b) => a.at - b.at);
     for (const kind of songs ? ['songs'] : ['poses', 'moves'].filter((k) => part.includes(k))) {
-      console.log(`${skirt ? dress : top}, ${under}, ${shoe}: ${kind === 'poses' ? 'held poses' : `${kind} at ${fps} frames per second`}`);
+      console.log(`${skirt ? dress : top}, ${under}, ${shoe}${gloves === 'none' ? '' : `, ${gloves}`}: ${kind === 'poses' ? 'held poses' : `${kind} at ${fps} frames per second`}`);
       for (const { text } of lines.filter((l) => l.kind === kind && (l.found || all))) console.log(text);
     }
     const found = (kind: string) => lines.filter((l) => l.kind === kind && l.found).length;
@@ -90,7 +90,7 @@ function say(at: number, kind: Line['kind'], name: string, seen: Look[], dt: num
   console.log(JSON.stringify(line));
 }
 
-const { d, outfit } = await dressed({ dress, top: tops[0], under: unders[0], bottom: unders[0], shoes: shoes[0] }), dt = 1 / fps;
+const { d, outfit } = await dressed({ dress, top: tops[0], under: unders[0], bottom: unders[0], shoes: shoes[0], gloves }), dt = 1 / fps;
 const watch = skirt ? new Watch(d, outfit, WAIST) : undefined, layers = skirt ? undefined : new Layers(d, outfit);
 function look(): Look {
   if (watch) { const seen = watch.look(true); return { skirt: seen, slips: seen.through.map(({ part, mesh, depth }) => ({ key: `${part} (${mesh})`, depth })) }; }

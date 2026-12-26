@@ -282,7 +282,7 @@ export class Dancer {
     const now = shown(outfit).map(({ piece }) => piece), skirt = now.map(({ id }) => SKIRTS[id]).find(Boolean);
     this.padding = now.reduce((sum, { thick = 0 }) => sum + thick, 0);
     this.paddingFront = now.reduce((sum, { front = 0 }) => sum + front, 0);
-    this.pouches = now.some(({ pouches }) => pouches) ? new Pouches(this.model) : undefined;
+    this.pouches = now.some(({ pouches }) => pouches) ? new Pouches(this.model, outfit.worn.gloves !== 'none') : undefined;
     this.trousers = now.some(({ trousers }) => trousers);
     if (skirt !== this.cloth?.skirt) this.cloth = skirt && new Cloth(skirt, this.model);
     // A pose she holds may look different in a skirt.

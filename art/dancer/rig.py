@@ -1,4 +1,5 @@
 """Skeleton and skin weights. Weights are worked out from positions alone, so skin and the cloth over it move together."""
+import re
 import numpy as np
 import body as B
 import dress
@@ -55,7 +56,7 @@ OWN['shorts'] = ['pouchL', 'pouchR']
 BONES |= {'pouchL': sportswear.POUCH, 'pouchR': mirror(sportswear.POUCH)}
 NAMES = list(BONES)
 INDEX = {n: i for i, n in enumerate(NAMES)}
-OTHER = [INDEX.get(n[:-1] + {'L': 'R', 'R': 'L'}.get(n[-1], '-'), i) for i, n in enumerate(NAMES)]   # the same bone on her other side
+OTHER = [INDEX.get(re.sub(r'[LR](?=\d?$)', lambda m: 'LR'[m[0] == 'L'], n), i) for i, n in enumerate(NAMES)]   # the same bone on her other side
 
 
 def blank(n):

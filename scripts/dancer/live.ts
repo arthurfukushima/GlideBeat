@@ -26,11 +26,11 @@ function read(name: string) {
 }
 
 /** Her in an outfit. `under` is what she wears under a dress. */
-export async function dressed(o: { hair?: string; top?: string; dress?: string; under?: string; bottom?: string; shoes?: string } = {}) {
+export async function dressed(o: { hair?: string; top?: string; dress?: string; under?: string; bottom?: string; shoes?: string; gloves?: string } = {}) {
   const outfit: Outfit = defaultOutfit();
   outfit.hair = o.hair ?? 'bob';
   outfit.under = o.under ?? 'none';
-  outfit.worn = { ...outfit.worn, top: o.top ?? 'tee', dress: o.dress ?? 'none', bottom: o.bottom ?? 'pants', shoes: o.shoes ?? 'none' };
+  outfit.worn = { ...outfit.worn, top: o.top ?? 'tee', dress: o.dress ?? 'none', bottom: o.bottom ?? 'pants', shoes: o.shoes ?? 'none', gloves: o.gloves ?? 'none' };
   const { style } = hairOf(outfit);
   const d = new Dancer(await read('dancer'), await read(`hair/${style.id}`), style);
   const clothes = shown(outfit).filter(({ piece }) => piece.file);
@@ -287,9 +287,10 @@ const clamp = (x: number) => Math.min(1, Math.max(0, x));
 /** What draws a mesh of a file. */
 const meshOf = (d: Dancer, name: string) => (d.model as unknown as { parts: Map<string, THREE.SkinnedMesh[]> }).parts.get(name)![0];
 
-/** What she can have on besides a dress, from her skin outwards. Something comes through where a point is on the wrong side of a layer that covers it when she stands. */
+/** What she can have on besides a dress, from her skin outwards. Gloves are only over her arms. Something comes through where a point is on the wrong side of a layer that covers it when she stands. */
 const LAYERS: [string, RegExp][] = [
-  ['skin', /^(skin(_top|_fold|_vest|_sports|_bottom|_seat|_ankles)?|waist_skin|short_pants_skin)$/], ['top', /^(cami(_hem)?|tee(_hem|_tucked)?|sports(_edge)?)$/],
+  ['skin', /^(skin(_top|_fold|_vest|_sports|_bottom|_seat|_ankles|_hands)?|waist_skin|short_pants_skin)$/], ['socks', /^boots_socks$/], ['boots', /^boots(_shaft|_slim)?$/], ['gloves', /^gloves(_bands)?$/],
+  ['top', /^(cami(_hem)?|tee(_hem|_tucked)?|sports(_edge)?)$/],
   ['bottom', /^((shorts|pants)(_top)?|(cream|pants)_waist|short_pants)$/], ['belt', /^short_pants_leather$/], ['suspenders', /^suspenders(_tee)?(_metal)?$/],
 ];
 /** How far a layer is looked for: over a point at rest, over it in a pose, and under a point that came through. */
@@ -322,18 +323,19 @@ export class Layers {
     this.all.forEach(normals);
     const boxes = this.layers.map(({ skins }) => skins.map((s) => new Boxes(s.pts, s.tris))), from = new THREE.Vector3(), to = new THREE.Vector3(), n = new THREE.Vector3();
     const strongest = ({ geo: { attributes: { skinIndex: s, skinWeight: w } }, names }: Skin, i: number) => names[s.getComponent(i, [0, 1, 2, 3].reduce((x, y) => (w.getComponent(i, y) > w.getComponent(i, x) ? y : x)))];
-    const samples = (s: Skin) => [...[...new Set(s.tris)].map((i) => [i]), ...Array.from({ length: s.tris.length / 3 }, (_, t) => s.tris.slice(t * 3, t * 3 + 3))].filter((p) => !/^(arm|fore|twist|hand|thumb|index|middle|ring|little|head)/.test(strongest(s, p[0])));
+    // Her arms are only under gloves, and nothing else is. Fingers go in and out of theirs when they bend.
+    const samples = (s: Skin, arms = false) => [...[...new Set(s.tris)].map((i) => [i]), ...Array.from({ length: s.tris.length / 3 }, (_, t) => s.tris.slice(t * 3, t * 3 + 3))].filter((p) => (arms ? /^(fore|twist|hand)/.test(strongest(s, p[0])) : !/^(arm|fore|twist|hand|thumb|index|middle|ring|little|head)/.test(strongest(s, p[0]))));
     const near = (list: Boxes[], way: number) => { to.copy(from).addScaledVector(n, way); return Math.min(...list.flatMap((b) => b.cross(from, to))) * Math.abs(way); };
     /** It lies on this already as modelled: right above it, and facing the same way. */
     const on = (list: Boxes[]) => list.some((b) => { const far = b.far(from); return far < 0.012 && OFF.dot(FACE) > far * 0.8 && FACE.dot(n) > 0.5; });
     this.layers.forEach(({ name, skins }, inner) => this.layers.forEach(({ name: outer }, over) => {
       // A wide top hangs over what she wears below, a narrow one goes into it.
-      if (over <= inner && !(name === 'bottom' && outer === 'top')) return;
+      if ((over <= inner && !(name === 'bottom' && outer === 'top')) || name === 'gloves') return;
       for (const skin of skins) {
         // Skin belongs under all cloth, even where it comes out already as modelled. Of cloth that is only known where it is clearly under something:
         // loops go over the belt, hems are folded round.
         const sure = name === 'skin' && outer !== 'suspenders';
-        const tests = samples(skin).filter((p) => { middle(skin, p, from, n); return near(boxes[over], REACH.rest) <= REACH.rest ? sure || near(boxes[over], -REACH.under) > REACH.under : sure && on(boxes[over]); });
+        const tests = samples(skin, outer === 'gloves').filter((p) => { middle(skin, p, from, n); return near(boxes[over], REACH.rest) <= REACH.rest ? sure || near(boxes[over], -REACH.under) > REACH.under : sure && on(boxes[over]); });
         if (tests.length) this.pairs.push({ skin, over, tests });
       }
     }));
@@ -343,10 +345,10 @@ export class Layers {
       const [first] = on.flatMap((i) => this.layers[i].skins.map((s, k) => ({ on: s, far: boxes[i][k].far(from), same: FACE.dot(n) > 0.3 }))).sort((a, b) => a.far - b.far);
       return first?.far < 0.02 && first.same && !/^pouch/.test(strongest(s, p[0])) ? [{ p, far: first.far, on: first.on }] : [];
     }) }));
-    lie(this.layers[4].skins, 0, 1);
-    lie(this.all.filter(({ mesh }) => mesh === 'short_pants_metal'), 2);
-    if (shown(outfit).some(({ piece }) => piece.pouches)) for (const side of [-1, 1]) for (const [part, mesh, r] of [['arm', 'skin', /^(arm|fore|twist)/], ['hand', 'skin', /^(hand|thumb|index|middle|ring|little)/], ['cloth', 'short_pants', /./]] as const) {
-      const skin = this.all.find((s) => s.mesh === mesh)!;
+    const at = (name: string) => LAYERS.findIndex(([n]) => n === name);
+    lie(this.layers[at('suspenders')].skins, at('skin'), at('top'));
+    lie(this.all.filter(({ mesh }) => mesh === 'short_pants_metal'), at('bottom'));
+    if (shown(outfit).some(({ piece }) => piece.pouches)) for (const side of [-1, 1]) for (const [part, meshes, r] of [['arm', /^(skin|gloves_bands)$/, /^(arm|fore|twist)/], ['hand', /^(skin|skin_hands|gloves|gloves_bands|gloves_metal)$/, /^(hand|thumb|index|middle|ring|little)/], ['cloth', /^short_pants$/, /./]] as const) for (const skin of this.all.filter((s) => meshes.test(s.mesh))) {
       this.boxed.push({ side, part: part + (side < 0 ? 'L' : 'R'), skin, points: [...new Set(skin.tris)].filter((i) => r.test(strongest(skin, i)) && Math.sign(skin.pts[i * 3]) === side) });
     }
   }
