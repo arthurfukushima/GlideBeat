@@ -1125,7 +1125,7 @@ def make_boots():
     for p, r in bow:
         cord(p, bind, r, layer=own['boots_shaft_laces'], colour=PLAIN, ink=.65, k=4)
     q, g, n, tone, line = boots.sole()
-    c = np.array([rgb(SOLE), rgb('#1f1713')])
+    c = np.array([rgb(SOLE), rgb('#1f1713'), rgb('#2b221e')])
     own['boots_soles'].add(q, g, c[tone], rig.shoe(q), n, ink=line)
     cord(boots.stands(), rig.shoe, 1, closed=True, layer=leather, colour=EDGE, ink=0, k=3)
     (q, g, n, tone, line), ribs = boots.sock()

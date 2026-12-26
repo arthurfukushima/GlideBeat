@@ -157,7 +157,7 @@ def plan():
 
 
 def sole():
-    """Points, faces, normals, what each point is (0 its colour, 1 a line), ink."""
+    """Points, faces, normals, what each point is (0 its colour, 1 a line, 2 in a notch), ink."""
     p, out, deep = plan()
     m, col = len(p), SIDE - p[:, 1]
     top, low = FLOOR - curve(col, TOP), FLOOR - curve(col, LOW)
@@ -172,7 +172,13 @@ def sole():
         tone.append(np.full(m, line))
         ink.append(np.full(m, k))
     f = [(i * m + j, i * m + (j + 1) % m, (i + 1) * m + (j + 1) % m, (i + 1) * m + j) for i in range(len(rows) - 1) if i not in (2, 4) for j in range(m)]
-    f += [(base + j, base + j + 1, base + m - 2 - j, base + m - 1 - j) for base in (0, (len(rows) - 1) * m) for j in range(m // 2 - 1)]
+    # The notches have points of their own on the underside: seen straight from below, only their colour shows them.
+    for a in (v, n, ink):
+        a.append(a[0])
+    tone.append(np.full(m, 2))
+    for j in range(m // 2 - 1):
+        for row in (len(rows) if deep[j] or deep[j + 1] else 0, len(rows) - 1):
+            f.append(tuple(row * m + k for k in (j, j + 1, m - 2 - j, m - 1 - j)))
     v, n = np.concatenate(v), np.concatenate(n)
     return v, facing(v, np.array(f), n), n, np.concatenate(tone), np.concatenate(ink)
 
