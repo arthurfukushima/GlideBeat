@@ -972,7 +972,8 @@ tucked = lambda by: lambda q: shorts.below(q) > by
 above = lambda row: lambda q: FLOOR - q[:, 1] < row
 for name, end, *tests in (('tee', 'tee_hem', *[tucked(shorts.TUCK)] * 2), ('tee_lines', 'tee_hem_lines', *[tucked(shorts.TUCK)] * 2),   # the points where shirt and end meet stay where they are
                           ('cami', 'cami_hem', tucked(3)), ('lines_top', 'lines_hem', tucked(3)), ('pants', 'pants_top', above(880), above(871)), ('pants_lines', 'pants_top_lines', above(880), above(871)), ('shorts', 'shorts_top', above(748)), ('skin_bottom', 'skin_seat', above(858), above(848)),
-                          ('skin_top', 'skin_vest', lambda q: np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -2)):
+                          ('skin_top', 'skin_vest', lambda q: np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -2),
+                          ('skin_top', 'skin_fold', lambda q: sports.fold(q) > 0, lambda q: sports.fold(q) > 11)):
     apart(name, end, *tests)
     log(name, 'and', end, *(sum(map(len, L[k].f)) for k in (name, end)))
 
@@ -986,7 +987,7 @@ def under_arms(layer):
     p, w = [], []
     for r in np.linspace(526, 573, 9):
         for x in np.arange(60, 95, .5):
-            on, cloth = seen(x, r, ('skin', 'skin_top')), seen(x, r, ('sundress',))
+            on, cloth = seen(x, r, ('skin', 'skin_top', 'skin_fold')), seen(x, r, ('sundress',))
             if on and (not cloth or on[0][2] < cloth[0][2]):
                 p.append((x, FLOOR - r, min(on[0][2], cloth[0][2] if cloth else 0) - .7))
                 w.append(on[2])
@@ -1063,7 +1064,7 @@ def vest(p):
 
 
 def make_sports():
-    own = {name: Layer() for name in ('sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'pants_waist', 'pants_waist_lines', 'cream_waist')}
+    own = {name: Layer() for name in ('sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_sports', 'pants_waist', 'pants_waist_lines', 'cream_waist')}
     tones = np.array([PLAIN, STITCH, SHADE, EDGE])
     raw, field = R['sports'][:2], both(sports.cloth)
     v, f = opened('sports', *raw, field, (sports.neckline, sports.armhole, sports.white_hem), vest, deep=7, layers=own, step=7, k=3, exact=True)
@@ -1090,6 +1091,13 @@ def make_sports():
                 rows = inner + ([(wide * .5, 0, 0, 0, 1)] if wide is not None and np.max(wide) > 16 and white else []) + [(wide, 0, 0, 0, 1)]
                 v, g, n, tone, line = rim(under, p, into, rows, ring)
                 own['sports_edge'].add(v, g, tones[tone], vest(v), n, ink=line)
+                if cut is sports.armhole and p[:, 0].mean() > 0:
+                    back = p, into
+    # Behind her arms her skin starts at that edge.
+    skin_ = like(R['upper'][0], rig.upper(R['upper'][0]))
+    v, f, n, on = sports.behind(*back, under, vest, skin_)
+    own['skin_sports'].add(v, f, rgb(COLOURS['skin']), on, n)
+    own['skin_sports'].add(*mirrored(v, f), rgb(COLOURS['skin']), on[:, rig.OTHER], n * [-1, 1, 1])
     harden('sports', layers=own)
     v, f = own['sports'].v[-1], own['sports'].f[-1] - own['sports'].count + len(own['sports'].v[-1])
     marks = own['sports_lines']

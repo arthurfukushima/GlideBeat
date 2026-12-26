@@ -289,7 +289,7 @@ const meshOf = (d: Dancer, name: string) => (d.model as unknown as { parts: Map<
 
 /** What she can have on besides a dress, from her skin outwards. Something comes through where a point is on the wrong side of a layer that covers it when she stands. */
 const LAYERS: [string, RegExp][] = [
-  ['skin', /^(skin(_top|_vest|_bottom|_seat|_ankles)?|waist_skin|short_pants_skin)$/], ['top', /^(cami(_hem)?|tee(_hem|_tucked)?|sports(_edge)?)$/],
+  ['skin', /^(skin(_top|_fold|_vest|_sports|_bottom|_seat|_ankles)?|waist_skin|short_pants_skin)$/], ['top', /^(cami(_hem)?|tee(_hem|_tucked)?|sports(_edge)?)$/],
   ['bottom', /^((shorts|pants)(_top)?|(cream|pants)_waist|short_pants)$/], ['belt', /^short_pants_leather$/], ['suspenders', /^suspenders(_tee)?(_metal)?$/],
 ];
 /** How far a layer is looked for: over a point at rest, over it in a pose, and under a point that came through. */

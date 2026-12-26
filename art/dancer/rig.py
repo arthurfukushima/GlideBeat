@@ -55,6 +55,7 @@ OWN['shorts'] = ['pouchL', 'pouchR']
 BONES |= {'pouchL': sportswear.POUCH, 'pouchR': mirror(sportswear.POUCH)}
 NAMES = list(BONES)
 INDEX = {n: i for i, n in enumerate(NAMES)}
+OTHER = [INDEX.get(n[:-1] + {'L': 'R', 'R': 'L'}.get(n[-1], '-'), i) for i, n in enumerate(NAMES)]   # the same bone on her other side
 
 
 def blank(n):

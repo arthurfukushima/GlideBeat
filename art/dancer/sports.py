@@ -42,6 +42,46 @@ def armhole(P, black=False):
     return c - pchip(row, [500, 515, 535, 560, 582], [-1.5, 2.5, 5, 8.5, 13]) if black else c
 
 
+def fold(P):
+    """The skin between her back and the back of her arm, where the two nearly touch: how far a place is inside of it, seen from behind."""
+    x, row = np.abs(P[:, 0]), row_of(P)
+    behind = pchip(row, [530, 540, 550, 560, 570], [-24.8, -26.5, -21.5, -14.5, -12]) - .5 * (x - 66) - P[:, 2]   # in front of it is the skin of her armpit
+    beside = pchip(row, [514, 520, 530, 540, 552, 563, 573, 580], [82, 86, 91, 93, 94, 94, 93, 91]) - x
+    return np.where(behind > -1, np.minimum.reduce([x - 58, beside, row - 513, 1.5 * (571 - row)]), -1)
+
+
+def behind(p, into, field, cloth, skin):
+    """New skin for that place, for a top whose edge runs right through it: from under the edge (points and the way to the cloth) to the back of the arm.
+    It moves like the cloth on one side and like the arm on the other. Points, faces, normals, weights."""
+    on = (p[:, 2] < 0) & (row_of(p) > 503) & (row_of(p) < 566)
+    at = np.roll(np.arange(len(p)), -np.flatnonzero(on & ~np.roll(on, 1))[0])[:on.sum()]
+    p, into = p[at], into[at]
+    if p[0, 1] < p[-1, 1]:
+        p, into = p[::-1], into[::-1]
+    arm = lambda q: B.shifted(B.arm(q * [-1, 1, 1])) + .4   # a little inside of her own skin, which goes on over it
+    m = len(p)
+    ends = np.array([(76, 505, -53), (92, 515, -54), (100, 526, -54), (104, 536, -52), (105, 546, -50), (104, 555, -47), (102, 565, -44), (99, 572, -40), (91, 574, -28)], float)
+    ends = np.stack([np.interp(np.linspace(0, 1, m), np.linspace(0, 1, len(ends)), c) for c in ends.T], 1) * [1, -1, 1] + [0, FLOOR, 0]
+    n = slope(field, p)
+    # Its last row closes it from below, up to the skin in front.
+    p, into, n, ends, m = np.r_[p, p[-1:] + [1, 1, 8]], np.r_[into, into[-1:]], np.r_[n, n[-1:]], np.r_[ends, ends[-1:] + [1, 1, 12]], m + 1
+    ends = settle(arm, ends, 6)
+    start = p - n * 1.2
+    a, b, c = cloth(p), skin(ends), np.linspace([.5, 0, -.87], [.9, -.15, -.4], m)
+    v, w, nr = [p + into * 4 - n * 1.8, start], [a, a], [c, c]
+    # Between the two it is straight: a bend there would hang down from a raised arm.
+    for u in (.4, .55, .7, .85, 1):
+        q = settle(arm, start + (ends - start) * u, 6)
+        v.append(q)
+        w.append(b)
+        nr.append(slope(arm, q))
+    v, w, n = map(np.concatenate, (v, w, nr))
+    n /= np.linalg.norm(n, axis=1)[:, None]
+    i, j = np.meshgrid(np.arange(len(v) // m - 1), np.arange(m - 1), indexing='ij')
+    f = np.stack([i * m + j, (i + 1) * m + j, (i + 1) * m + j + 1, i * m + j + 1], -1).reshape(-1, 4)
+    return v, f, n, w
+
+
 def white_hem(P):
     return row_of(P) - 642.5
 

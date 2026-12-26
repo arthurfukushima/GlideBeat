@@ -45,7 +45,7 @@ const sandal = (...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), 
 
 export const WARDROBE = {
   top: [
-    { id: 'none', name: 'None', meshes: ['skin_top', 'skin_vest', 'cami', 'cami_hem', 'lines_top', 'lines_hem', 'lines_shoulders'], next: { tucks: { hide: ['cami_hem', 'lines_hem'] } }, colours: [] },
+    { id: 'none', name: 'None', meshes: ['skin_top', 'skin_fold', 'skin_vest', 'cami', 'cami_hem', 'lines_top', 'lines_hem', 'lines_shoulders'], next: { tucks: { hide: ['cami_hem', 'lines_hem'] } }, colours: [] },
     {
       id: 'tee', name: 'T-shirt', meshes: ['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines'], thick: 0.007,
       is: ['loose'], next: { tucks: { hide: ['tee_hem', 'tee_hem_lines'], show: ['tee_tucked', 'tee_tucked_lines'] } },
@@ -63,7 +63,7 @@ export const WARDROBE = {
       ],
     },
     {
-      id: 'sports', name: 'Sports top', meshes: ['sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_top', 'lines_shoulders'], file: true, is: ['short'], thick: 0.005, front: 0.008,
+      id: 'sports', name: 'Sports top', meshes: ['sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_top', 'skin_sports', 'lines_shoulders'], file: true, is: ['short'], thick: 0.005, front: 0.008,
       colours: [
         gear('#474643', 'white', 'White', '#f2f0ec', '#cfc3bd', '#8d837d'),
         gear('#f0ede6', 'black', 'Black', '#45444a', '#302e35', '#1d1b20'),
@@ -82,7 +82,7 @@ export const WARDROBE = {
   dress: [
     { id: 'none', name: 'None', meshes: [], colours: [] },
     {
-      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'skin_vest', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
+      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'skin_fold', 'skin_vest', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
       colours: [
         flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#e0c298', '#8f6c49')),
         flowers('#b7cbe4', colour('white', 'White', '#fbf8f0')),

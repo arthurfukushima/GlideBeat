@@ -245,6 +245,7 @@ They are data, not code. A piece says what it is (`is`), and every piece says wh
 - Cloth below a waistband that can be seen has to hold on to it (`rig.waisted`, `held` in `rig.shorts`): raised thighs pull it up in front, and in a squat it would climb over the band. So the pants have their upper part (`pants_top`, down to the crotch) twice: as it is under long tops, and held (`pants_waist`). The weights differ only above row 870 and the parts meet below row 871, so the seam can't open. Keep it that way. If the hold ends too high, the cloth climbs over the band again; if it ends too suddenly, long triangles at the groin turn over and show as dark spikes when she spreads her legs.
 - A second layer, such as the black one, is the same shape a little further in (`shift`) with wider cuts, and only exists where it can be seen (`rim`).
 - Behind the armpit her skin has a sharp divide between arm and chest, or a hole opens there. Cloth over it needs a softer one (`vest` in `build.py`), or the armhole gets corners when she lifts her arms.
+- Behind her arms, between rows 515 and 575, back and arm are joined by a web of skin that runs right through the place where the edge of an armhole lies. No weights keep it from cutting through that edge. So this skin is a mesh of its own (`skin_fold`), and a top with its edge there leaves it out and brings another (`behind` in `sports.py`): from under its edge, moving with the cloth, straight to the back of the arm, moving with the arm. Keep it straight. Points in between that move half with each hang down from a raised arm and can be seen from the front.
 
 ### 3. Things that lie on clothes (`shorts.py`)
 
@@ -474,14 +475,14 @@ What counts as good enough: nothing in held poses, in moves at most 5 mm for a t
 `tests/dancer.test.ts` enforces them:
 - **61,000 triangles** for the heaviest mix. It is at 60,809 now: half-up, T-shirt, shorts, sneakers. Gloves will need more, but it should stay below 65,000.
 - **2 MB** for `dancer.glb` and one hairstyle, which everyone downloads. It is at about 1.8 MB.
-- **0.35 MB** for a piece with its own file. The sundress has 0.34, the shorts 0.35 (3 kB below the limit), the sandals 0.20, the sports top 0.25.
+- **0.35 MB** for a piece with its own file. The sundress has 0.34, the shorts 0.35 (3 kB below the limit), the sandals 0.20, the sports top 0.26.
 
 So a new piece is free as long as it stays below the heaviest one in its slot:
 
 | Slot | Triangles, with lines |
 |---|---|
 | Hairstyle | 18,200 |
-| Top, or a dress with its bows, its lines and the skin it leaves bare | 9,500 (the sundress has 9,342, the T-shirt 8,700, the sports top 8,000) |
+| Top, or a dress with its bows, its lines and the skin it leaves bare | 9,500 (the sundress has 9,342, the T-shirt 8,700, the sports top 8,300) |
 | Bottom, with everything on it and the skin it leaves bare | 10,500 (the shorts have 10,377, the pants 8,100) |
 | Shoes | 8,100 |
 
@@ -581,6 +582,7 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 | Back shows through hair when she bends | The shortest way out of a ball was through her chest | Balls push backwards then, and `lies` |
 | Shirt pokes through the back hair | Balls fit bare skin | `thick` of the piece |
 | A buckle or clip sinks into cloth | It moves like a place that the cloth beside it doesn't follow | Another place for `stiff`, or another height. See [Things that lie on clothes](#3-things-that-lie-on-clothes-shortspy) |
+| Skin cuts through the edge of an armhole from behind | The web of skin between back and arm | Leave `skin_fold` out and make another, see "A short top" |
 | An armhole gets corners when an arm is raised | Cloth copies the sharp divide of her skin behind the armpit | `vest` in `build.py` |
 | Cloth climbs over the belt in a squat | It follows the thighs right from the belt on | `belted` and `held` in `rig.py` |
 | Dark dashes on a skirt | A drawn line under it, which lies in front of its surface | Leave it out under a skirt, see `COVERED` in `materials.ts` |
@@ -623,7 +625,7 @@ Two more traps in measuring: colours can't tell hair from skin on the sheets, si
 - At 6× zoom there are tiny dark specks at the heels and rough skin at the armpits.
 - In the fastest swings, tiny brown flecks appear in the hair.
 - Sundress: in a floor slap, up to 4 mm of her thighs, shorts or pants lie in the cloth of her lap, in the fold between belly and thigh where nobody sees them. Over pants it is up to 7 mm for 0.15 s in two places in all the songs. In quick moves a hand can touch the cloth by 2–5 mm for a moment.
-- Sports top: with stretched or raised arms some skin of the upper arm lies over the black band behind the armpit, by up to 7 mm in held poses and 14 mm in `victory`. The rough skin at the armpits shows there as it does next to the camisole.
+- Sports top: seen from behind, skin of a raised arm lies up to 5 mm over the black band in `vogueA`, and 2 mm in `victory`. With an arm straight up (`reach`, `clapUp`) there are thin brown streaks in the armpit. The rough skin at the armpits shows in front as it does next to the camisole.
 - Shorts: a thigh that is raised beside a pouch goes into it by up to 37 mm (`kick`, `dropLow`, `floorSlap`, `runningMan`). It looks like a pouch behind her leg. In `pointR` a hand touches one by 10 mm for 0.05 s.
 - Shorts: in a floor slap seen straight from behind, the seat folds under the belt and shows a dark patch. Pants and cream shorts have the same fold.
 - Suspenders: where her arms come far forward they end at the crease between chest and sleeve. With raised arms they stand up to 38 mm further off her shoulders.

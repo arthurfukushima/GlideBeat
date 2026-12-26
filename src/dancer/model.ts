@@ -149,7 +149,7 @@ export class DancerModel {
 
   /** The look of every mesh, with the colours of the clothes she has. */
   private looks(print?: THREE.Texture) {
-    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.armpits }, skin_top: { ...SKIN, armpits: this.armpits }, skin_vest: { ...SKIN, armpits: this.armpits }, skin_bottom: { ...SKIN, skirt: this.skirt }, skin_seat: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, shorts_top: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt }, lines_legs: { ...LINES, skirt: this.skirt } };
+    const looks: Record<string, Look> = { ...LOOKS, skin: { ...SKIN, armpits: this.armpits }, skin_top: { ...SKIN, armpits: this.armpits }, skin_fold: { ...SKIN, armpits: this.armpits }, skin_vest: { ...SKIN, armpits: this.armpits }, skin_sports: { ...SKIN, armpits: this.armpits }, skin_bottom: { ...SKIN, skirt: this.skirt }, skin_seat: { ...SKIN, skirt: this.skirt }, shorts: { ...CREAM, skirt: this.skirt }, shorts_top: { ...CREAM, skirt: this.skirt }, lines_bottom: { ...LINES, skirt: this.skirt }, lines_legs: { ...LINES, skirt: this.skirt } };
     for (const slot of SLOTS) for (const piece of pieces(slot)) {
       const dye = this.dyes.get(piece.id);
       if (dye) for (const name of meshesOf(piece)) if (name in DYED) looks[name] = { ...DYED[name], dye, print, arms: name in SKIRTS ? this.arms : undefined, inside: DYED[name].flat ? undefined : [dye, 0.7, false, !DYED[name].brown, name in SKIRTS] };
