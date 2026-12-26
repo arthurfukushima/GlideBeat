@@ -49,6 +49,7 @@ src/dancer/skirt.ts       how each skirt moves
 | `art/dancer/build.py`, `pack.py` | Puts it all together and writes the files |
 | `art/dancer/sheets.json` | Where each drawing is on its sheet, for the checking tools |
 | `src/dancer/poses.ts` | All poses, and what is different about them in a skirt |
+| `src/dancer/model.ts`, `joined.ts` | Loads her files, shows what she wears, and draws many meshes as a few |
 | `src/dancer/materials.ts` | Turns stored tones into colours; shading, outline, stage light |
 | `src/dancer/strand.ts`, `dancer.ts` | Hair simulation, and what hair bumps into |
 | `src/dancer/cloth.ts` | Skirt simulation: a closed ring of the same strands, and what it bumps into |
@@ -200,10 +201,10 @@ Skin under clothes is a mesh of its own (`skin_top`, `skin_bottom`, `skin_shoes`
 ### 6. Add it to the game
 
 1. `src/dancer/wardrobe.ts`: a piece with `id`, `name`, `meshes`, `colours`, and `thick`, how far it stands off her back in metres. Her hair rests on it, and what several pieces have adds up. `front` is how much further than the T-shirt it stands off her chest, for a braid that lies there.
-2. `src/dancer/model.ts`: its meshes in `DYED`. `edge` decides how much of it lies in shadow: 0.54 for the light shirt, 0.46 for the pants, 0.4 for the sneakers. A mesh in the piece's second tone (`accent` in its colours) says `accent: 'own'`. Fixed colours, such as soles and metal, go in `LOOKS`.
+2. `src/dancer/model.ts`: its meshes in `DYED`. `edge` decides how much of it lies in shadow: 0.54 for the light shirt, 0.46 for the pants, 0.4 for the sneakers. A mesh in the piece's second tone (`accent` in its colours) says `accent: 'own'`. Fixed colours, such as soles and metal, go in `LOOKS`. Either way it is drawn together with the others, see [How she is drawn](#how-she-is-drawn).
 3. `npm test` checks that every mesh exists and that she stays small enough.
 
-The style screen, saved games, dev pages and tests pick it up from there. A new slot needs a list in `WARDROBE`, an entry in `STYLE_TABS` in `src/ui/screens.ts` and a value in `defaultOutfit`. Six tabs fit a phone 360 pixels wide. The `gloves` slot has everything but its tab so far.
+The style screen, saved games, dev pages and tests pick it up from there. A new slot needs a list in `WARDROBE`, an entry in `STYLE_TABS` in `src/ui/screens.ts` and a value in `defaultOutfit`. If the camera should come closer in its tab, add a frame to `FRAMES` in `src/stage/stage.ts` and name it in `showStyleTab` in `app.ts`. She grooves on the style screen, so leave room for that: her hands reach 35 cm to each side. The six tabs of today fit a phone 320 pixels wide; a seventh would not.
 
 ### 7. A file of its own
 
@@ -216,7 +217,8 @@ New pieces don't go into `dancer.glb`, which everyone downloads at the start. Th
 The game does the rest (`pickClothes` in `app.ts`):
 - She keeps what she has on until the file has arrived, and the button blinks. If it doesn't arrive, a message appears and nothing changes.
 - Each tab waits for its own piece. Of a dress and a top, the last one chosen counts.
-- A piece that arrives during a song waits for its end: showing it for the first time costs about a tenth of a second.
+- Before she puts it on, `take` in `stage.ts` hands its shapes to the graphics card and compiles its shaders, beside the pictures that are drawn meanwhile. Without that, the first picture in the shorts came 0.4 s late and in the dress 0.6 s.
+- A piece that arrives during a song waits for its end. Even with that preparation, the shorts and the dress still cost about a tenth of a second once, because their suspenders and flowers have shaders of their own.
 - If a saved piece can't be loaded when the game starts, she wears what she would have on without it (`without` in `wardrobe.ts`). It stays saved, and opening the style screen tries again.
 
 ### Not tried yet
@@ -524,9 +526,27 @@ So a new piece is free as long as it stays below the heaviest one in its slot:
 | Shoes, with socks | 9,500 (the boots have 9,080, the sneakers 8,100) |
 | Gloves | 5,500 (4,956, but they hide 1,428 of her skin) |
 
-A dress costs 0.8 to 1.3 ms more than a T-shirt in each picture on a desktop computer, nearly all of it computing the skirt. To compare times, let both outfits take turns in one page: the graphics card changes its speed by itself, and in two separate runs the same difference once came out as 3.4 ms.
+A dress costs 0.8 to 1.7 ms more than a T-shirt in each picture on a desktop computer, nearly all of it computing the skirt. To compare times, let both outfits take turns in one page: the graphics card changes its speed by itself, and in two separate runs the same difference once came out as 3.4 ms.
 
-Sports top, shorts, boots and gloves cost 0.4 to 0.5 ms more than T-shirt, pants and sneakers, whatever the size of the picture: 8 to 9% at 1080 × 1920. The heaviest mix costs up to 0.7 ms more. That is less than the sundress, but more than the 5% that were planned. The likely reason is not their triangles but the number of meshes: each is drawn twice, as itself and in the reflection, and most a third time for the outline. So the outfit takes 129 drawing calls instead of 82. Give a new piece as few meshes as you can.
+Everything else should cost **at most 5%** more than T-shirt, pants and sneakers. Time for a whole picture with the stage, on a desktop computer:
+
+| | Drawing calls | 1080 × 1920 | 540 × 960, processor slowed down 4 times |
+|---|---|---|---|
+| T-shirt, pants, sneakers | 64 (95 before meshes were joined) | 9.2 ms | 11.9 ms |
+| Sports top, shorts, boots, gloves | 70 (142) | +0.1 ms, 1% | +0.5 ms, 4% |
+| T-shirt, shorts, boots, gloves | 71 (132) | +0.4 ms, 4% | +0.4 ms, 3% |
+| Sundress, pants, sandals | 66 (104) | +1.7 ms, 18% | +6.8 ms, 57% |
+
+Two runs of the same outfit differ by up to 3%.
+
+### How she is drawn
+
+Each mesh appears three times: as itself, in the reflection, and most as an outline. The graphics card is asked for each of them, and asking takes longer than drawing the triangles. That is why `joined.ts` puts meshes together. There are four groups: fixed colours, lines in fixed colours, colours that players choose, and lines in those. Each point knows which mesh it is from (`part`), and the shader looks its colours up in lists.
+
+- All meshes she has been given stay in the group. Choosing clothes only changes the list of triangles, and choosing a colour only changes a value.
+- **A mesh in `DYED` or `LOOKS` joins a group by itself** and costs no drawing call. Three kinds are still drawn alone, for three calls each: hair, printed cloth, and what lies on top of folds (`over`). Use `over` only where it is needed.
+- A group has room for about 40 meshes: the lists have to fit the 224 values that the weakest graphics cards take. The largest group has 22.
+- All clothes share one skeleton. A file brings its bones along, and the skeleton grows.
 
 To save triangles, start with what nobody sees: hair under the fringe (`front` in `shell`), hidden parts of lower layers (`top`), rings of ties and cords, points along drawn lines (`step`). Compare at 6× zoom before and after.
 
@@ -590,7 +610,7 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 | One half is patchy | A shape that only describes the left half was used on the right | Use `both(field)`, which works with −\|x\| |
 | Arms break into shards | Thinning was guided by weights | Plain ratio and a higher triangle count |
 | A hole after cutting | Both copies of a double triangle were removed | Keep one (`thin` does) |
-| Openings show a dark patch from behind | Triangles without outline still show from inside | `inked()` in `model.ts` drops them; give the inner side `ink=0` |
+| Openings show a dark patch from behind | Triangles without outline still show from inside | `rimOf` in `joined.ts` drops them; give the inner side `ink=0` |
 | Dotted seam above the ear | The hair's back edge starts in front of the ear | `behind_ear` keeps it at `H.LONG` |
 | Tan patches at the temples | Normals of tucked-in hair point down | `crown(v)` as normals |
 | Crumbs of cloth in a crease | A cut left tiny islands | `largest` keeps the biggest part |
