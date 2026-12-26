@@ -35,7 +35,7 @@ export const titleScreen = (hands: Hands) => `
   </section>`;
 
 export type StyleTab = 'hair' | Slot;
-export const STYLE_TABS: { id: StyleTab; name: string }[] = [{ id: 'hair', name: 'Hair' }, { id: 'top', name: 'Top' }, { id: 'dress', name: 'Dress' }, { id: 'bottom', name: 'Bottoms' }, { id: 'shoes', name: 'Shoes' }];
+export const STYLE_TABS: { id: StyleTab; name: string }[] = [{ id: 'hair', name: 'Hair' }, { id: 'top', name: 'Top' }, { id: 'dress', name: 'Dress' }, { id: 'bottom', name: 'Bottoms' }, { id: 'shoes', name: 'Shoes' }, { id: 'gloves', name: 'Gloves' }];
 
 /** What a tab offers and which of it she has on. */
 function offer(outfit: Outfit, tab: StyleTab) {

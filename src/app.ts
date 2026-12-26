@@ -174,7 +174,8 @@ export class App {
     this.styleTab = tab;
     this.refresh();
     this.showPicked();
-    this.setShot(tab === 'hair' ? 'styleHair' : tab === 'shoes' ? 'styleShoes' : 'style');
+    const close: Partial<Record<ui.StyleTab, Shot>> = { hair: 'styleHair', shoes: 'styleShoes', gloves: 'styleGloves' };
+    this.setShot(close[tab] ?? 'style');
   }
 
   /** Brings the rows of the style screen up to date. Buttons that stay are only marked anew, and with them the focus and the scroll position stay. */

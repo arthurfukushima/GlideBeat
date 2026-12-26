@@ -21,8 +21,7 @@ describe('wardrobe', () => {
 
   it('lets every piece come off, and has every slot on the style screen', () => {
     for (const slot of SLOTS) expect(pieces(slot).some((p) => p.id === 'none'), slot).toBe(true);
-    // Gloves have no tab yet.
-    expect(STYLE_TABS.map((t) => t.id)).toEqual(['hair', ...SLOTS.filter((s) => s !== 'gloves')]);
+    expect(STYLE_TABS.map((t) => t.id)).toEqual(['hair', ...SLOTS]);
   });
 
   it('knows how every hairstyle swings', () => {
