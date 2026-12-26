@@ -160,7 +160,9 @@ const FRAG = /* glsl */ `
       // The colour channels say what a point is: a line, drawn shadow, contour, or none of these.
       vec3 plain = uMain, dark = uDark;
       float shadow = max(vTint.g, 1.0 - lit), line = vTint.r;
-      #ifdef ACCENT
+      #if defined(ACCENT) && ACCENT == 3
+        plain = mix(uMain, vec3(1.0, 0.8, 0.55), 0.14);
+      #elif defined(ACCENT)
         plain = uAccent;
       #elif defined(PRINT)
         // Close up, edges stay as sharp as the screen allows; from afar the smaller versions of the picture blend them.
@@ -238,8 +240,9 @@ export interface ToonOptions {
   dye?: Dye;
   /** Flowers, shadows and lines on it (print.ts). The flowers have the dye's fourth colour. */
   print?: THREE.Texture;
-  /** All of it has the dye's fourth colour. `like`: a shade of the first, and so are its shadows. `own`: another colour, with shadows of its own. */
-  accent?: 'like' | 'own';
+  /** All of it has the dye's fourth colour. `like`: a shade of the first, and so are its shadows. `own`: another colour, with shadows of its own.
+   *  `shine`: light on leather instead, a little brighter than the first colour. */
+  accent?: 'like' | 'own' | 'shine';
   /** Dyed, but inked in the brown of her own contour, as on the sheet of the sundress, or in the ink its colour brings along. */
   brown?: boolean;
   /** A dress whose skirt has bones of its own (cloth.ts): how far each arm is lifted, from 0 to 1. */
@@ -262,7 +265,7 @@ export function toon(o: ToonOptions, reflect = false) {
     polygonOffset: !!o.flat,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -2,
-    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.over && { OVER: '' }), ...(o.accent && { ACCENT: o.accent === 'own' ? 2 : 1 }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
+    defines: { ...(o.dye && { DYED: '' }), ...(o.print && { PRINT: '' }), ...(o.over && { OVER: '' }), ...(o.accent && { ACCENT: { like: 1, own: 2, shine: 3 }[o.accent] }), ...(o.hair && { HAIR: { soft: 0, crisp: 1, lines: 2 }[o.hair.as] }), ...(o.scalp && { SCALP: '' }), ...(o.skirt && { SKIRT: '' }), ...(o.armpits && { ARMPITS: '' }), ...(o.arms && { SPREADS: '' }) },
     uniforms: {
       ...look,
       ...o.dye, ...(o.dye && !o.brown && { uInk: { value: CLOTH_INK } }),

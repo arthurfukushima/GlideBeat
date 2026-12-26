@@ -119,9 +119,9 @@ it('stays small enough for phones, whatever she wears', () => {
   const weight = (name: string) => triangles(files.find((g) => meshes(g).includes(name))!, name);
   const sums = (list: string[]) => list.reduce((n, name) => n + weight(name), 0);
   const clothing = Math.max(...outfits.map(({ names }) => sums(names)));
-  expect(sum(dancer, BODY) + clothing + Math.max(...hair.map(({ g }) => sum(g, meshes(g))))).toBeLessThan(61_000);
-  // Two pieces with a limit of their own, with all skin and lines they show next to whatever else she wears.
-  for (const [slot, id, most] of [['top', 'sports', 9_500], ['bottom', 'shorts', 10_500]] as const) {
+  expect(sum(dancer, BODY) + clothing + Math.max(...hair.map(({ g }) => sum(g, meshes(g))))).toBeLessThan(65_000);
+  // Pieces with a limit of their own, with all skin and lines they show next to whatever else she wears.
+  for (const [slot, id, most] of [['top', 'sports', 9_500], ['bottom', 'shorts', 10_500], ['shoes', 'boots', 9_500]] as const) {
     const piece = pieces(slot).find((p) => p.id === id)!, own = new Set(meshesOf(piece));
     expect(Math.max(...outfits.filter(({ on }) => on.includes(piece)).map(({ names }) => sums(names.filter((n) => own.has(n))))), id).toBeLessThan(most);
   }

@@ -18,7 +18,7 @@
   "athletic": {
     "file": "sheet-athletic.jpg", "width": 2576, "scale": 1, "guides": 5,
     "box": { "front": [60, 640], "side": [1120, 1490], "back": [1455, 2015] },
-    "drawings": { "athletic": { "page": "wear=sports,shorts,none", "rows": [160, 1352], "front": [350.75, 439], "side": [1289.75, 437], "back": [1730.5, 440] } }
+    "drawings": { "athletic": { "page": "wear=sports,shorts,boots", "rows": [160, 1352], "front": [350.75, 439], "side": [1289.75, 437], "back": [1730.5, 440] } }
   },
   "hair": {
     "file": "sheet-hair.jpg", "width": 1728, "scale": 1.103, "greyBelow": 440,

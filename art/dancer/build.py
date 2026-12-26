@@ -27,6 +27,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.geometry import delaunay_2d_cdt
 
 import body
+import boots
 import clothes
 import dress as sundress
 import hair
@@ -119,6 +120,7 @@ PARTS = {
     'sole': (clothes.sole, (-108, -3, -70), (-26, FLOOR - 1304, 102), False, 700, 1.5),
     'sports': (sports.cloth, (-122, FLOOR - 684, -84), (0, FLOOR - 446, 100), True, 2900, 2.0),
     'short pants': (shorts.cloth, (-122, FLOOR - 872, -84), (0, FLOOR - 696, 92), True, 2200, 2.0),
+    'boot': (boots.leather, (-104, 4, -66), (-22, FLOOR - 1204, 96), False, 1250, 1.5),
     'sandal foot': (sandals.foot, (-100, 0, -62), (-30, FLOOR - 1238, 96), False, 1500, 1.5),
 }
 
@@ -733,9 +735,9 @@ both = lambda field: lambda q: field(np.c_[-np.abs(q[:, 0]), q[:, 1:]])
 shift = lambda field, by: lambda q: field(q) + by
 
 
-def seam(p, width, tone, layer, field, weights, gaps=(), closed=False):
+def seam(p, width, tone, layer, field, weights, gaps=(), closed=False, step=5):
     """A flat line along points on a surface. gaps: stretches left out, as shares of its length."""
-    p = settle(field, even(p, 5))
+    p = settle(field, even(p, step))
     n, d = slope(field, p), np.gradient(p, axis=0)
     if closed:
         d[0] = d[-1] = p[1] - p[-2]
@@ -1055,6 +1057,97 @@ def make_sandals():
     return own, None
 
 
+TONES = np.array([PLAIN, STITCH, SHADE, EDGE])
+
+
+def twin(own, weights):
+    """The other foot or hand of a pair: the reflection of all there is so far. weights: those of its points, from their places and those of the first one."""
+    for layer in own.values():
+        if layer.count:
+            v, f, n, c, w, _ = layer.done()
+            v, f = mirrored(v, f)
+            layer.add(v, f, c[:, :3], weights(v, w), n * [-1, 1, 1], ink=c[:, 3])
+
+
+def carried(move, v, n, e=.3):
+    """Normals of a surface whose points have moved."""
+    turn = np.stack([(move(v + d) - move(v - d)) / (2 * e) for d in np.eye(3) * e], 1)
+    m = np.linalg.solve(turn, n[..., None])[..., 0]
+    return m / np.linalg.norm(m, axis=1)[:, None]
+
+
+def make_boots():
+    names = 'boots', 'boots_lines', 'boots_laces', 'boots_soles', 'boots_shine', 'boots_shaft', 'boots_shaft_lines', 'boots_shaft_laces', 'boots_socks', 'boots_slim', 'boots_slim_lines', 'boots_slim_laces'
+    own, whole = {name: Layer() for name in names}, {name: Layer() for name in names[:3]}
+    leather, marks, laces = whole.values()
+    field, bind = boots.leather, rig.boot
+    v, f, on = trim(*R['boot'][:2], boots.opening(R['boot'][0]))
+    f = largest(f)
+    v[on] = crossing(field, boots.opening, v[on])
+    n = slope(field, v)
+    n[:, 1] = np.where(FLOOR - v[:, 1] > 1300, np.maximum(n[:, 1], 0), n[:, 1])    # where it stands on the sole it is not turned to the floor
+    leather.add(v, f, PLAIN, bind(v), n / np.linalg.norm(n, axis=1)[:, None])
+    for ring in edges_on(f, on):
+        p = crossing(field, boots.opening, even(v[ring], 7)[:-1])
+        q, g, n, tone, line = rim(field, p, -slope(boots.opening, p), [(9, -2.6, -1, 2, 0), (.3, -2.2, -1, 2, 0), None, (.2, -2.2, .7, 3, 0), (-.1, .2, .5, 3, 1), (1.7, .35, .1, 3, 1)], True)
+        leather.add(q, g, TONES[tone], bind(q), n, ink=line, solid=False)
+    q, g, n, tone, line = boots.tongue()
+    leather.add(q, g, TONES[tone], bind(q), n, ink=line)
+    harden('boots', layers=whole)
+    for c, w in ((boots.opening(v) + 4.4, 1), (boots.collar(v), 1.6)):
+        for p, ring in follow(v, f, c):
+            p = p[:-1] if ring else p
+            away = p[:, 2] < SIDE - 1303    # not where the laces are
+            seam(np.roll(p, -np.flatnonzero(away & ~np.roll(away, 1))[0], 0)[:away.sum()], w, STITCH, marks, field, bind)
+    for p, ring in follow(v, f, boots.cap(v)):
+        if len(p) > 9:
+            cord(even(p, 5), bind, 1.1, layer=leather, colour=EDGE, ink=0, k=3, solid=False)
+    start, d = VIEWS['front'][0]
+    for p, w in boots.SHINE:
+        along(p, w, PLAIN, own['boots_shine'], start, d, .8, on=('boots',), lift=.9, step=3)
+    for p, ring in follow(v, f, boots.counter(v)):
+        if len(p) > 9:
+            seam(p[FLOOR - p[:, 1] < 1318], 1.6, STITCH, marks, field, bind)
+    drawn('boots', ('boots',), whole)
+    for x in (-18.6, 18.2):
+        at = boots.upon(boots.MID + x, 1230.6, .5)[0]
+        out = slope(field, at[None])[0]
+        side = np.cross([0, 1, 0], out)
+        for r, tone in ((2.5, EDGE), (1.2, PLAIN)):
+            q, g, n = shorts.disc(at + out * (.2 if r < 2 else 0), side / np.linalg.norm(side), np.cross(out, side), r)
+            marks.add(q, facing(q, g, n), tone, bind(q), n)
+    low, bow = boots.laces()
+    for p, r in low:
+        cord(p, bind, r, layer=laces, colour=PLAIN, ink=.65, k=4)
+    for p, r in bow:
+        cord(p, bind, r, layer=own['boots_shaft_laces'], colour=PLAIN, ink=.65, k=4)
+    q, g, n, tone, line = boots.sole()
+    c = np.array([rgb(SOLE), rgb('#1f1713')])
+    own['boots_soles'].add(q, g, c[tone], rig.shoe(q), n, ink=line)
+    cord(boots.stands(), rig.shoe, 1, closed=True, layer=leather, colour=EDGE, ink=0, k=3)
+    (q, g, n, tone, line), ribs = boots.sock()
+    own['boots_socks'].add(q, g, TONES[tone], rig.lower(q), n, ink=line)
+    # What long pants hide is a mesh of its own, and so is its slimmer shape for them.
+    for name, layer in whole.items():
+        v, f, n, c, w, _ = layer.done()
+        row = lambda q: FLOOR - q[:, 1]
+        q = np.c_[v, n, c, w]
+        for part, cuts in (('boots', [boots.SPLIT - row(q)]), ('boots_shaft', [row(q) - boots.SPLIT]), ('boots_slim', [row(q) - boots.SPLIT, None])):
+            r, g = q, f
+            for cut in cuts:
+                r, g, _ = trim(r, g, boots.HIDDEN - row(r) if cut is None else cut)
+            if not len(g):
+                continue
+            v, n = r[:, :3], r[:, 3:6]
+            if part == 'boots_slim':
+                v, n = boots.slimmer(v), carried(boots.slimmer, v, n)
+            own[name.replace('boots', part)].add(v, g, r[:, 6:9], r[:, 10:], n, ink=r[:, 9])
+    for p in ribs:
+        seam(p, 1.2, STITCH, own['boots_shaft_lines'], lambda q: body.leg(q) - 2.4, rig.lower, step=12)
+    twin(own, lambda v, w: w[:, rig.OTHER])
+    return own, None
+
+
 def vest(p):
     v = R['upper'][0]
     v = v[(np.abs(v[:, 0]) < 88) & (np.abs(FLOOR - 530 - v[:, 1]) < 100)]
@@ -1143,7 +1236,7 @@ def make_sports():
     return own, None
 
 
-METAL, METAL_DARK = '#aaa39b', '#4a4440'
+METAL, METAL_DARK, SOLE = '#aaa39b', '#4a4440', '#4f433c'
 
 
 def make_shorts():
@@ -1259,7 +1352,7 @@ def make_shorts():
     return own, None
 
 
-OWN_FILES = {'sports': make_sports, 'shorts': make_shorts, 'sundress': make_sundress, 'sandals': make_sandals}
+OWN_FILES = {'sports': make_sports, 'shorts': make_shorts, 'sundress': make_sundress, 'sandals': make_sandals, 'boots': make_boots}
 for name, make in OWN_FILES.items():
     if not ONLY or name in ONLY:
         layers, extras = make()

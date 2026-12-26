@@ -27,6 +27,7 @@ const LOOKS: Record<string, Look> = {
   cami: CREAM, cami_hem: CREAM, cream_waist: CREAM,
   short_pants_shade: LINES, short_pants_metal: METAL, suspenders_metal: { ...METAL, over: true }, suspenders_tee_metal: { ...METAL, over: true },
   soles: { shade: '#d9d3ca', edge: 0.2, inside: ['#bdb3a5', 0.7, false, true] },
+  boots_soles: { shade: '#c4b9b2', edge: 0.2, inside: ['#2a211d', 0.7, false, true] },
   lines: LINES, lines_top: LINES, lines_shoulders: LINES, lines_bottom: LINES, lines_ankles: LINES, lines_shoes: LINES, sandals_lines: LINES, lines_hem: LINES, waist_lines: LINES,
 };
 /** And each mesh of a hairstyle's file: the hair on the head, separate locks and tails, the drawn lines, hair ties. */
@@ -41,6 +42,9 @@ const DYED: Record<string, Pick<ToonOptions, 'edge' | 'flat' | 'over' | 'accent'
   short_pants: { edge: 0.42, brown: true }, short_pants_lines: { flat: true, brown: true }, short_pants_leather: { edge: 0.42, brown: true, accent: 'own' },
   suspenders: { edge: 0.42, over: true, brown: true, accent: 'own' }, suspenders_tee: { edge: 0.42, over: true, brown: true, accent: 'own' },
   sundress: { edge: 0.5, brown: true }, sandals: { edge: 0.4, brown: true }, sandals_soles: { edge: 0.3, brown: true, accent: 'like' },
+  boots: { edge: 0.36, brown: true }, boots_shaft: { edge: 0.36, brown: true }, boots_slim: { edge: 0.36, brown: true }, boots_lines: { flat: true, brown: true }, boots_shaft_lines: { flat: true, brown: true }, boots_slim_lines: { flat: true, brown: true },
+  boots_shine: { flat: true, accent: 'shine' },
+  boots_laces: { edge: 0.6, brown: true, accent: 'own' }, boots_shaft_laces: { edge: 0.6, brown: true, accent: 'own' }, boots_slim_laces: { edge: 0.6, brown: true, accent: 'own' }, boots_socks: { edge: 0.36, brown: true, accent: 'own' },
 };
 
 export interface DancerFile { meshes: Map<string, THREE.BufferGeometry>; bones: Map<string, THREE.Vector3>; print?: Print }

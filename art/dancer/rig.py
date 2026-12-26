@@ -253,6 +253,12 @@ def sandal(P):
     return lower(P, 0) * (1 - foot) + shoe(P) * foot
 
 
+def boot(P):
+    """A shaft round the ankle: it stays with the leg at its upper edge and bends in the creases above the foot, further up than her skin does."""
+    foot = smooth(1238, 1284, FLOOR - P[:, 1])[:, None]
+    return lower(P, 0) * (1 - foot) + shoe(P) * foot
+
+
 def rigid(P, name):
     w = blank(len(P))
     w[:, INDEX[name]] = 1

@@ -4,8 +4,8 @@
 /** Three flat tones, as on the model sheet, and for some pieces a fourth: the flowers of a dress, the soles of sandals, the leather on shorts.
  *  `ink`: contour of dark cloth, on which her brown one would hardly show. */
 export interface Colour { id: string; name: string; main: string; dark: string; line: string; accent?: string; ink?: string }
-/** What pieces go by when they affect each other. short: leaves her waist bare. loose: a wide top. tucks: takes the end of a top in. */
-export type Trait = 'short' | 'loose' | 'tucks';
+/** What pieces go by when they affect each other. short: leaves her waist bare. loose: a wide top. tucks: takes the end of a top in. long: hangs down over her shoes. */
+export type Trait = 'short' | 'loose' | 'tucks' | 'long';
 export interface Piece {
   id: string;
   name: string;
@@ -101,7 +101,7 @@ export const WARDROBE = {
   bottom: [
     { id: 'none', name: 'None', meshes: ['skin_bottom', 'skin_seat', 'lines_legs', 'shorts', 'shorts_top', 'lines_bottom'], next: { short: { hide: ['shorts_top'], show: ['cream_waist'] } }, colours: [] },
     {
-      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_top', 'pants_lines', 'pants_top_lines'], trousers: true,
+      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_top', 'pants_lines', 'pants_top_lines'], trousers: true, is: ['long'],
       next: { short: { hide: ['pants_top', 'pants_top_lines'], show: ['pants_waist', 'pants_waist_lines'] } },
       colours: [
         colour('dark-grey', 'Dark grey', '#6e6e6c', '#58575a', '#3b3835'),
@@ -164,6 +164,23 @@ export const WARDROBE = {
         sandal('pink', 'Pink', '#f1acbe'),
         sandal('sky', 'Sky blue', '#9ccae9'),
         sandal('mint', 'Mint', '#a3dcc1'),
+      ],
+    },
+    {
+      id: 'boots', name: 'Boots', file: true,
+      meshes: ['boots', 'boots_lines', 'boots_laces', 'boots_soles', 'boots_shine', 'boots_shaft', 'boots_shaft_lines', 'boots_shaft_laces', 'boots_socks'],
+      next: { long: { hide: ['boots_shaft', 'boots_shaft_lines', 'boots_shaft_laces', 'boots_socks'], show: ['boots_slim', 'boots_slim_lines', 'boots_slim_laces'] } },
+      colours: [
+        gear('#575150', 'leather', 'Leather', '#62524a', '#4b3d36', '#251914'),
+        gear('#8c8a8c', 'black', 'Black', '#45434a'),
+        gear('#efe6d4', 'cognac', 'Cognac', '#9c5f3a'),
+        gear('#6f4f38', 'sand', 'Sand', '#d3b183'),
+        gear('#4b4a4c', 'white', 'White', '#f2ede3'),
+        gear('#4c4648', 'red', 'Red', '#b9443f'),
+        gear('#e6e1d6', 'navy', 'Navy', '#3f4c78'),
+        gear('#c9b48b', 'olive', 'Olive', '#6f7450'),
+        gear('#fbf3ee', 'pink', 'Pink', '#eda3b8'),
+        gear('#4a4458', 'lilac', 'Lilac', '#b5a5dd'),
       ],
     },
   ],

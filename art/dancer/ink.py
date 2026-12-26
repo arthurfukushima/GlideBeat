@@ -126,7 +126,7 @@ WAVE_SHINE = [('back', [(1655, 468), (1652, 490), (1660, 512), (1672, 526)], 9),
 
 # ---------------------------------------------------------------- the clothes of sheet-clothes.jpg
 # Lines: view, points, width. Shades: view, runs of points; each run is a smooth curve and they meet in corners.
-CLOTHES = {k: {'lines': [], 'shades': []} for k in ('tee', 'pants', 'sneakers', 'sports', 'short_pants')}
+CLOTHES = {k: {'lines': [], 'shades': []} for k in ('tee', 'pants', 'sneakers', 'sports', 'short_pants', 'boots')}
 
 
 def mark(piece, kind, view, shape, *width, both=True):
@@ -222,3 +222,12 @@ mark('short_pants', 'lines', 'back', [(1727.5, 826), (1712, 833), (1694, 838), (
 mark('short_pants', 'shades', 'back', [[(1647, 823.5), (1665, 827), (1688, 826), (1710, 819), (1722, 810), (1729, 800)], [(1729, 800), (1730, 827)], [(1730, 827), (1706, 836), (1677, 840.5)], [(1677, 840.5), (1660, 834), (1647, 823.5)]])
 mark('short_pants', 'shades', 'back', [[(1662, 843), (1684, 841), (1706, 838), (1724, 832)], [(1724, 832), (1725, 848)], [(1725, 848), (1704, 848)], [(1704, 848), (1682, 844.5), (1662, 843)]])
 mark('short_pants', 'lines', 'side', [(1291, 776), (1291, 812), (1290, 848)], 1.2)
+# Boots: the left one, each view with its lines a little higher than they are drawn, where a level look finds them
+mark('boots', 'lines', 'side', [(1303, 1222), (1303.2, 1236), (1302.2, 1250), (1299.2, 1262.4), (1293, 1274.6), (1283, 1285.6), (1270, 1295), (1258.6, 1302.6)], 1.3)
+mark('boots', 'lines', 'side', [(1260.4, 1307), (1270, 1305.4), (1280, 1305), (1288, 1308), (1293, 1313), (1296, 1318.6)], 1.3)
+mark('boots', 'lines', 'side', [(1262.4, 1303.4), (1272, 1301), (1282, 1301), (1289.4, 1305), (1293.4, 1310)], .7)
+mark('boots', 'shades', 'side', [[(1295, 1272), (1307, 1272.6), (1320, 1269), (1334, 1263.4), (1343, 1259.6)], [(1343, 1259.6), (1332, 1267.4), (1318, 1274.6), (1307, 1276), (1295, 1272)]])
+mark('boots', 'lines', 'back', [(1786, 1238), (1786.4, 1255), (1786.2, 1271)], 1.2, both=False)
+mark('boots', 'lines', 'back', [(1797, 1238), (1796.6, 1255), (1796.8, 1271)], 1.2, both=False)
+mark('boots', 'lines', 'back', [(1777, 1267), (1791, 1265.4), (1806, 1267.4)], 1.0, both=False)
+mark('boots', 'lines', 'back', [(1790.6, 1276), (1790.8, 1287)], 1.0, both=False)
