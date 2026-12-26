@@ -79,7 +79,7 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 ## Change the dancer
 
-**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, a sundress, pants, sneakers and sandals, each in ten colours; every piece of clothing can come off. A dress takes the place of the T-shirt, and pants can go under it. The choice is saved on the device.
+**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, a sports top, a sundress, pants, shorts with suspenders, sneakers, sandals, boots and fingerless gloves, each in ten colours; every piece of clothing can come off. A dress takes the place of the top, and pants can go under it. The T-shirt hangs loose over pants and is tucked into the shorts. The choice is saved on the device.
 
 **In the code:** she is a 3D model, built by a script that follows the drawings in `art/dancer`.
 

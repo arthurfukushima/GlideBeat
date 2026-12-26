@@ -1,21 +1,28 @@
 // What the dancer can wear. Plain data: art/dancer builds the shapes, this file says which meshes belong to which piece.
 // Saved games store the ids, so don't rename them.
 
-/** Three flat tones, as on the model sheet, and for some pieces a fourth: the flowers of a dress, the soles of sandals.
- *  `ink`: contour of a dark dress, on which her brown one would hardly show. */
+/** Three flat tones, as on the model sheet, and for some pieces a fourth: the flowers of a dress, the soles of sandals, the leather on shorts.
+ *  `ink`: contour of dark cloth, on which her brown one would hardly show. */
 export interface Colour { id: string; name: string; main: string; dark: string; line: string; accent?: string; ink?: string }
+/** What pieces go by when they affect each other. short: leaves her waist bare. loose: a wide top. tucks: takes the end of a top in. long: hangs down over her shoes. */
+export type Trait = 'short' | 'loose' | 'tucks' | 'long';
 export interface Piece {
   id: string;
   name: string;
   /** Meshes that show while it is worn. */
   meshes: string[];
+  is?: Trait[];
+  /** What changes about it next to a piece with a trait: which of its meshes go, and which come instead. Those can be in the other piece's file. */
+  next?: Partial<Record<Trait, { hide?: string[]; show?: string[] }>>;
   /** They are in a file of its own, src/dancer/clothes/<id>.glb, that is only loaded when she wears it. All others are in dancer.glb. */
   file?: true;
   /** It has a skirt. Two of these never go together. */
   skirt?: true;
   /** Long legs, which need more room under a skirt. */
   trousers?: true;
-  /** How far it stands off her back, in metres. Her hair rests on it. */
+  /** Pouches at her sides: no skirt goes over them, and her hands keep off them. */
+  pouches?: true;
+  /** How far it stands off her back, in metres. Her hair rests on it. What several pieces have adds up. */
   thick?: number;
   /** How much further than a T-shirt it stands off her chest, in metres: a braid lies on it. */
   front?: number;
@@ -31,14 +38,17 @@ function colour(id: string, name: string, main: string, dark?: string, line?: st
   return { id, name, main, dark: dark ?? tone(main, 0.7 + 0.16 * light), line: line ?? tone(main, 0.42 + 0.22 * light) };
 }
 const flowers = (accent: string, c: Colour, ink?: string): Colour => ({ ...c, accent, ...(ink && { ink }) });
+/** Sportswear and its second tone, in the black ink of its sheet. */
+const gear = (accent: string, ...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), accent, ink: '#1a1110' });
 /** The soles of sandals are a little darker than their straps. */
 const sandal = (...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), accent: tone(c[2], 0.87) });
 
 export const WARDROBE = {
   top: [
-    { id: 'none', name: 'None', meshes: ['skin_top', 'cami', 'lines_top', 'lines_shoulders'], colours: [] },
+    { id: 'none', name: 'None', meshes: ['skin_top', 'skin_fold', 'skin_vest', 'cami', 'cami_hem', 'lines_top', 'lines_hem', 'lines_shoulders'], next: { tucks: { hide: ['cami_hem', 'lines_hem'] } }, colours: [] },
     {
-      id: 'tee', name: 'T-shirt', meshes: ['tee', 'tee_lines'], thick: 0.007,
+      id: 'tee', name: 'T-shirt', meshes: ['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines'], thick: 0.007,
+      is: ['loose'], next: { tucks: { hide: ['tee_hem', 'tee_hem_lines'], show: ['tee_tucked', 'tee_tucked_lines'] } },
       colours: [
         colour('light-grey', 'Light grey', '#dcdcd8', '#bebbb9', '#8e8f89'),
         colour('white', 'White', '#f7f5ef'),
@@ -52,12 +62,27 @@ export const WARDROBE = {
         colour('lavender', 'Lavender', '#c6b8e6'),
       ],
     },
+    {
+      id: 'sports', name: 'Sports top', meshes: ['sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_top', 'skin_sports', 'lines_shoulders'], file: true, is: ['short'], thick: 0.005, front: 0.008,
+      colours: [
+        gear('#474643', 'white', 'White', '#f2f0ec', '#cfc3bd', '#8d837d'),
+        gear('#f0ede6', 'black', 'Black', '#45444a', '#302e35', '#1d1b20'),
+        gear('#3a3b41', 'grey', 'Grey', '#b4b5b8'),
+        gear('#f2efe8', 'red', 'Red', '#cd4a44'),
+        gear('#2f3a5c', 'sky', 'Sky blue', '#9fcbeb'),
+        gear('#f1c64f', 'navy', 'Navy', '#3f4e80'),
+        gear('#3d4a45', 'mint', 'Mint', '#a9dec5'),
+        gear('#4a4048', 'pink', 'Pink', '#f2aac0'),
+        gear('#46433b', 'yellow', 'Yellow', '#f4d766'),
+        gear('#3f3a52', 'lavender', 'Lavender', '#c3b3e6'),
+      ],
+    },
   ],
   /** Takes the place of the top, which stays chosen underneath. */
   dress: [
     { id: 'none', name: 'None', meshes: [], colours: [] },
     {
-      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
+      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'skin_fold', 'skin_vest', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
       colours: [
         flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#e0c298', '#8f6c49')),
         flowers('#b7cbe4', colour('white', 'White', '#fbf8f0')),
@@ -74,9 +99,10 @@ export const WARDROBE = {
     },
   ],
   bottom: [
-    { id: 'none', name: 'None', meshes: ['skin_bottom', 'shorts', 'lines_bottom'], colours: [] },
+    { id: 'none', name: 'None', meshes: ['skin_bottom', 'skin_seat', 'lines_legs', 'shorts', 'shorts_top', 'lines_bottom'], next: { short: { hide: ['shorts_top'], show: ['cream_waist'] } }, colours: [] },
     {
-      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_lines'], trousers: true,
+      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_top', 'pants_lines', 'pants_top_lines'], trousers: true, is: ['long'],
+      next: { short: { hide: ['pants_top', 'pants_top_lines'], show: ['pants_waist', 'pants_waist_lines'] } },
       colours: [
         colour('dark-grey', 'Dark grey', '#6e6e6c', '#58575a', '#3b3835'),
         colour('black', 'Black', '#3f3e45'),
@@ -88,6 +114,23 @@ export const WARDROBE = {
         colour('brown', 'Brown', '#7a5a45'),
         colour('cream', 'Cream', '#ece2cc'),
         colour('light-grey', 'Light grey', '#b9b9b8'),
+      ],
+    },
+    {
+      id: 'shorts', name: 'Shorts', file: true, is: ['tucks'], pouches: true, thick: 0.008, front: 0.005,
+      meshes: ['short_pants', 'short_pants_lines', 'short_pants_leather', 'short_pants_metal', 'short_pants_shade', 'suspenders', 'suspenders_metal', 'short_pants_skin', 'skin_bottom', 'lines_legs'],
+      next: { loose: { hide: ['suspenders', 'suspenders_metal'], show: ['suspenders_tee', 'suspenders_tee_metal'] } },
+      colours: [
+        gear('#6a5546', 'black', 'Black', '#48453f', '#332e2e', '#1c1614'),
+        gear('#8a5f3c', 'denim', 'Denim', '#5b7eae'),
+        gear('#6f4a30', 'khaki', 'Khaki', '#bda47c'),
+        gear('#5c4534', 'olive', 'Olive', '#74774f'),
+        gear('#9a7048', 'cream', 'Cream', '#ece2cc'),
+        gear('#4a4244', 'grey', 'Grey', '#a3a4a8'),
+        gear('#8f6b47', 'navy', 'Navy', '#37436a'),
+        gear('#463833', 'burgundy', 'Burgundy', '#7e3a48'),
+        gear('#3d302a', 'brown', 'Brown', '#80604a'),
+        gear('#7a5a50', 'pink', 'Pink', '#e5a3b6'),
       ],
     },
   ],
@@ -121,6 +164,41 @@ export const WARDROBE = {
         sandal('pink', 'Pink', '#f1acbe'),
         sandal('sky', 'Sky blue', '#9ccae9'),
         sandal('mint', 'Mint', '#a3dcc1'),
+      ],
+    },
+    {
+      id: 'boots', name: 'Boots', file: true,
+      meshes: ['boots', 'boots_lines', 'boots_laces', 'boots_soles', 'boots_shine', 'boots_shaft', 'boots_shaft_lines', 'boots_shaft_laces', 'boots_socks'],
+      next: { long: { hide: ['boots_shaft', 'boots_shaft_lines', 'boots_shaft_laces', 'boots_socks'], show: ['boots_slim', 'boots_slim_lines', 'boots_slim_laces'] } },
+      colours: [
+        gear('#575150', 'leather', 'Leather', '#62524a', '#4b3d36', '#251914'),
+        gear('#8c8a8c', 'black', 'Black', '#45434a'),
+        gear('#efe6d4', 'cognac', 'Cognac', '#9c5f3a'),
+        gear('#6f4f38', 'sand', 'Sand', '#d3b183'),
+        gear('#4b4a4c', 'white', 'White', '#f2ede3'),
+        gear('#4c4648', 'red', 'Red', '#b9443f'),
+        gear('#e6e1d6', 'navy', 'Navy', '#3f4c78'),
+        gear('#c9b48b', 'olive', 'Olive', '#6f7450'),
+        gear('#fbf3ee', 'pink', 'Pink', '#eda3b8'),
+        gear('#4a4458', 'lilac', 'Lilac', '#b5a5dd'),
+      ],
+    },
+  ],
+  gloves: [
+    { id: 'none', name: 'None', meshes: ['skin_hands'], colours: [] },
+    {
+      id: 'gloves', name: 'Gloves', meshes: ['gloves', 'gloves_lines', 'gloves_bands', 'gloves_metal'], file: true,
+      colours: [
+        gear('#4c4543', 'red', 'Red', '#9a4f47', '#6b3632', '#2a1512'),
+        gear('#8c8a8c', 'black', 'Black', '#45434a'),
+        gear('#463a34', 'brown', 'Brown', '#8a5c40'),
+        gear('#6f4f38', 'sand', 'Sand', '#d3b183'),
+        gear('#4b4a4c', 'white', 'White', '#f2ede3'),
+        gear('#c6c9d4', 'navy', 'Navy', '#3f4c78'),
+        gear('#2f3a5c', 'sky', 'Sky blue', '#9fcbeb'),
+        gear('#3d4a45', 'mint', 'Mint', '#a9dec5'),
+        gear('#4a4048', 'pink', 'Pink', '#eda3b8'),
+        gear('#4a4458', 'lavender', 'Lavender', '#b9a9e0'),
       ],
     },
   ],
@@ -171,10 +249,10 @@ export const pieces = (slot: Slot): Piece[] => WARDROBE[slot];
 export interface Outfit { hair: string; hairColour: string; worn: Record<Slot, string>; under: string; colours: Record<string, string> }
 
 /** T-shirt, pants and sneakers in the sheet's colours. */
-export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers' }, under: 'none', colours: {} });
+export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers', gloves: 'none' }, under: 'none', colours: {} });
 
 /** Whether two pieces can be worn together. */
-export const goWith = (a: Piece, b: Piece) => !(a.skirt && b.skirt);
+export const goWith = (a: Piece, b: Piece) => ![[a, b], [b, a]].some(([x, y]) => x.skirt && (y.skirt || y.pouches));
 
 /** An outfit from saved data. Keeps what still exists; anything missing or broken goes back to the sheet's look. */
 export function cleanOutfit(raw: unknown): Outfit {
@@ -215,7 +293,19 @@ export const hidden = (outfit: Outfit, slot: Slot) => slot === 'top' && inDress(
 /** What she really has on. */
 export const shown = (outfit: Outfit): Worn[] => SLOTS.filter((slot) => !hidden(outfit, slot)).map((slot) => worn(outfit, slot));
 
-/** What a slot has for her now: under a dress nothing that has a skirt too. */
+/** Every mesh a piece can show, whatever else she wears. */
+export const meshesOf = ({ meshes, next = {} }: Piece) => [...meshes, ...Object.values(next).flatMap(({ show = [] }) => show)];
+
+/** The meshes that show of an outfit. Everything that draws her or asks what she has on goes by this. */
+export function visible(outfit: Outfit): string[] {
+  const now = shown(outfit).map(({ piece }) => piece);
+  return [...new Set(now.flatMap((piece) => {
+    const changes = now.flatMap(({ is = [] }) => is.map((trait) => piece.next?.[trait] ?? {})), hide = changes.flatMap((c) => c.hide ?? []);
+    return [...piece.meshes, ...changes.flatMap((c) => c.show ?? [])].filter((name) => !hide.includes(name));
+  }))];
+}
+
+/** What a slot has for her now: under a dress nothing that has a skirt or pouches. */
 export const choices = (outfit: Outfit, slot: Slot) => pieces(slot).filter((p) => slot !== 'bottom' || !inDress(outfit) || goWith(worn(outfit, 'dress').piece, p));
 
 function put(outfit: Outfit, slot: Slot, id: string, under = inDress(outfit)) {

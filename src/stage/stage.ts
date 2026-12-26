@@ -15,11 +15,11 @@ import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shade
 
 type Level = 'high' | 'medium' | 'low';
 /** How the dancer is framed: top half while playing, or full height behind menus. */
-export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHair' | 'styleShoes';
+export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHair' | 'styleShoes' | 'styleGloves';
 /** Metres that must stay visible, the height in the middle of the frame, and how steeply the camera looks down. */
 const FRAMES: Record<Shot, { w: number; h: number; y: number; pitch?: number }> = {
   play: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 },
-  style: { w: 1.35, h: 3.1, y: 0.4 }, styleHair: { w: 0.8, h: 1.5, y: 1.1 }, styleShoes: { w: 0.7, h: 1.15, y: -0.14, pitch: 0.22 },
+  style: { w: 1.35, h: 3.1, y: 0.4 }, styleHair: { w: 0.8, h: 1.5, y: 1.1 }, styleShoes: { w: 0.7, h: 1.15, y: -0.14, pitch: 0.22 }, styleGloves: { w: 0.95, h: 1.5, y: 0.92 },
 };
 
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
@@ -202,7 +202,22 @@ export class Stage {
 
   warm() {
     this.confettiFx.warm();
-    this.renderer.compile(this.scene, this.camera);
+    void this.compile();
+  }
+
+  /** Gets clothes from a file ready while she still wears others. Otherwise their first picture would take a few hundred milliseconds. */
+  async take(file: DancerFile) {
+    this.dancer.model.take(file);
+    await this.compile();
+  }
+
+  /** The graphics card does this beside its other work, unless something has to be drawn that is not ready. */
+  private compile() {
+    // Shaders depend on what they draw to: the screen, or the picture that the glow is added to.
+    this.renderer.setRenderTarget(this.composer?.readBuffer ?? null);
+    const done = this.renderer.compileAsync(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    return done;
   }
 
   confetti(n: number, rain = false) {

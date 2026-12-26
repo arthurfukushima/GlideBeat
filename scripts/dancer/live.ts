@@ -8,14 +8,16 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { Dancer } from '../../src/dancer/dancer.ts';
 import { COVERED } from '../../src/dancer/materials.ts';
 import { type DancerFile, unpack } from '../../src/dancer/model.ts';
-import { defaultOutfit, hairOf, type Outfit, shown } from '../../src/dancer/wardrobe.ts';
+import { POUCH } from '../../src/dancer/pouches.ts';
+import { defaultOutfit, hairOf, type Outfit, shown, visible } from '../../src/dancer/wardrobe.ts';
 
 // Her face and the print of a dress are painted at run time. Nobody sees them here.
 const nothing: unknown = new Proxy(() => nothing, { get: () => nothing, set: () => true });
 (globalThis as { document?: unknown }).document ??= { createElement: () => ({ getContext: () => nothing }) };
 
 const files = new Map<string, Promise<DancerFile>>();
-function read(name: string) {
+/** One of her files by its name, such as `clothes/shorts`. */
+export function read(name: string) {
   const known = files.get(name);
   if (known) return known;
   const b = readFileSync(fileURLToPath(new URL(`../../src/dancer/${name}.glb`, import.meta.url)));
@@ -25,11 +27,11 @@ function read(name: string) {
 }
 
 /** Her in an outfit. `under` is what she wears under a dress. */
-export async function dressed(o: { hair?: string; dress?: string; under?: string; bottom?: string; shoes?: string } = {}) {
+export async function dressed(o: { hair?: string; top?: string; dress?: string; under?: string; bottom?: string; shoes?: string; gloves?: string } = {}) {
   const outfit: Outfit = defaultOutfit();
   outfit.hair = o.hair ?? 'bob';
   outfit.under = o.under ?? 'none';
-  outfit.worn = { ...outfit.worn, dress: o.dress ?? 'none', bottom: o.bottom ?? 'pants', shoes: o.shoes ?? 'none' };
+  outfit.worn = { ...outfit.worn, top: o.top ?? 'tee', dress: o.dress ?? 'none', bottom: o.bottom ?? 'pants', shoes: o.shoes ?? 'none', gloves: o.gloves ?? 'none' };
   const { style } = hairOf(outfit);
   const d = new Dancer(await read('dancer'), await read(`hair/${style.id}`), style);
   const clothes = shown(outfit).filter(({ piece }) => piece.file);
@@ -113,21 +115,27 @@ class Boxes {
     }
     return out;
   }
-  /** How far a point is from the nearest triangle, up to 12 cm. */
+  /** How far a point is from the nearest triangle, up to 12 cm. After that OFF is the way from there to the point, and FACE where the triangle faces. */
   far(p: THREE.Vector3) {
     let best = 3 * this.size;
     const { pts, tris, seen } = this, turn = ++this.turn, at = p.toArray(), [a, b, c] = CORNERS;
+    OFF.set(0, 0, 0);
     for (let n = 0; n * this.size < best; n++) this.each(at.map((v) => v - n * this.size), at.map((v) => v + n * this.size), (key) => {
       for (const t of this.boxes.get(key) ?? []) {
         if (seen[t / 3] === turn) continue;
         seen[t / 3] = turn;
         CORNERS.forEach((v, k) => v.fromArray(pts, tris[t + k] * 3));
-        best = Math.min(best, FLAT.set(a, b, c).closestPointToPoint(p, NEAR).distanceTo(p));
+        const far = FLAT.set(a, b, c).closestPointToPoint(p, NEAR).distanceTo(p);
+        if (far >= best) continue;
+        best = far;
+        OFF.subVectors(p, NEAR);
+        FLAT.getNormal(FACE);
       }
     });
     return best;
   }
 }
+const OFF = new THREE.Vector3(), FACE = new THREE.Vector3();
 const CORNERS = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], FLAT = new THREE.Triangle(), NEAR = new THREE.Vector3();
 
 /** The part of her a point belongs to, by the bone it follows most. */
@@ -157,9 +165,8 @@ export class Watch {
   constructor(d: Dancer, outfit: Outfit, waist: number) {
     this.d = d;
     const now = shown(outfit), dress = now.find(({ piece }) => piece.skirt)!.piece;
-    const find = (mesh: string) => (d.model.group.children as THREE.SkinnedMesh[]).find((m) => m.isSkinnedMesh && meshName(d, m) === mesh && !(m.material as THREE.Material).side)!;
+    const find = (mesh: string) => meshOf(d, mesh), bonesOf = (mesh: string) => find(mesh).bones;
     const geo = find(dress.id).geometry, at = geo.attributes.position;
-    const bonesOf = (mesh: string) => find(mesh).skeleton.bones.map((b) => b.name);
     // The dress itself is the largest part that hangs together; bows and tails lie on it.
     const all = [...geo.index!.array], root = all.map((_, i) => i), same = new Map<string, number>();
     const top = (i: number): number => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
@@ -181,7 +188,7 @@ export class Watch {
     this.covers = dress.meshes.filter((m) => !/lines/.test(m)).map((mesh) => { const { geometry: g } = find(mesh); return { geo: g, names: bonesOf(mesh), pts: new Float32Array(g.attributes.position.count * 3) }; });
 
     const joint = (n: string) => d.model.rest.get(n)!;
-    const meshes = [...now.filter(({ piece }) => piece !== dress).flatMap(({ piece }) => piece.meshes), 'skin'].filter((m) => !/lines|soles/.test(m));
+    const meshes = [...visible(outfit).filter((m) => !dress.meshes.includes(m)), 'skin'].filter((m) => !/lines|soles/.test(m));
     for (const mesh of meshes) {
       const g = find(mesh).geometry, own = bonesOf(mesh), { position, skinIndex, skinWeight } = g.attributes;
       const strongest = (i: number) => own[skinIndex.getComponent(i, [0, 1, 2, 3].reduce((x, y) => (skinWeight.getComponent(i, y) > skinWeight.getComponent(i, x) ? y : x)))];
@@ -189,7 +196,7 @@ export class Watch {
       const test = (p: number[]) => {
         const v = p.reduce((s, i) => s.add(new THREE.Vector3().fromBufferAttribute(position, i)), new THREE.Vector3()).divideScalar(p.length);
         const part = PARTS.find(([, r]) => r.test(strongest(p[0])))?.[0], side = v.x < 0 ? 'L' : 'R';
-        if (!part || (mesh === 'shorts' && v.y > COVERED)) return;
+        if (!part || (/^shorts/.test(mesh) && v.y > COVERED)) return;
         const line = part === 'arm' || part === 'hand' ? [`arm${side}`, `fore${side}`, `hand${side}`, `middle${side}2`] : [`thigh${side}`, `shin${side}`, `foot${side}`];
         let best = Infinity, bone: 0 | 1 | 2 | 3 = 3, share = 0;
         // Around the hips there is no single leg: from the middle of the pelvis.
@@ -278,7 +285,142 @@ export class Watch {
   }
 }
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
-/** Name of the mesh of the file that a drawn mesh shows. */
-function meshName(d: Dancer, m: THREE.Object3D) {
-  for (const [name, all] of (d.model as unknown as { parts: Map<string, THREE.Object3D[]> }).parts) if (all[0] === m) return name;
+const meshOf = (d: Dancer, name: string) => d.model.meshes.get(name)!;
+
+/** What she can have on besides a dress, from her skin outwards. Gloves are only over her arms. Something comes through where a point is on the wrong side of a layer that covers it when she stands. */
+const LAYERS: [string, RegExp][] = [
+  ['skin', /^(skin(_top|_fold|_vest|_sports|_bottom|_seat|_ankles|_hands)?|waist_skin|short_pants_skin)$/], ['socks', /^boots_socks$/], ['boots', /^boots(_shaft|_slim)?$/], ['gloves', /^gloves(_bands)?$/],
+  ['top', /^(cami(_hem)?|tee(_hem|_tucked)?|sports(_edge)?)$/],
+  ['bottom', /^((shorts|pants)(_top)?|(cream|pants)_waist|short_pants)$/], ['belt', /^short_pants_leather$/], ['suspenders', /^suspenders(_tee)?(_metal)?$/],
+];
+/** How far a layer is looked for: over a point at rest, over it in a pose, and under a point that came through. */
+const REACH = { rest: 0.03, over: 0.045, under: 0.025 };
+export interface Slip { part: string; over: string; depth: number; /** Whether someone who walks round her sees it. */ seen: boolean; at: THREE.Vector3; /** The same place on the model at rest. */ rest: THREE.Vector3 }
+
+interface Skin { mesh: string; geo: THREE.BufferGeometry; names: string[]; pts: Float32Array; tris: number[]; /** The first point at the same place, for smooth normals. */ same: number[]; n: Float32Array }
+/** Finds what comes through between clothes that lie on each other, and arms in the pouches of her shorts. */
+export class Layers {
+  private readonly d: Dancer;
+  private readonly all: Skin[];
+  private readonly layers: { name: string; skins: Skin[] }[];
+  /** Points and middles of triangles of one mesh that belong under a layer. */
+  private readonly pairs: { skin: Skin; over: number; tests: number[][] }[] = [];
+  /** The same from outside: suspenders on the mesh they lie on, and the rings of the belt on the shorts. */
+  private readonly lying: { skin: Skin; tests: { p: number[]; far: number; on: Skin }[] }[] = [];
+  private readonly boxed: { side: number; part: string; skin: Skin; points: number[] }[] = [];
+  /** How far suspenders stand off more than they do at rest, and where on the model. */
+  loose = { most: 0, at: new THREE.Vector3() };
+
+  constructor(d: Dancer, outfit: Outfit) {
+    this.d = d;
+    const names = ['skin', ...visible(outfit)].filter((m) => !/lines|shade|soles/.test(m));
+    this.all = names.map((mesh) => {
+      const { geometry: geo, bones } = meshOf(d, mesh), at = geo.attributes.position, known = new Map<string, number>();
+      const same = Array.from({ length: at.count }, (_, i) => { const key = [at.getX(i), at.getY(i), at.getZ(i)].map((v) => Math.round(v * 2e4)).join(); return known.get(key) ?? (known.set(key, i), i); });
+      return { mesh, geo, names: bones, pts: Float32Array.from(at.array), tris: [...geo.index!.array], same, n: new Float32Array(at.count * 3) };
+    });
+    this.layers = LAYERS.map(([name, r]) => ({ name, skins: this.all.filter(({ mesh }) => r.test(mesh)) }));
+    this.all.forEach(normals);
+    const boxes = this.layers.map(({ skins }) => skins.map((s) => new Boxes(s.pts, s.tris))), from = new THREE.Vector3(), to = new THREE.Vector3(), n = new THREE.Vector3();
+    const strongest = ({ geo: { attributes: { skinIndex: s, skinWeight: w } }, names }: Skin, i: number) => names[s.getComponent(i, [0, 1, 2, 3].reduce((x, y) => (w.getComponent(i, y) > w.getComponent(i, x) ? y : x)))];
+    // Her arms are only under gloves, and nothing else is. Fingers go in and out of theirs when they bend.
+    const samples = (s: Skin, arms = false) => [...[...new Set(s.tris)].map((i) => [i]), ...Array.from({ length: s.tris.length / 3 }, (_, t) => s.tris.slice(t * 3, t * 3 + 3))].filter((p) => (arms ? /^(fore|twist|hand)/.test(strongest(s, p[0])) : !/^(arm|fore|twist|hand|thumb|index|middle|ring|little|head)/.test(strongest(s, p[0]))));
+    const near = (list: Boxes[], way: number) => { to.copy(from).addScaledVector(n, way); return Math.min(...list.flatMap((b) => b.cross(from, to))) * Math.abs(way); };
+    /** It lies on this already as modelled: right above it, and facing the same way. */
+    const on = (list: Boxes[]) => list.some((b) => { const far = b.far(from); return far < 0.012 && OFF.dot(FACE) > far * 0.8 && FACE.dot(n) > 0.5; });
+    this.layers.forEach(({ name, skins }, inner) => this.layers.forEach(({ name: outer }, over) => {
+      // A wide top hangs over what she wears below, a narrow one goes into it.
+      if ((over <= inner && !(name === 'bottom' && outer === 'top')) || name === 'gloves') return;
+      for (const skin of skins) {
+        // Skin belongs under all cloth, even where it comes out already as modelled. Of cloth that is only known where it is clearly under something:
+        // loops go over the belt, hems are folded round.
+        const sure = name === 'skin' && outer !== 'suspenders';
+        const tests = samples(skin, outer === 'gloves').filter((p) => { middle(skin, p, from, n); return near(boxes[over], REACH.rest) <= REACH.rest ? sure || near(boxes[over], -REACH.under) > REACH.under : sure && on(boxes[over]); });
+        if (tests.length) this.pairs.push({ skin, over, tests });
+      }
+    }));
+    const lie = (skins: Skin[], ...on: number[]) => skins.forEach((s) => this.lying.push({ skin: s, tests: samples(s).flatMap((p) => {
+      middle(s, p, from, n);
+      // Only their outer side: it faces the same way as what is under it.
+      const [first] = on.flatMap((i) => this.layers[i].skins.map((s, k) => ({ on: s, far: boxes[i][k].far(from), same: FACE.dot(n) > 0.3 }))).sort((a, b) => a.far - b.far);
+      return first?.far < 0.02 && first.same && !/^pouch/.test(strongest(s, p[0])) ? [{ p, far: first.far, on: first.on }] : [];
+    }) }));
+    const at = (name: string) => LAYERS.findIndex(([n]) => n === name);
+    lie(this.layers[at('suspenders')].skins, at('skin'), at('top'));
+    lie(this.all.filter(({ mesh }) => mesh === 'short_pants_metal'), at('bottom'));
+    if (shown(outfit).some(({ piece }) => piece.pouches)) for (const side of [-1, 1]) for (const [part, meshes, r] of [['arm', /^(skin|gloves_bands)$/, /^(arm|fore|twist)/], ['hand', /^(skin|skin_hands|gloves|gloves_bands|gloves_metal)$/, /^(hand|thumb|index|middle|ring|little)/], ['cloth', /^short_pants$/, /./]] as const) for (const skin of this.all.filter((s) => meshes.test(s.mesh))) {
+      this.boxed.push({ side, part: part + (side < 0 ? 'L' : 'R'), skin, points: [...new Set(skin.tris)].filter((i) => r.test(strongest(skin, i)) && Math.sign(skin.pts[i * 3]) === side) });
+    }
+  }
+
+  look(): Slip[] {
+    const { d, layers } = this, found: (Slip & { n: THREE.Vector3 })[] = [], from = new THREE.Vector3(), to = new THREE.Vector3(), n = new THREE.Vector3();
+    for (const s of this.all) { skinned(d, s.geo, s.names, s.pts); normals(s); }
+    const boxes = layers.map(({ skins }) => skins.map((s) => new Boxes(s.pts, s.tris)));
+    const near = (list: Boxes[], way: number) => { to.copy(from).addScaledVector(n, way); return Math.min(...list.flatMap((b) => b.cross(from, to))) * Math.abs(way); };
+    const add = (part: string, over: string, depth: number, skin: Skin, p: number[]) => { if (depth > 5e-4) found.push({ part, over, depth, seen: false, at: from.clone(), n: n.clone(), rest: rested(skin, p) }); };
+    for (const { skin, over, tests } of this.pairs) for (const p of tests) {
+      middle(skin, p, from, n);
+      if (near(boxes[over], REACH.over) <= REACH.over || near(boxes[over], -REACH.under) > REACH.under) continue;
+      // How far it stands out of the cloth, not how far beside it: what slid out from under an edge is only bare.
+      const [cloth] = boxes[over].map((b) => ({ far: b.far(from), out: OFF.dot(n) })).sort((a, b) => a.far - b.far);
+      add(skin.mesh, layers[over].name, cloth.out, skin, p);
+    }
+    this.loose.most = 0;
+    const single = new Map(layers.flatMap(({ skins }, i) => skins.map((s, k) => [s, [boxes[i][k]]] as [Skin, Boxes[]])));
+    for (const { skin, tests } of this.lying) for (const { p, far, on } of tests) {
+      middle(skin, p, from, n);
+      const [box] = single.get(on)!, off = box.far(from), out = OFF.dot(FACE);
+      if (out < 0 && FACE.dot(n) > 0.3 && near([box], 0.02) <= 0.02) {
+        // What is to be seen is the cloth over it.
+        from.sub(OFF);
+        add(on.mesh, skin.mesh, -out, skin, p);
+      }
+      else if (off - far > this.loose.most && skin.mesh !== 'short_pants_metal') this.loose = { most: off - far, at: rested(skin, p) };
+    }
+    // Pouches are boxes on their bones.
+    const { at, out, half } = POUCH;
+    for (const { side, part, skin, points } of this.boxed) for (const [space] of [[d.model.bone(side < 0 ? 'pouchL' : 'pouchR').matrixWorld.clone().invert()]]) for (const i of points) {
+      const p = from.fromArray(skin.pts, i * 3).clone().applyMatrix4(space), x = p.x * side - at[0], y = p.y - at[1];
+      const off = x * out[0] + y * out[1], beside = Math.min(half[1] - Math.abs(y * out[0] - x * out[1]), half[2] - Math.abs(p.z - at[2]));
+      n.fromArray(skin.n, i * 3);
+      // They lie half in the cloth. It must not come out in front of them.
+      if (/^cloth/.test(part)) { if (beside > 0.004 && off < 0.05) add(part, 'pouch', off - half[0], skin, [i]); } else add(part, 'pouch', Math.min(half[0] - Math.abs(off), beside), skin, [i]);
+    }
+    if (found.length) {
+      const all = this.all.map((s) => new Boxes(s.pts, s.tris)), eye = new THREE.Vector3();
+      for (const f of found) f.seen = /^(arm|hand)/.test(f.part) || Array.from({ length: 12 }, (_, k) => k * Math.PI / 6).some((turn) => {
+        eye.set(Math.sin(turn) * 5, 1, Math.cos(turn) * 5).sub(f.at);
+        if (eye.dot(f.n) <= 0) return false;
+        from.copy(f.at).addScaledVector(f.n, 4e-4);
+        to.copy(eye).setLength(1.2).add(from);
+        return !all.some((b) => b.cross(from, to).length);
+      });
+    }
+    const worst = new Map<string, Slip>();
+    for (const { n: _, ...f } of found) for (const key of [`${f.part} ${f.over} ${f.seen}`]) if (f.depth > (worst.get(key)?.depth ?? 0)) worst.set(key, f);
+    return [...worst.values()].sort((a, b) => b.depth - a.depth);
+  }
+}
+
+/** Smooth normals of a mesh as it is now, whatever its corners and drawn edges have. */
+function normals({ pts, tris, same, n }: Skin) {
+  n.fill(0);
+  for (let t = 0; t < tris.length; t += 3) {
+    const [i, j, k] = [tris[t] * 3, tris[t + 1] * 3, tris[t + 2] * 3], ux = pts[j] - pts[i], uy = pts[j + 1] - pts[i + 1], uz = pts[j + 2] - pts[i + 2], vx = pts[k] - pts[i], vy = pts[k + 1] - pts[i + 1], vz = pts[k + 2] - pts[i + 2];
+    const add = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+    for (let c = 0; c < 3; c++) for (const p of [tris[t], tris[t + 1], tris[t + 2]]) n[same[p] * 3 + c] += add[c];
+  }
+  for (let i = 0; i < same.length; i++) for (let c = 0; c < 3; c++) n[i * 3 + c] = n[same[i] * 3 + c];
+}
+const rested = ({ geo }: Skin, p: number[]) => p.reduce((s, i) => s.add(NEAR.fromBufferAttribute(geo.attributes.position, i)), new THREE.Vector3()).divideScalar(p.length);
+function middle({ pts, n }: Skin, p: number[], at: THREE.Vector3, normal: THREE.Vector3) {
+  at.set(0, 0, 0);
+  normal.set(0, 0, 0);
+  for (const i of p) {
+    at.add(NEAR.fromArray(pts, i * 3));
+    normal.add(NEAR.fromArray(n, i * 3).normalize());
+  }
+  at.divideScalar(p.length);
+  normal.normalize();
 }

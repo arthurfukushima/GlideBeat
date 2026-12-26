@@ -85,7 +85,7 @@ export class App {
     this.show(this.bot && want ? 'title' : 'splash');
     if (this.bot && want) void audio.unlock().then(() => this.play(want, d ?? 'easy', Number(q.get('from') ?? 0)));
     const lost = this.lost().map((slot) => worn(save.outfit, slot).piece.name);
-    if (lost.length) this.missing(lost.join(' and '));
+    if (lost.length) this.missing(new Intl.ListFormat('en-GB').format(lost));
     requestAnimationFrame(this.loop);
   }
 
@@ -174,7 +174,8 @@ export class App {
     this.styleTab = tab;
     this.refresh();
     this.showPicked();
-    this.setShot(tab === 'hair' ? 'styleHair' : tab === 'shoes' ? 'styleShoes' : 'style');
+    const close: Partial<Record<ui.StyleTab, Shot>> = { hair: 'styleHair', shoes: 'styleShoes', gloves: 'styleGloves' };
+    this.setShot(close[tab] ?? 'style');
   }
 
   /** Brings the rows of the style screen up to date. Buttons that stay are only marked anew, and with them the focus and the scroll position stay. */
@@ -224,13 +225,17 @@ export class App {
     this.coming.set(tab, job);
     this.refresh();
     const got = await file.catch(() => null);
-    // Putting something on for the first time takes longer than a frame, so not in the middle of a song.
-    while (this.session) await new Promise((r) => setTimeout(r, 200));
+    await this.noSong();
     if (this.coming.get(tab) !== job) return null;
     this.coming.delete(tab);
     this.refresh();
     if (!got) this.missing(name);
     return got;
+  }
+
+  /** Putting something on for the first time takes longer than a frame, so that waits for the end of a song. */
+  private async noSong() {
+    while (this.session) await new Promise((r) => setTimeout(r, 200));
   }
 
   private async pickHair(id: string) {
@@ -249,7 +254,11 @@ export class App {
     if (slot === 'top') this.coming.delete('dress');
     if (slot === 'dress' && id !== 'none') this.coming.delete('top');
     const fetch = async () => {
-      if (piece.file) this.clothes.set(id, await loadPiece(piece));
+      if (!this.absent(piece)) return true;
+      const file = await loadPiece(piece);
+      await this.noSong();
+      await this.stage.take(file);
+      this.clothes.set(id, file);
       return true;
     };
     if (!(await this.bring(slot, id, piece.name, fetch()))) return;

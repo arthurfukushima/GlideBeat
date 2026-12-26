@@ -1,9 +1,11 @@
 """Skeleton and skin weights. Weights are worked out from positions alone, so skin and the cloth over it move together."""
+import re
 import numpy as np
 import body as B
 import dress
 import hair as H
 import hairstyles
+import shorts as sportswear
 from shapes import FLOOR, SIDE, pt, slices, smooth, tube
 
 mirror = lambda p: np.asarray(p) * [-1, 1, 1]
@@ -49,8 +51,12 @@ OWN['sundress'] = [f'skirt{i}_{k}' for i in range(SKIRT_CHAINS) for k in range(l
 for i in range(SKIRT_CHAINS):
     for k, p in enumerate(dress.inside(np.full(len(SKIRT_ROWS), 2 * np.pi * i / SKIRT_CHAINS), np.array(SKIRT_ROWS, float))):
         BONES[f'skirt{i}_{k}'] = p
+# The pouches of the shorts hang from their upper edges on the belt, and a raised thigh pushes them out.
+OWN['shorts'] = ['pouchL', 'pouchR']
+BONES |= {'pouchL': sportswear.POUCH, 'pouchR': mirror(sportswear.POUCH)}
 NAMES = list(BONES)
 INDEX = {n: i for i, n in enumerate(NAMES)}
+OTHER = [INDEX.get(re.sub(r'[LR](?=\d?$)', lambda m: 'LR'[m[0] == 'L'], n), i) for i, n in enumerate(NAMES)]   # the same bone on her other side
 
 
 def blank(n):
@@ -155,6 +161,38 @@ def upper(P, cloth=0.0, sleeve=None, body=None):
     return w
 
 
+def vest(P, skin):
+    """A top without sleeves, and the straps on it: like her skin as far down as she has any under it, then like the camisole. `skin` gives the weights
+    of the nearest place on it. Under the hem all of this is the same as her waist."""
+    k = smooth(566, 600, FLOOR - P[:, 1])[:, None]
+    return skin(P) * (1 - k) + upper(P, .8) * k
+
+
+def shorts(P, belt):
+    """Like the legs, but under the belt (it ends at the row `belt`) like the belt, and further down each leg on its own. Give it soften() as well."""
+    r, start = FLOOR - P[:, 1], 748 + 24 * smooth(-10, -55, P[:, 2])
+    late = np.maximum(belt + 2 - start, 0) * (1 - smooth(belt, belt + 45, r))
+    apart = np.sign(P[:, 0]) * 10 * smooth(832, 848, r)
+    # In front, between the legs, it stays with the hips: raised thighs would pull it up over the belt.
+    held = .8 * (1 - smooth(10, 48, np.abs(P[:, 0]))) * smooth(-5, 35, P[:, 2]) * (1 - smooth(830, 850, r))
+    return lower(P + np.stack([apart, late, 0 * r], 1)) * (1 - held)[:, None] + trunk(P) * held[:, None]
+
+
+def belted(w, P, belt):
+    """Whatever softening did, the cloth under the belt keeps to it."""
+    k = smooth(belt - 3, belt + 14, FLOOR - P[:, 1])[:, None]
+    return w * k + trunk(P) * (1 - k)
+
+
+def waisted(w, P):
+    """Trousers whose waistband can be seen: it keeps to the hips, and so does the cloth between the legs, or raised thighs would pull it up over the band.
+    From row 870 on nothing is different, so the rest of the legs fits on."""
+    r = FLOOR - P[:, 1]
+    held = .8 * (1 - smooth(20, 90, np.abs(P[:, 0]))) * smooth(-5, 35, P[:, 2])
+    k = (np.maximum(1 - smooth(752, 806, r), held) * (1 - smooth(830, 870, r)))[:, None]
+    return w * (1 - k) + trunk(P) * k
+
+
 def lower(P, ankle=1.0):
     """Hips and legs, for skin and cloth alike. ankle is how much the lowest part follows the foot."""
     w = trunk(P)
@@ -213,6 +251,12 @@ def shoe(P):
 def sandal(P):
     """A foot that shows in its shoe, and the straps on it: like the leg at the ankle, and like the shoe where it stands on the sole."""
     foot = smooth(1246, 1276, FLOOR - P[:, 1])[:, None]
+    return lower(P, 0) * (1 - foot) + shoe(P) * foot
+
+
+def boot(P):
+    """A shaft round the ankle: it stays with the leg at its upper edge and bends in the creases above the foot, further up than her skin does."""
+    foot = smooth(1238, 1284, FLOOR - P[:, 1])[:, None]
     return lower(P, 0) * (1 - foot) + shoe(P) * foot
 
 

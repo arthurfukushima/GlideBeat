@@ -209,6 +209,13 @@ def settle(field, P, steps=2):
     return P
 
 
+def crossing(field, cut, p):
+    """Points moved to where two surfaces meet."""
+    for _ in range(5):
+        p = settle(field, settle(cut, p, 1), 1)
+    return p
+
+
 def across(axis, outer, inner):
     """Middle and half width of a limb at each point of its axis, from its two outlines in the front view."""
     axis = np.asarray(axis, float)
@@ -228,6 +235,123 @@ def across(axis, outer, inner):
             hit.append(best)
         out.append((*(c + n * (hit[0] + hit[1]) / 2), abs(hit[0] - hit[1]) / 2))
     return np.array(out)
+
+
+# ---------------------------------------------------------------- bands and frames
+
+def facing(v, f, n):
+    """Faces turned to where their normals point."""
+    turned = (np.cross(v[f[:, 2]] - v[f[:, 0]], v[f[:, 3]] - v[f[:, 1]]) * n[f].sum(1)).sum(1) < 0
+    f[turned] = f[turned][:, ::-1]
+    return f
+
+
+def rim(field, p, into, rows, closed):
+    """Rows of points along an edge on a surface, such as its dark line and its inner side. into: the way to the cloth.
+    rows: how far that way (a number or one for each point), how high above the surface, how much the normal leans out over the edge (-1: it is inside), what the points are, ink. None between two rows leaves a gap.
+    Gives points, faces, normals, what each point is, ink."""
+    n = len(p)
+    v, nr, tone, ink, faces = [], [], [], [], []
+    for i, row in enumerate(rows):
+        if row is None:
+            continue
+        far, high, lean, kind, line = row
+        q = p
+        for part in (.5, .5):
+            q = settle(field, q + into * (part * np.broadcast_to(far, n))[:, None], 3)
+        s = slope(field, q)
+        v.append(q + s * high)
+        s = -s if lean == -1 else s - into * lean
+        nr.append(s / np.linalg.norm(s, axis=1)[:, None])
+        tone.append(np.full(n, kind))
+        ink.append(np.full(n, line))
+        if i and rows[i - 1] is not None:
+            j = len(v) - 1
+            faces += [((j - 1) * n + k, (j - 1) * n + (k + 1) % n, j * n + (k + 1) % n, j * n + k) for k in range(n if closed else n - 1)]
+    v, nr = np.concatenate(v), np.concatenate(nr)
+    return v, facing(v, np.array(faces), nr), nr, np.concatenate(tone), np.concatenate(ink)
+
+
+def strip(field, a, b, thick=2.5, low=.3, middle=1, closed=False, bevel=(1.4, 1.4), tip=False):
+    """A band between two edges on a surface, with a dark bevel on both sides. thick, low: how far its upper side (at each edge) and the foot of its bevel are above it.
+    tip: the band ends with a bevel too.
+    Gives points, faces, normals, what each point is (0 its colour, 3 contour), ink."""
+    n = len(a)
+    a, b = settle(field, a, 4), settle(field, b, 4)
+    side = b - a
+    side /= np.linalg.norm(side, axis=1)[:, None]
+    column = lambda x: np.reshape(x, (-1, 1)) if np.ndim(x) < 2 else np.asarray(x)
+    thick, low = np.broadcast_to(column(thick), (n, 2)), np.broadcast_to(column(low), (n, 1))
+    v, nr, tone, ink, faces = [], [], [], [], []
+
+    def row(p, up, tilt, kind, line=1):
+        q = slope(field, p)
+        v.append(p + q * up)
+        q = q + tilt
+        nr.append(q / np.linalg.norm(q, axis=1)[:, None])
+        tone.append(np.full(n, kind))
+        ink.append(np.full(n, line))
+        return len(v) - 1
+
+    def join_rows(i, j):
+        for k in range(n if closed else n - 1):
+            faces.append((i * n + k, i * n + (k + 1) % n, j * n + (k + 1) % n, j * n + k))
+
+    for p, s, up, wide in ((a, -side, thick[:, :1], bevel[0]), (b, side, thick[:, 1:], bevel[1])):
+        join_rows(row(settle(field, p + s * wide, 2), low, s * .6, 3, 0), row(p, up, s * .25, 3))
+    last = row(a, thick[:, :1], -side * .25, 0)
+    for u in np.linspace(0, 1, middle + 2)[1:]:
+        now = row(settle(field, a + (b - a) * u, 3) if u < 1 else b, thick[:, :1] * (1 - u) + thick[:, 1:] * u + (.4 if u < 1 else 0), side * .25 * (u == 1), 0)
+        join_rows(last, now)
+        last = now
+    if tip:
+        ends = [k * n + n - 1 for k in (1, 3)]   # the dark edges on top
+        d = (a[-1] + b[-1] - a[-2] - b[-2]) / 2
+        d /= np.linalg.norm(d)
+        foot = settle(field, np.array([a[-1], b[-1]]) + d * bevel[0], 3)
+        q = slope(field, foot)
+        v.append(foot + q * low[-1:])
+        q = q + d * .6
+        nr.append(q / np.linalg.norm(q, axis=1)[:, None])
+        tone.append(np.full(2, 3))
+        ink.append(np.zeros(2))
+        k = n * (len(v) - 1)
+        faces.append((ends[0], ends[1], k + 1, k))
+    v, nr = np.concatenate(v), np.concatenate(nr)
+    return v, facing(v, np.array(faces), nr), nr, np.concatenate(tone), np.concatenate(ink)
+
+
+def frame(at, x, y, half, stroke, corner, up=2.4, low=-1.5, rim=1.5, m=3, inside=True):
+    """A flat frame such as a buckle, or a plate without a hole (stroke 0): its middle, the ways across and up it, half its size, and heights above its middle.
+    Gives points, faces, normals, what each point is (0 its colour, 3 contour), ink."""
+    x, y = (np.asarray(q, float) / np.linalg.norm(q) for q in (x, y))
+    out = np.cross(x, y)
+    a = np.radians(np.linspace(0, 90, m))
+
+    def loop(less):
+        w, h = half[0] - less, half[1] - less
+        r = min(max(corner - less, .4), w, h)
+        q = np.stack([w - r + r * np.cos(a), h - r + r * np.sin(a)], 1)
+        return np.concatenate([q, (q * [-1, 1])[::-1], -q, (q * [1, -1])[::-1]])
+
+    rows = [(-rim, low, 1, 3, 0), (0, up - .4, 1, 3, 1), (0, up - .4, 1, 0, 1)]   # inset, height, which way it faces, tone, ink
+    if stroke:
+        rows += [(stroke, up, 0, 0, 0), (stroke, up, 0, 3, 0)] + ([(stroke + 1.2, low, 0, 3, 0)] if inside else [])
+    v, n, tone, ink = [], [], [], []
+    for less, height, way, kind, line in rows:
+        q = loop(less)
+        s = q / np.linalg.norm(q, axis=1)[:, None]
+        v.append(at + q[:, :1] * x + q[:, 1:] * y + out * height)
+        d = out + (s[:, :1] * x + s[:, 1:] * y) * way * .8
+        n.append(d / np.linalg.norm(d, axis=1)[:, None])
+        tone.append(np.full(len(q), kind))
+        ink.append(np.full(len(q), line))
+    k = len(v[0])
+    f = [(i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j) for i in range(len(rows) - 1) if i not in (1, 3) for j in range(k)]
+    if not stroke:
+        f += [(2 * k + j, 2 * k + j + 1, 3 * k - 2 - j, 3 * k - 1 - j) for j in range(k // 2 - 1)]
+    v, n = np.concatenate(v), np.concatenate(n)
+    return v, facing(v, np.array(f), n), n, np.concatenate(tone), np.concatenate(ink)
 
 
 # ---------------------------------------------------------------- cutting meshes
@@ -269,8 +393,36 @@ def trim(v, f, c):
             if s[a] * s[b] < 0:
                 out.append(crossing(a, b))
         faces += [(out[0], out[i], out[i + 1]) for i in range(1, len(out) - 1)]
-    v = np.r_[v, np.array(points).reshape(-1, 3)]
+    v = np.r_[v, np.array(points).reshape(-1, v.shape[1])]
     return v, np.r_[keep, np.array(faces, int).reshape(-1, 3)], np.r_[c == 0, np.ones(len(points), bool)]
+
+
+def parted(v, f, c, *more):
+    """Divides triangles along c = 0 and keeps both sides. more: what else belongs to the points."""
+    k = len(v)
+    together = np.concatenate([v, *more], 1)
+    both = [trim(together, f, s * c)[:2] for s in (1, -1)]
+    # Each side comes with its own points on the line, in the same places.
+    out = np.r_[both[0][0], both[1][0][k:]]
+    f = np.r_[both[0][1], np.where(both[1][1] < k, both[1][1], both[1][1] + len(both[0][0]) - k)]
+    parts = np.split(out, np.cumsum([3, *(m.shape[1] for m in more)])[:-1], 1)
+    return parts[0], f, *parts[1:]
+
+
+def largest(f):
+    """The triangles of the largest piece of a mesh. Cuts can leave crumbs in creases."""
+    group = np.arange(f.max() + 1)
+    while True:
+        low = group[f].min(1)
+        new = group.copy()
+        for i in range(3):
+            np.minimum.at(new, f[:, i], low)
+        new = new[new]
+        if (new == group).all():
+            break
+        group = new
+    g = group[f[:, 0]]
+    return f[g == np.bincount(g).argmax()]
 
 
 def edges_on(f, on):

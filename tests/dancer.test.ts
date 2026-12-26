@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ALWAYS, HAIR_MOVES } from '../src/dancer/hair.ts';
 import { SKIRTS } from '../src/dancer/skirt.ts';
-import { defaultOutfit, goWith, HAIRSTYLES, type Outfit, type Piece, pieces, shown, SLOTS } from '../src/dancer/wardrobe.ts';
+import { defaultOutfit, goWith, HAIRSTYLES, meshesOf, type Outfit, pieces, shown, SLOTS, visible } from '../src/dancer/wardrobe.ts';
 
 const file = (name: string) => fileURLToPath(new URL(`../src/dancer/${name}.glb`, import.meta.url));
 
@@ -47,6 +47,11 @@ function bound(g: Gltf, name: string) {
 
 const dancer = read('dancer');
 const clothes = SLOTS.flatMap((s) => pieces(s)).filter((p) => p.file).map((piece) => ({ id: piece.id, piece, g: read(`clothes/${piece.id}`) }));
+/** Everything she can have on together: what is worn, and the meshes that show then. */
+const outfits = SLOTS.reduce<Outfit['worn'][]>((list, slot) => list.flatMap((worn) => pieces(slot).map((p) => ({ ...worn, [slot]: p.id }))), [defaultOutfit().worn])
+  .map((worn): Outfit => ({ ...defaultOutfit(), worn, under: worn.bottom }))
+  .map((outfit) => ({ on: shown(outfit).map(({ piece }) => piece), names: visible(outfit) }))
+  .filter(({ on }) => on.every((a, i) => on.slice(i + 1).every((b) => goWith(a, b))));
 const hair = HAIRSTYLES.map((style) => ({ id: style.id, g: read(`hair/${style.id}`) }));
 
 describe('dancer.glb', () => {
@@ -58,19 +63,30 @@ describe('dancer.glb', () => {
   it('has every mesh, bound to the skeleton and with what the shaders read', () => {
     // A piece with its own file can also show parts of her that are here.
     const own = new Set(clothes.flatMap(({ g }) => meshes(g)));
-    for (const name of [...BODY, ...SLOTS.flatMap((s) => pieces(s).flatMap((p) => p.meshes)).filter((n) => !own.has(n))]) bound(dancer, name);
+    for (const name of [...BODY, ...SLOTS.flatMap((s) => pieces(s).flatMap(meshesOf)).filter((n) => !own.has(n))]) bound(dancer, name);
+  });
+
+  it('comes with everything an outfit shows, together with the files of what she has on', () => {
+    for (const { on, names } of outfits) {
+      const there = new Set([dancer, ...clothes.filter(({ piece }) => on.includes(piece)).map(({ g }) => g)].flatMap(meshes));
+      expect(names.filter((n) => !there.has(n)), on.map((p) => p.id).join()).toEqual([]);
+    }
   });
 });
 
 describe.each(clothes)('clothes/$id.glb', ({ id, piece, g }) => {
-  it('has meshes that only show with it, and no bones but those of its skirt', () => {
+  it('has meshes that only show with it, and no bones but those of its skirt or pouches', () => {
     for (const name of meshes(g)) {
       bound(g, name);
-      expect(SLOTS.flatMap((s) => pieces(s)).filter((p) => p.meshes.includes(name)).map((p) => p.id), name).toEqual([id]);
+      // Some only show next to another piece, such as the end of the T-shirt that these shorts take in.
+      const by = outfits.filter(({ names }) => names.includes(name));
+      expect(by.length, name).toBeGreaterThan(0);
+      expect(by.every(({ on }) => on.includes(piece)), name).toBe(true);
     }
-    const { name, chains } = SKIRTS[id] ?? { name: '', chains: 0 }, own = [...bones(g)].filter((n) => !bones(dancer).has(n)), links = own.length / chains || 0;
+    const { name, chains } = SKIRTS[id] ?? { name: '', chains: 0 }, own = [...bones(g)].filter((n) => !bones(dancer).has(n) && !(piece.pouches && /^pouch[LR]$/.test(n))), links = own.length / chains || 0;
     expect(own.sort()).toEqual(Array.from({ length: chains }, (_, i) => Array.from({ length: links }, (_, k) => `${name}${i}_${k}`)).flat().sort());
     if (chains) expect(links).toBeGreaterThanOrEqual(2);
+    if (piece.pouches) for (const bone of ['pouchL', 'pouchR']) expect(bones(g)).toContain(bone);
   });
 
   it('has its flowers', () => {
@@ -101,12 +117,14 @@ it('stays small enough for phones, whatever she wears', () => {
   const sum = (g: Gltf, names: string[]) => names.reduce((n, name) => n + triangles(g, name), 0);
   const files = [dancer, ...clothes.map(({ g }) => g)];
   const weight = (name: string) => triangles(files.find((g) => meshes(g).includes(name))!, name);
-  // Everything she can have on together: a dress takes the place of the top, and some pieces don't go together.
-  const all = SLOTS.reduce<Outfit['worn'][]>((list, slot) => list.flatMap((worn) => pieces(slot).map((p) => ({ ...worn, [slot]: p.id }))), [defaultOutfit().worn]);
-  const together = (list: Piece[]) => list.every((a, i) => list.slice(i + 1).every((b) => goWith(a, b)));
-  const outfits = all.map((worn) => shown({ ...defaultOutfit(), worn, under: worn.bottom }).map(({ piece }) => piece)).filter(together);
-  const clothing = Math.max(...outfits.map((list) => [...new Set(list.flatMap((p) => p.meshes))].reduce((n, name) => n + weight(name), 0)));
-  expect(sum(dancer, BODY) + clothing + Math.max(...hair.map(({ g }) => sum(g, meshes(g))))).toBeLessThan(60_000);
+  const sums = (list: string[]) => list.reduce((n, name) => n + weight(name), 0);
+  const clothing = Math.max(...outfits.map(({ names }) => sums(names)));
+  expect(sum(dancer, BODY) + clothing + Math.max(...hair.map(({ g }) => sum(g, meshes(g))))).toBeLessThan(65_000);
+  // Pieces with a limit of their own, with all skin and lines they show next to whatever else she wears.
+  for (const [slot, id, most] of [['top', 'sports', 9_500], ['bottom', 'shorts', 10_500], ['shoes', 'boots', 9_500], ['gloves', 'gloves', 5_500]] as const) {
+    const piece = pieces(slot).find((p) => p.id === id)!, own = new Set(meshesOf(piece));
+    expect(Math.max(...outfits.filter(({ on }) => on.includes(piece)).map(({ names }) => sums(names.filter((n) => own.has(n))))), id).toBeLessThan(most);
+  }
   const size = (name: string) => statSync(file(name)).size;
   expect(size('dancer') + Math.max(...hair.map(({ id }) => size(`hair/${id}`)))).toBeLessThan(2e6);
 });

@@ -4,7 +4,7 @@
     blender -b --factory-startup -P art/dancer/build.py -- --only bob,sundress       (just these hairstyles and clothes)
 
 Shapes come from the model sheets: sheet.jpg for her (body.py, head.py, hair.py), sheet-hair.jpg for the other hairstyles
-(hairstyles.py), sheet-clothes.jpg for what she can wear (clothes.py) and sheet-dress.jpg for the sundress (dress.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in __pycache__, each until its own
+(hairstyles.py), sheet-clothes.jpg for what she can wear (clothes.py), sheet-dress.jpg for the sundress (dress.py) and the sandals (sandals.py), and sheet-athletic.jpg for the sports top (sports.py) and the shorts (shorts.py). ink.py has the drawn lines, rig.py the skeleton. Raw surfaces are cached in __pycache__, each until its own
 shape changes. How all of this works, step by step: docs/dancer.md."""
 import hashlib
 import inspect
@@ -27,16 +27,20 @@ from mathutils.bvhtree import BVHTree
 from mathutils.geometry import delaunay_2d_cdt
 
 import body
+import boots
 import clothes
 import dress as sundress
+import gloves
 import hair
 import hairstyles
 import head as skull
 import ink
 import rig
 import sandals
+import shorts
+import sports
 from pack import pack
-from shapes import FLOOR, MIDDLE, SCALE, SIDE, edges_on, even, outline_distance, settle, slope, smooth, spline, surface, trim
+from shapes import FLOOR, MIDDLE, SCALE, SIDE, crossing, edges_on, even, facing, frame, largest, outline_distance, parted, rim, settle, slope, smooth, spline, surface, trim
 
 OUT = os.path.join(HERE, '..', '..', 'src', 'dancer')
 ONLY = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else None
@@ -115,6 +119,10 @@ PARTS = {
     'pants': (clothes.pants, (-120, FLOOR - 1296, -80), (0, FLOOR - 694, 84), True, 4600, 2.0),
     'sneaker': (clothes.upper, (-106, 6, -70), (-26, FLOOR - 1244, 100), False, 1400, 1.5),
     'sole': (clothes.sole, (-108, -3, -70), (-26, FLOOR - 1304, 102), False, 700, 1.5),
+    'sports': (sports.cloth, (-122, FLOOR - 684, -84), (0, FLOOR - 446, 100), True, 2900, 2.0),
+    'short pants': (shorts.cloth, (-122, FLOOR - 872, -84), (0, FLOOR - 696, 92), True, 2200, 2.0),
+    'boot': (boots.leather, (-104, 4, -66), (-22, FLOOR - 1204, 96), False, 1250, 1.5),
+    'glove': (gloves.leather, (-276, FLOOR - 842, -40), (-170, FLOOR - 734, 42), False, 760, 1.5),
     'sandal foot': (sandals.foot, (-100, 0, -62), (-30, FLOOR - 1238, 96), False, 1500, 1.5),
 }
 
@@ -285,8 +293,8 @@ with ThreadPoolExecutor(4) as pool:
 log('surfaces', {k: len(x[1]) for k, x in R.items()})
 # What a piece of clothing hides is a mesh of its own, so the game can switch it off: the skin and marks of the upper body
 # (_top; a dress leaves the skin and its _shoulders marks), the legs (_bottom), the feet (_shoes) and just above them (_ankles),
-# and the camisole and shorts she wears without other clothes.
-NAMES = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts', 'fringe', 'fringe_lines', 'lines', 'lines_top', 'lines_shoulders', 'lines_bottom', 'lines_shoes', 'lines_ankles',
+# and the camisole and shorts she wears without other clothes. Further down, apart() does the same for the ends of clothes.
+NAMES = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts', 'fringe', 'fringe_lines', 'lines', 'lines_top', 'lines_shoulders', 'lines_bottom', 'lines_legs', 'lines_shoes', 'lines_ankles',
          'tee', 'tee_lines', 'pants', 'pants_lines', 'sneakers', 'sneakers_lines', 'soles', 'face')
 L = {name: Layer() for name in NAMES}
 skin, head, lines, face = (L[k] for k in ('skin', 'headskin', 'lines', 'face'))
@@ -497,7 +505,7 @@ def harden(*names, layers=L):
 BARE = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts')
 harden(*BARE, 'fringe')
 # The layer for lines on each surface: they come off together.
-MARKS = dict.fromkeys(BARE, lines) | {'skin_top': L['lines_shoulders'], 'cami': L['lines_top'], 'skin_bottom': L['lines_bottom'], 'shorts': L['lines_bottom'], 'skin_shoes': L['lines_shoes'], 'skin_ankles': L['lines_ankles']}
+MARKS = dict.fromkeys(BARE, lines) | {'skin_top': L['lines_shoulders'], 'cami': L['lines_top'], 'skin_bottom': L['lines_legs'], 'shorts': L['lines_bottom'], 'skin_shoes': L['lines_shoes'], 'skin_ankles': L['lines_ankles']}
 
 
 def hit(p, d, on=BARE):
@@ -723,101 +731,15 @@ for name, own in STYLES.items():
     if not ONLY or name in ONLY:
         export(os.path.join(OUT, 'hair', f'{name}.glb'), own, ['head', *rig.OWN[name]])
 
-# ---------------------------------------------------------------- clothes with their own file
-
-
-def under_arms(layer):
-    """Behind her armpits skin comes out over the edge of the dress, so neither has a contour there: a flat line on the skin, for eyes behind her."""
-    harden('sundress', layers={'sundress': layer})
-    seen = lambda x, r, on: hit((x, FLOOR - r, -300), (0, 0, 1), on)
-    p, w = [], []
-    for r in np.linspace(526, 573, 9):
-        for x in np.arange(60, 95, .5):
-            on, cloth = seen(x, r, ('skin', 'skin_top')), seen(x, r, ('sundress',))
-            if on and (not cloth or on[0][2] < cloth[0][2]):
-                p.append((x, FLOOR - r, min(on[0][2], cloth[0][2] if cloth else 0) - .7))
-                w.append(on[2])
-                break
-    p, m = np.array(p), len(p)
-    x = p[:, 0].copy()
-    p[1:-1, 0] = (x[:-2] + 2 * x[1:-1] + x[2:]) / 4
-    wide = np.r_[.5, np.ones(m - 2), .5][:, None] * [1, 0, 0]
-    v, n = np.r_[p - 2.3 * wide, p + .4 * wide + [0, 0, -.8]], np.tile([0, 0, -1.0], (2 * m, 1))
-    f = np.array([(i, i + 1, m + i + 1, m + i) for i in range(m - 1)])
-    if np.cross(v[f[0][2]] - v[f[0][0]], v[f[0][3]] - v[f[0][1]])[2] > 0:
-        f = f[:, ::-1]
-    for v, f in ((v, f), mirrored(v, f)):
-        layer.add(v, f, EDGE, rig.trunk(v), n, ink=0, solid=False)
-
-
-def make_sundress():
-    layer = Layer()
-    for v, f, n, uv, line, side in sundress.body():
-        layer.add(v, f, np.where(side[:, None] == 1, SHADE, LINED * (side[:, None] == .5)), rig.skirt(v), n, uv * [1, -1] + [0, 1], line)
-    under_arms(layer)
-    paint, more = sundress.draw()
-    log('flowers added', more)
-    # A shoulder bow keeps its shape and follows the place of its knot.
-    knot = sundress.KNOT
-    on = {'waist': rig.trunk, 'skirt': rig.skirt, 'strap': lambda p: rig.upper(p, .35), 'bow': lambda p: np.repeat(rig.upper(knot * [np.sign(p[0, 0]), 1, 1], .35), len(p), 0)}
-    for kind, v, f, n, uv, ink in sundress.ribbons(paint, body.upper):
-        layer.add(v, f, PLAIN, on[kind](v), n, uv * [1, -1] + [0, 1], ink)
-        if kind in ('strap', 'bow'):
-            v, f = mirrored(v, f)
-            layer.add(v, f, PLAIN, on[kind](v), n * [-1, 1, 1], uv * [1, -1] + [0, 1], ink)
-    return {'sundress': layer}, {'print': paint.done()}
-
-
-def make_sandals():
-    own = {name: Layer() for name in ('sandals', 'sandals_soles', 'sandals_foot', 'sandals_lines')}
-    strap, sole, foot, marks = own.values()
-    tones = np.array([PLAIN, STITCH, SHADE, EDGE])
-    v, f, n = R['sandal foot']
-    f = f[~(v[:, 1] > FLOOR - sandals.CUT - .3)[f].all(1)]
-    toes = (smooth(1300, 1332, FLOOR - v[:, 1]) * smooth(35, 70, v[:, 2]))[:, None] * .4   # like her bare feet
-    foot.add(v, f, rgb(COLOURS['skin']) * (1 - toes) + rgb('#f3b9a2') * toes, rig.sandal(v), n, ink=sandals.drawn(v))
-    harden('sandals_foot', layers=own)
-    for v, f, n, tone, line in sandals.straps():
-        strap.add(v, f, tones[tone], rig.sandal(v), n, ink=line)
-    v, f, n, tone, line = sandals.sole()
-    sole.add(v, f, tones[tone], rig.sandal(v), n, ink=line)
-    cord(sandals.rests(), rig.sandal, 1.05, closed=True, layer=strap, colour=EDGE, ink=0, k=3)
-    (v, f, n, tone, line), creases = sandals.buckle()
-    foot.add(v, f, np.where(tone[:, None], rgb(sandals.DARK), rgb(sandals.METAL)), rig.sandal(v), n, ink=line)
-    for v, f, n in creases:
-        strap.add(v, f, EDGE, rig.sandal(v), n, ink=0)
-    v, f, n = sandals.shade()
-    marks.add(v, f, rgb(COLOURS['skin']) * rgb('#e5cec9'), rig.sandal(v), n)
-    for *line, w in sandals.TOE_LINES:
-        sandals.crease(line, w, lambda v, f, n: marks.add(v, f, rgb(sandals.DARK), rig.sandal(v), n))
-    start, d = VIEWS['front'][0]
-    lost = [i for i, (pts, w) in enumerate(sandals.NAILS) if not along(pts, w, sandals.NAIL, marks, start, d, .3, on=('sandals_foot',), step=2)]
-    log('sandals: lines left out', lost)
-    # Everything so far was one foot.
-    for name, layer in own.items():
-        v, f, n, c, w, _ = layer.done()
-        v, f = mirrored(v, f)
-        layer.add(v, f, c[:, :3], rig.sandal(v), n * [-1, 1, 1], ink=c[:, 3])
-    return own, None
-
-
-OWN_FILES = {'sundress': make_sundress, 'sandals': make_sandals}
-for name, make in OWN_FILES.items():
-    if not ONLY or name in ONLY:
-        layers, extras = make()
-        export(os.path.join(OUT, 'clothes', f'{name}.glb'), layers, rig.OWN.get(name, []), extras)
-if ONLY:
-    sys.exit()
-
 # ---------------------------------------------------------------- clothes in the dancer's file
 
 both = lambda field: lambda q: field(np.c_[-np.abs(q[:, 0]), q[:, 1:]])
 shift = lambda field, by: lambda q: field(q) + by
 
 
-def seam(p, width, tone, layer, field, weights, gaps=(), closed=False):
+def seam(p, width, tone, layer, field, weights, gaps=(), closed=False, step=5):
     """A flat line along points on a surface. gaps: stretches left out, as shares of its length."""
-    p = settle(field, even(p, 5))
+    p = settle(field, even(p, step))
     n, d = slope(field, p), np.gradient(p, axis=0)
     if closed:
         d[0] = d[-1] = p[1] - p[-2]
@@ -850,6 +772,20 @@ def like(v, w):
     return f
 
 
+def beside(p, name, lift):
+    """The nearest places on a mesh that lines can lie on, lifted a little, and the weights there."""
+    tree, F, _, W, V = solid[name]
+    out, w = [], []
+    for q, up in zip(p, lift):
+        at, n, i, _ = tree.find_nearest(Vector(q))
+        a, b, c = V[F[i]]
+        s, t = np.linalg.lstsq(np.stack([b - a, c - a], 1), np.array(at) - a, rcond=None)[0]
+        k = np.clip([1 - s - t, s, t], 0, 1)
+        out.append(np.array(at) + np.array(n) * up)
+        w.append(k / k.sum() @ W[F[i]])
+    return np.array(out), np.array(w)
+
+
 def follow(v, f, c):
     """Lines on a mesh where c is zero, and whether each is a ring."""
     v, f, on = trim(v, f, c)
@@ -876,12 +812,18 @@ def shade(runs, layer, start, direction, on, step=5, lift=.65):
     return True
 
 
-def opened(name, v, f, field, cuts, weights, thick=2.6, deep=22, line=1.5):
-    """Cuts a closed shape open and gives every opening an edge line and an inner side. Returns what is left of the mesh."""
+def opened(name, v, f, field, cuts, weights, thick=2.6, deep=22, line=1.5, layers=L, step=6, k=5, exact=False):
+    """Cuts a closed shape open and gives every opening an edge line and an inner side. Returns what is left of the mesh.
+    step, k: the distance of the points along the edge and the sides of its line, to save triangles. exact: a mesh of large triangles still gets a round edge."""
     for cut in cuts:
         v, f, on = trim(v, f, cut(v))
+        if exact:
+            f = largest(f)
+            v[on] = crossing(field, cut, v[on])
         for ring in edges_on(f, on):
-            p = even(v[ring], 6)[:-1]
+            p = even(v[ring], step)[:-1]
+            if exact:
+                p = crossing(field, cut, p)
             n, into = slope(field, p), -slope(cut, p)
             a, b = p - n * thick, settle(shift(field, thick + 1.5), p + into * deep - n * thick, 4)
             m = len(p)
@@ -892,19 +834,19 @@ def opened(name, v, f, field, cuts, weights, thick=2.6, deep=22, line=1.5):
             nq = np.r_[-into, -n, -n]
             if np.cross(q[g[m][2]] - q[g[m][0]], q[g[m][3]] - q[g[m][1]]) @ n[0] > 0:
                 g = g[:, ::-1]
-            L[name].add(q, g, SHADE, weights(q), nq, ink=0, solid=False)
-            cord(p, weights, line, closed=True, layer=L[name], colour=EDGE, ink=0, solid=False)
+            layers[name].add(q, g, SHADE, weights(q), nq, ink=0, solid=False)
+            cord(p, weights, line, closed=True, layer=layers[name], colour=EDGE, ink=0, k=k, solid=False)
     return v, f
 
 
-def drawn(piece, on):
-    """The folds and seams of a piece."""
-    marks, lost = L[piece + '_lines'], []
+def drawn(piece, on, layers=L, step=5, lift=.65):
+    """The folds and seams of a piece. step: how fine its shadows follow the surface, lift: how far they stand off it."""
+    marks, lost = layers[piece + '_lines'], []
     for view, runs in ink.CLOTHES[piece]['shades']:
-        lost += [(view, runs[0][0]) for start, d in VIEWS[view] if not shade(runs, marks, start, d, on)]
+        lost += [(view, runs[0][0]) for start, d in VIEWS[view] if not shade(runs, marks, start, d, on, step, lift)]
     for view, pts, w in ink.CLOTHES[piece]['lines']:
-        lost += [(view, pts[0]) for start, d in VIEWS[view] if not along(pts, w * 1.25, STITCH, marks, start, d, on=on, lift=1)]
-    log(piece, L[piece].count, 'marks', marks.count, 'left out', lost)
+        lost += [(view, pts[0]) for start, d in VIEWS[view] if not along(pts, w * 1.25, STITCH, marks, start, d, on=on, lift=max(1, lift + .35))]
+    log(piece, layers[piece].count, 'marks', marks.count, 'left out', lost)
 
 
 field = both(clothes.pants)
@@ -1014,4 +956,462 @@ for what, d, c in (('shirt', clothes.tee(q), np.maximum.reduce([clothes.neckline
     if near.any():
         log('skin comes through the', what, 'at', near.sum(), 'points, by up to', round(float(d[near].max()) + 1, 1), 'near row', round(float(FLOOR - V[near][d[near].argmax(), 1])))
 
-export(os.path.join(OUT, 'dancer.glb'), L, rig.BODY)
+
+
+def apart(name, end, all_of, any_of=None):
+    """Moves triangles to a layer of their own: those whose points all pass the first test, and those of which one passes the second. Nothing else about them changes."""
+    whole, at = L[name], 0
+    halves = L[name], L[end] = Layer(), Layer()
+    for v, f, n, c, w, uv, solid_ in zip(whole.v, whole.f, whole.n, whole.c, whole.w, whole.uv, whole.solid):
+        f, at = f - at, at + len(v)
+        on = all_of(v)[f].all(1) | (any_of(v)[f].any(1) if any_of else False)
+        for half, some in zip(halves, (~on, on)):
+            if some.any():
+                half.add(v, f[some], c[:, :3], w, n, uv, c[:, 3], solid_[0])
+
+
+# Ends that other pieces hide: of the shirt and the camisole, which shorts take in, the waistbands made to lie under a top (a short top brings others),
+# the skin only the cream shorts need, and the skin that a sports top and gloves cover.
+tucked = lambda by: lambda q: shorts.below(q) > by
+above = lambda row: lambda q: FLOOR - q[:, 1] < row
+for name, end, *tests in (('tee', 'tee_hem', *[tucked(shorts.TUCK)] * 2), ('tee_lines', 'tee_hem_lines', *[tucked(shorts.TUCK)] * 2),   # the points where shirt and end meet stay where they are
+                          ('cami', 'cami_hem', tucked(3)), ('lines_top', 'lines_hem', tucked(3)), ('pants', 'pants_top', above(880), above(871)), ('pants_lines', 'pants_top_lines', above(880), above(871)), ('shorts', 'shorts_top', above(748)), ('skin_bottom', 'skin_seat', above(858), above(848)),
+                          ('skin_top', 'skin_vest', lambda q: np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -2),
+                          ('skin_top', 'skin_fold', lambda q: sports.fold(q) > 0, lambda q: sports.fold(q) > 11),
+                          ('skin', 'skin_hands', lambda q: gloves.beneath(q) > 0)):
+    apart(name, end, *tests)
+    log(name, 'and', end, *(sum(map(len, L[k].f)) for k in (name, end)))
+
+# ---------------------------------------------------------------- clothes with their own file
+
+
+def under_arms(layer):
+    """Behind her armpits skin comes out over the edge of the dress, so neither has a contour there: a flat line on the skin, for eyes behind her."""
+    harden('sundress', layers={'sundress': layer})
+    seen = lambda x, r, on: hit((x, FLOOR - r, -300), (0, 0, 1), on)
+    p, w = [], []
+    for r in np.linspace(526, 573, 9):
+        for x in np.arange(60, 95, .5):
+            on, cloth = seen(x, r, ('skin', 'skin_top', 'skin_fold')), seen(x, r, ('sundress',))
+            if on and (not cloth or on[0][2] < cloth[0][2]):
+                p.append((x, FLOOR - r, min(on[0][2], cloth[0][2] if cloth else 0) - .7))
+                w.append(on[2])
+                break
+    p, m = np.array(p), len(p)
+    x = p[:, 0].copy()
+    p[1:-1, 0] = (x[:-2] + 2 * x[1:-1] + x[2:]) / 4
+    wide = np.r_[.5, np.ones(m - 2), .5][:, None] * [1, 0, 0]
+    v, n = np.r_[p - 2.3 * wide, p + .4 * wide + [0, 0, -.8]], np.tile([0, 0, -1.0], (2 * m, 1))
+    f = np.array([(i, i + 1, m + i + 1, m + i) for i in range(m - 1)])
+    if np.cross(v[f[0][2]] - v[f[0][0]], v[f[0][3]] - v[f[0][1]])[2] > 0:
+        f = f[:, ::-1]
+    for v, f in ((v, f), mirrored(v, f)):
+        layer.add(v, f, EDGE, rig.trunk(v), n, ink=0, solid=False)
+
+
+def make_sundress():
+    layer = Layer()
+    for v, f, n, uv, line, side in sundress.body():
+        layer.add(v, f, np.where(side[:, None] == 1, SHADE, LINED * (side[:, None] == .5)), rig.skirt(v), n, uv * [1, -1] + [0, 1], line)
+    under_arms(layer)
+    paint, more = sundress.draw()
+    log('flowers added', more)
+    # A shoulder bow keeps its shape and follows the place of its knot.
+    knot = sundress.KNOT
+    on = {'waist': rig.trunk, 'skirt': rig.skirt, 'strap': lambda p: rig.upper(p, .35), 'bow': lambda p: np.repeat(rig.upper(knot * [np.sign(p[0, 0]), 1, 1], .35), len(p), 0)}
+    for kind, v, f, n, uv, ink in sundress.ribbons(paint, body.upper):
+        layer.add(v, f, PLAIN, on[kind](v), n, uv * [1, -1] + [0, 1], ink)
+        if kind in ('strap', 'bow'):
+            v, f = mirrored(v, f)
+            layer.add(v, f, PLAIN, on[kind](v), n * [-1, 1, 1], uv * [1, -1] + [0, 1], ink)
+    return {'sundress': layer}, {'print': paint.done()}
+
+
+def make_sandals():
+    own = {name: Layer() for name in ('sandals', 'sandals_soles', 'sandals_foot', 'sandals_lines')}
+    strap, sole, foot, marks = own.values()
+    tones = np.array([PLAIN, STITCH, SHADE, EDGE])
+    v, f, n = R['sandal foot']
+    f = f[~(v[:, 1] > FLOOR - sandals.CUT - .3)[f].all(1)]
+    toes = (smooth(1300, 1332, FLOOR - v[:, 1]) * smooth(35, 70, v[:, 2]))[:, None] * .4   # like her bare feet
+    foot.add(v, f, rgb(COLOURS['skin']) * (1 - toes) + rgb('#f3b9a2') * toes, rig.sandal(v), n, ink=sandals.drawn(v))
+    harden('sandals_foot', layers=own)
+    for v, f, n, tone, line in sandals.straps():
+        strap.add(v, f, tones[tone], rig.sandal(v), n, ink=line)
+    v, f, n, tone, line = sandals.sole()
+    sole.add(v, f, tones[tone], rig.sandal(v), n, ink=line)
+    cord(sandals.rests(), rig.sandal, 1.05, closed=True, layer=strap, colour=EDGE, ink=0, k=3)
+    (v, f, n, tone, line), creases = sandals.buckle()
+    foot.add(v, f, np.where(tone[:, None], rgb(sandals.DARK), rgb(sandals.METAL)), rig.sandal(v), n, ink=line)
+    for v, f, n in creases:
+        strap.add(v, f, EDGE, rig.sandal(v), n, ink=0)
+    v, f, n = sandals.shade()
+    marks.add(v, f, rgb(COLOURS['skin']) * rgb('#e5cec9'), rig.sandal(v), n)
+    for *line, w in sandals.TOE_LINES:
+        sandals.crease(line, w, lambda v, f, n: marks.add(v, f, rgb(sandals.DARK), rig.sandal(v), n))
+    start, d = VIEWS['front'][0]
+    lost = [i for i, (pts, w) in enumerate(sandals.NAILS) if not along(pts, w, sandals.NAIL, marks, start, d, .3, on=('sandals_foot',), step=2)]
+    log('sandals: lines left out', lost)
+    # Everything so far was one foot.
+    for name, layer in own.items():
+        v, f, n, c, w, _ = layer.done()
+        v, f = mirrored(v, f)
+        layer.add(v, f, c[:, :3], rig.sandal(v), n * [-1, 1, 1], ink=c[:, 3])
+    return own, None
+
+
+TONES = np.array([PLAIN, STITCH, SHADE, EDGE])
+
+
+def twin(own, weights):
+    """The other foot or hand of a pair: the reflection of all there is so far. weights: those of its points, from their places and those of the first one."""
+    for layer in own.values():
+        if layer.count:
+            v, f, n, c, w, _ = layer.done()
+            v, f = mirrored(v, f)
+            layer.add(v, f, c[:, :3], weights(v, w), n * [-1, 1, 1], ink=c[:, 3])
+
+
+def carried(move, v, n, e=.3):
+    """Normals of a surface whose points have moved."""
+    turn = np.stack([(move(v + d) - move(v - d)) / (2 * e) for d in np.eye(3) * e], 1)
+    m = np.linalg.solve(turn, n[..., None])[..., 0]
+    return m / np.linalg.norm(m, axis=1)[:, None]
+
+
+def make_boots():
+    names = 'boots', 'boots_lines', 'boots_laces', 'boots_soles', 'boots_shine', 'boots_shaft', 'boots_shaft_lines', 'boots_shaft_laces', 'boots_socks', 'boots_slim', 'boots_slim_lines', 'boots_slim_laces'
+    own, whole = {name: Layer() for name in names}, {name: Layer() for name in names[:3]}
+    leather, marks, laces = whole.values()
+    field, bind = boots.leather, rig.boot
+    v, f, on = trim(*R['boot'][:2], boots.opening(R['boot'][0]))
+    f = largest(f)
+    v[on] = crossing(field, boots.opening, v[on])
+    n = slope(field, v)
+    n[:, 1] = np.where(FLOOR - v[:, 1] > 1300, np.maximum(n[:, 1], 0), n[:, 1])    # where it stands on the sole it is not turned to the floor
+    leather.add(v, f, PLAIN, bind(v), n / np.linalg.norm(n, axis=1)[:, None])
+    for ring in edges_on(f, on):
+        p = crossing(field, boots.opening, even(v[ring], 7)[:-1])
+        q, g, n, tone, line = rim(field, p, -slope(boots.opening, p), [(9, -2.6, -1, 2, 0), (.3, -2.2, -1, 2, 0), None, (.2, -2.2, .7, 3, 0), (-.1, .2, .5, 3, 1), (1.7, .35, .1, 3, 1)], True)
+        leather.add(q, g, TONES[tone], bind(q), n, ink=line, solid=False)
+    q, g, n, tone, line = boots.tongue()
+    leather.add(q, g, TONES[tone], bind(q), n, ink=line)
+    harden('boots', layers=whole)
+    for c, w in ((boots.opening(v) + 4.4, 1), (boots.collar(v), 1.6)):
+        for p, ring in follow(v, f, c):
+            p = p[:-1] if ring else p
+            away = p[:, 2] < SIDE - 1303    # not where the laces are
+            seam(np.roll(p, -np.flatnonzero(away & ~np.roll(away, 1))[0], 0)[:away.sum()], w, STITCH, marks, field, bind)
+    for p, ring in follow(v, f, boots.cap(v)):
+        if len(p) > 9:
+            cord(even(p, 5), bind, 1.1, layer=leather, colour=EDGE, ink=0, k=3, solid=False)
+    start, d = VIEWS['front'][0]
+    for p, w in boots.SHINE:
+        along(p, w, PLAIN, own['boots_shine'], start, d, .8, on=('boots',), lift=.9, step=3)
+    for p, ring in follow(v, f, boots.counter(v)):
+        if len(p) > 9:
+            seam(p[FLOOR - p[:, 1] < 1318], 1.6, STITCH, marks, field, bind)
+    drawn('boots', ('boots',), whole)
+    for x in (-18.6, 18.2):
+        at = boots.upon(boots.MID + x, 1230.6, .5)[0]
+        out = slope(field, at[None])[0]
+        side = np.cross([0, 1, 0], out)
+        for r, tone in ((2.5, EDGE), (1.2, PLAIN)):
+            q, g, n = shorts.disc(at + out * (.2 if r < 2 else 0), side / np.linalg.norm(side), np.cross(out, side), r)
+            marks.add(q, facing(q, g, n), tone, bind(q), n)
+    low, bow = boots.laces()
+    for p, r in low:
+        cord(p, bind, r, layer=laces, colour=PLAIN, ink=.65, k=4)
+    for p, r in bow:
+        cord(p, bind, r, layer=own['boots_shaft_laces'], colour=PLAIN, ink=.65, k=4)
+    q, g, n, tone, line = boots.sole()
+    c = np.array([rgb(SOLE), rgb('#1f1713'), rgb('#2b221e')])
+    own['boots_soles'].add(q, g, c[tone], rig.shoe(q), n, ink=line)
+    cord(boots.stands(), rig.shoe, 1, closed=True, layer=leather, colour=EDGE, ink=0, k=3)
+    (q, g, n, tone, line), ribs = boots.sock()
+    own['boots_socks'].add(q, g, TONES[tone], rig.lower(q), n, ink=line)
+    # What long pants hide is a mesh of its own, and so is its slimmer shape for them.
+    for name, layer in whole.items():
+        v, f, n, c, w, _ = layer.done()
+        row = lambda q: FLOOR - q[:, 1]
+        q = np.c_[v, n, c, w]
+        for part, cuts in (('boots', [boots.SPLIT - row(q)]), ('boots_shaft', [row(q) - boots.SPLIT]), ('boots_slim', [row(q) - boots.SPLIT, None])):
+            r, g = q, f
+            for cut in cuts:
+                r, g, _ = trim(r, g, boots.HIDDEN - row(r) if cut is None else cut)
+            if not len(g):
+                continue
+            v, n = r[:, :3], r[:, 3:6]
+            if part == 'boots_slim':
+                v, n = boots.slimmer(v), carried(boots.slimmer, v, n)
+            own[name.replace('boots', part)].add(v, g, r[:, 6:9], r[:, 10:], n, ink=r[:, 9])
+    for p in ribs:
+        seam(p, 1.2, STITCH, own['boots_shaft_lines'], lambda q: body.leg(q) - 2.4, rig.lower, step=12)
+    twin(own, lambda v, w: w[:, rig.OTHER])
+    return own, None
+
+
+def vest(p):
+    v = R['upper'][0]
+    v = v[(np.abs(v[:, 0]) < 88) & (np.abs(FLOOR - 530 - v[:, 1]) < 100)]
+    skin_ = like(v, rig.upper(v))
+    # Behind her armpits her skin has a sharp divide between arm and chest. Cloth goes over it in a curve.
+    return rig.vest(p, lambda q: sum(skin_(q + np.outer(smooth(5, -15, q[:, 2]), [0, up, 0])) * k for up, k in ((-16, .1), (-8, .22), (0, .36), (8, .22), (16, .1))))
+
+
+def make_sports():
+    own = {name: Layer() for name in ('sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_sports', 'pants_waist', 'pants_waist_lines', 'cream_waist')}
+    tones = np.array([PLAIN, STITCH, SHADE, EDGE])
+    raw, field = R['sports'][:2], both(sports.cloth)
+    v, f = opened('sports', *raw, field, (sports.neckline, sports.armhole, sports.white_hem), vest, deep=7, layers=own, step=7, k=3, exact=True)
+    own['sports'].add(v, f, PLAIN, vest(v), slope(field, v))
+    # The black layer: only where it can be seen, and a little under the white one.
+    under = shift(field, sports.UNDER)
+    inner = [(8, -2.6, -1, 2, 0), (.3, -2, -1, 2, 0), None, (.3, -2, .6, 3, 0), (1.3, 0, .4, 3, 1), None, (1.3, 0, .2, 0, 1)]
+    u, f = settle(under, raw[0], 3), raw[1]
+    turned = lambda q: clothes.turn(q, MIDDLE, 1302)
+    for cut, white, step in ((sports.neckline, sports.neckline, 7), (sports.armhole, sports.armhole, 7), (sports.hem, None, 9)):
+        edge = (lambda q, cut=cut: cut(q, True)) if white else cut
+        cut_u, cut_f, on = trim(u, f, edge(u))
+        for ring in edges_on(largest(cut_f), on):
+            p = cut_u[ring]
+            p, into = sports.lying(p, under, edge, 2 if white else step)
+            parts = [(p, into, True)]
+            if white:   # on her shoulders the white is all there is
+                parts = []
+                for on in (turned(p) < 46, turned(p) > 122) if cut is sports.neckline else (FLOOR - p[:, 1] > 501,):
+                    at = np.roll(np.arange(len(p)), -np.flatnonzero(on & ~np.roll(on, 1))[0])[:on.sum()]
+                    parts.append((*sports.lying(p[at], under, edge, step), False))
+            for p, into, ring in parts:
+                wide = sports.black(p, into, white, under) if white else 659.5 - 638
+                rows = inner + ([(wide * .5, 0, 0, 0, 1)] if wide is not None and np.max(wide) > 16 and white else []) + [(wide, 0, 0, 0, 1)]
+                v, g, n, tone, line = rim(under, p, into, rows, ring)
+                own['sports_edge'].add(v, g, tones[tone], vest(v), n, ink=line)
+                if cut is sports.armhole and p[:, 0].mean() > 0:
+                    back = p, into
+    # Behind her arms her skin starts at that edge.
+    skin_ = like(R['upper'][0], rig.upper(R['upper'][0]))
+    v, f, n, on = sports.behind(*back, under, vest, skin_)
+    own['skin_sports'].add(v, f, rgb(COLOURS['skin']), on, n)
+    own['skin_sports'].add(*mirrored(v, f), rgb(COLOURS['skin']), on[:, rig.OTHER], n * [-1, 1, 1])
+    harden('sports', layers=own)
+    v, f = own['sports'].v[-1], own['sports'].f[-1] - own['sports'].count + len(own['sports'].v[-1])
+    marks = own['sports_lines']
+    for p, ring in follow(v, f, sports.neckline(v) + 8.5):
+        seam(p, 1.3, STITCH, marks, field, vest, ((0, .05), (.16, .2), (.8, .84), (.95, 1)), ring)
+    drawn('sports', ('sports',), own, 8)
+
+    v, f, n = sports.skin()
+    own['waist_skin'].add(v, f, rgb(COLOURS['skin']), rig.trunk(v), n)
+    harden('waist_skin', layers=own)
+    marks, dim = own['waist_lines'], rgb(COLOURS['skin']) * rgb('#e5cec9')
+    start, d = VIEWS['front'][0]
+    fill(sports.NAVEL, '#efb9a4', marks, start, d, ('waist_skin',), .4)
+    along(sports.NAVEL_LINE, 1.6, ink.LINE, marks, start, d, .3, on=('waist_skin',), lift=.8, step=3)
+    # The shadow of the hem.
+    v, f = sports.ring([654, lambda a: 667 + 1.2 * np.cos(a)], [-.35, -.35])
+    marks.add(v, sports.facing(v, f, slope(sports.waist, v)), dim, rig.trunk(v), slope(sports.waist, v))
+
+    # An upper edge for what she wears below it, whose own hides inside longer tops.
+    v, f = R['pants'][:2]
+    pants = like(v, rig.soften(rig.lower(v, 0), f, rig.around_seat(v), 24))
+    v, f = R['shorts'][:2]
+    cream = like(v, rig.soften(rig.lower(v), f, rig.around_seat(v), 24))
+    for name, edge, below, weights, plain in (('pants_waist', sports.edge_row(724, 712, 704), both(clothes.pants), pants, None), ('cream_waist', sports.edge_row(729, 719, 712), both(body.shorts), cream, COLOURS['cloth'])):
+        v, f, n, tone, line = sports.band(edge, below, 761)
+        w, k = weights(v), smooth(738, 750, FLOOR - v[:, 1])[:, None]
+        w = rig.trunk(v) * (1 - k) + w * k if plain else rig.waisted(w, v)
+        c = np.array([rgb(plain), rgb(plain), rgb(plain) * rgb('#cfbfab'), rgb(COLOURS['ink'])]) if plain else np.array([PLAIN, STITCH, SHADE, EDGE])
+        own[name].add(v, f, c[tone], w, n, ink=line)
+        m = sports.COLUMNS
+        p, q = v[5 * m:6 * m], n[5 * m:6 * m]
+        flat = np.r_[p + [0, .8, 0], p - [0, .8, 0]] + np.tile(q, (2, 1)) * .5
+        i, j = np.arange(m), (np.arange(m) + 1) % m
+        own[name].add(flat, np.stack([i, j, m + j, m + i], 1)[:, ::-1], rgb(ink.FOLD) if plain else STITCH, np.tile(w[5 * m:6 * m], (2, 1)), np.tile(q, (2, 1)), ink=0)
+    # Below that waistband the pants are the same, only held by it.
+    for name in ('pants_top', 'pants_top_lines'):
+        whole, at = L[name], 0
+        for v, f, n, c, w, uv, solid in zip(whole.v, whole.f, whole.n, whole.c, whole.w, whole.uv, whole.solid):
+            f, at = f - at, at + len(v)
+            f = f[~above(748)(v)[f].all(1)]
+            if len(f):
+                own[name.replace('top', 'waist')].add(v, f, c[:, :3], rig.waisted(w, v), n, uv, c[:, 3], solid[0])
+    return own, None
+
+
+METAL, METAL_DARK, SOLE = '#aaa39b', '#4a4440', '#4f433c'
+
+
+def make_shorts():
+    names = 'short_pants', 'short_pants_lines', 'short_pants_leather', 'short_pants_metal', 'short_pants_shade', 'short_pants_skin', 'suspenders', 'suspenders_metal', 'suspenders_tee', 'suspenders_tee_metal', 'tee_tucked', 'tee_tucked_lines'
+    own = {name: Layer() for name in names}
+    fabric, marks, leather, metal, shade_ = (own[name] for name in names[:5])
+    tones = np.array([PLAIN, STITCH, SHADE, EDGE])
+    steel = np.array([rgb(METAL), rgb(METAL), rgb(METAL_DARK), rgb('#1a1110')])
+    stiff = lambda at, w=rig.trunk: lambda p: np.repeat(w(np.reshape(at, (1, 3))), len(p), 0)
+    flip_ = lambda v, f, n, *more: (*mirrored(v, f), n * [-1, 1, 1], *more)
+
+    def put(layer, part, weights, colours=tones, both=False, solid=False):
+        for v, f, n, tone, line in [part] + ([flip_(*part)] if both else []):
+            layer.add(v, f, colours[tone], weights(v), n, ink=line, solid=solid)
+
+    # The cloth from the belt to the cuffs.
+    field = shorts.on_cloth
+    v, f, _ = R['short pants']
+    end = shorts.belt_end(shorts.angle(v))
+    w = rig.belted(rig.soften(rig.shorts(v, end), f, rig.around_seat(v), 24), v, end)
+    both_ = np.c_[v, w]
+    for cut in (shorts.under_belt, shorts.under_cuff):
+        both_, f, _ = trim(both_, f, cut(both_[:, :3]))
+    v, weights = both_[:, :3], both_[:, 3:]
+    n, r = slope(field, v), FLOOR - v[:, 1]
+    n[:, 1] = np.where((r > 790) & (r < 850), np.maximum(n[:, 1], -.15), n[:, 1])   # no hard shadow between the legs
+    fabric.add(v, f, PLAIN, weights, n / np.linalg.norm(n, axis=1)[:, None])
+    harden('short_pants', layers=own)
+    drawn('short_pants', ('short_pants',), own, 6, .95)
+    v, f, n, tone, line = shorts.belt_shade()
+    marks.add(v, f, SHADE, like(R['short pants'][0], w)(v), n)
+    leg = lambda p: rig.shorts(p, 760)
+    put(fabric, shorts.waistband(), rig.trunk)
+    put(fabric, shorts.cuff(), leg, both=True)
+    skin_ = shift(lambda q: body.leg(q), 0)
+    v, f, n, _, _ = shorts.leg_shade(skin_)
+    for v, f, n in ((v, f, n), flip_(v, f, n)):
+        shade_.add(v, f, rgb(COLOURS['skin']) * rgb('#e5cec9'), rig.lower(v), n)
+
+    # The upper end of the skin on her legs, straight and high enough under the cuffs. Higher up it would come out at the back when she crouches.
+    whole, at = L['skin_seat'], 0
+    for v, f, n, c, w in zip(whole.v, whole.f, whole.n, whole.c, whole.w):
+        f, at = f - at, at + len(v)
+        f = f[(FLOOR - v[f][..., 1]).max(1) > 852]
+        p, f, _ = trim(np.c_[v, n, c, w], f, 852 - (FLOOR - v[:, 1]))
+        own['short_pants_skin'].add(p[:, :3], f, p[:, 6:9], p[:, 10:], p[:, 3:6], ink=p[:, 9])
+
+    # The belt and what is on it.
+    dim = tones.copy()
+    dim[0] = SHADE * .7    # the loops and suspenders are a little darker than the belt
+    put(leather, shorts.belt(), rig.trunk)
+    for x, wide, top, end in ((-70.5, 19, 733, 763), (-55.2, 9.5, 737, 762.5)):
+        put(leather, shorts.loop(x, wide, top, end, shorts.on_belt, 1.7 if wide > 12 else 1.2, (0, 1)), rig.trunk, dim, True)
+    put(fabric, shorts.loop(-59.5, 11, 710.5, 740.5, shorts.on_belt, 1.6, (0, -1)), rig.trunk, both=True)
+    at, x, y, out = shorts.lying(-2, 751, shorts.on_belt)
+    put(metal, frame(at, x, y, (21, 17), 5.2, 5, 2.6), stiff(at), steel)
+    put(metal, frame(at - x * 13 - y * 1 + out * 1.6, x, y, (7, 1.9), 0, 1.8, 1.6, -.5, .9), stiff(at), steel)
+    for column in (-32.5, 32):
+        at, x, y, out = shorts.lying(column, 751, shorts.on_belt, .5)
+        for r, tone in ((3.2, 3), (1.5, 0)):
+            v, f, n = shorts.disc(at + out * (.3 if tone == 0 else 0), x, y, r)
+            leather.add(v, facing(v, f, n), tones[tone], stiff(at)(v), n, ink=0, solid=False)
+    # The rings hang behind the lower edge of the belt, and move with the cloth under their lower ends.
+    at, x, y, out = shorts.lying(-70, 765.5, field, 2.4)
+    cloth_ = like(fabric.v[0], fabric.w[0])
+    ring = frame(at, x, y, (9.6, 11), 2.8, 9.4, 2, -2, 1.4, 4)
+    for x, part in ((1, ring), (-1, flip_(*ring))):
+        put(metal, part, stiff((at - [0, 8.5, 0]) * [x, 1, 1], cloth_), steel)
+    hangs = lambda v: rig.rigid(v, 'pouchL' if v[0, 0] < 0 else 'pouchR')
+    for part in (shorts.pouch(), shorts.flap()):
+        put(leather, part, hangs, both=True)
+    put(metal, shorts.stud(), hangs, steel, True)
+
+    shirt_ = lambda p: rig.tee(p, clothes.tee_sleeve, clothes.tee_body)
+    # The end of the shirt, taken in: the same triangles as far as they show, moved.
+    for name in ('tee_tucked', 'tee_tucked_lines'):
+        whole, at = L[name.replace('tucked', 'hem')], 0
+        for v, f, n, c, w, on in zip(whole.v, whole.f, whole.n, whole.c, whole.w, whole.solid):
+            f, at = f - at, at + len(v)
+            if not on[0] or shorts.below(v).min() > 0:   # the hem itself
+                continue
+            for u in (shorts.TUCK, -12, -6, -.5, 3):   # finer where it bends. Above the first nothing changes
+                v, f, n, c, w = parted(v, f, u - shorts.below(v), n, c, w)
+            f = f[shorts.below(v)[f].min(1) < 8.5]
+            q, k = shorts.tuck(v), smooth(shorts.TUCK, shorts.TUCK + 5, shorts.below(v))[:, None]
+            soft = slope(shorts.on_cloth, q)    # even light where it is taken in, and shade just above the waistband
+            soft[:, 1] -= .8 * smooth(-7, -1, shorts.below(v))
+            m = n * (1 - k) + soft * k
+            w = w * (1 - k) + shirt_(np.c_[v[:, 0], np.maximum(v[:, 1], FLOOR - 744), v[:, 2]]) * k
+            if name.endswith('lines'):    # on the cloth where it is now, and bending with it
+                q, w = beside(q, 'tee_tucked', np.where(np.abs(c[:, :3] - SHADE).max(1) < .01, .65, 1.05))
+            own[name].add(q, f, c[:, :3], w, m / np.linalg.norm(m, axis=1)[:, None], ink=c[:, 3])
+        harden(name, layers=own)
+
+    # Suspenders in two shapes: for the sports top and the camisole, and for the shirt.
+    for name, base, under, w in (('suspenders', shorts.bare, shorts.deeper, vest), ('suspenders_tee', shorts.shirt, None, shirt_)):
+        for part, what, at, side in shorts.suspenders(base, under, on_shirt=w is shirt_):
+            layer = own[name + ('_metal' if what in ('metal', 'slot') else '')]
+            colours = steel if what in ('metal', 'slot') else tones if what == 'keeper' else dim
+            v, f, n, tone, line = part
+            f = facing(v, f, n)
+            for x in (-1, 1):
+                if side not in (0, x):
+                    continue
+                q = v if x < 0 else v * [-1, 1, 1]
+                if at is None:   # the ends keep to their clips
+                    r, end = FLOOR - q[:, 1], np.where(q[:, 2] > 0, *shorts.CLIPS)
+                    k = smooth(end - 14, end - 4, r)[:, None]
+                    share = w(settle(both(base), q, 6)) * (1 - k) + rig.trunk(np.c_[q[:, 0], FLOOR - end, q[:, 2]]) * k
+                else:
+                    share = stiff(at * [-x, 1, 1], w)(q)
+                layer.add(q, f if x < 0 else f[:, ::-1], colours[tone], share, n * [-x, 1, 1], ink=line, solid=False)
+    return own, None
+
+
+def make_gloves():
+    own = {name: Layer() for name in ('gloves', 'gloves_lines', 'gloves_bands', 'gloves_metal')}
+    leather, marks, cloth, metal = own.values()
+    hold = lambda q: rig.rigid(q, 'handL')
+    steel = np.array([rgb(METAL), rgb(METAL), rgb(METAL_DARK), rgb('#1a1110')])
+
+    def bind(q):
+        """Like her skin, but all of it keeps to the hand and not to forearm or fingers, except for the thumb."""
+        w = rig.upper(q)
+        for i, name in enumerate(rig.NAMES):
+            if name not in ('handL', 'thumbL1', 'thumbL2'):
+                w[:, rig.INDEX['handL']] += w[:, i]
+                w[:, i] = 0
+        return w
+
+    def put(layer, part, weights, colours=TONES, solid=True):
+        v, f, n, tone, line = part
+        layer.add(v, f, colours[tone], weights(v), n, ink=line, solid=solid)
+
+    field = gloves.leather
+    v, f, _ = trim(*R['glove'][:2], gloves.sleeve(R['glove'][0]))
+    v, f = opened('gloves', v, f, field, (gloves.thumb_end,), bind, 1.7, 7, 1, layers=own, step=4, k=3, exact=True)
+    leather.add(v, f, PLAIN, bind(v), slope(field, v))
+    harden('gloves', layers=own)
+    drawn('gloves', ('gloves',), own)
+    for name in gloves.ENDS:
+        part, seams, e = gloves.finger(name)
+        on = lambda q: rig.rigid(q, name + 'L1')
+        put(leather, part, on)
+        for p, n in seams:
+            side = np.cross(e, n)
+            wide = np.array([.4, 1, 1, .8])[:, None] * .55
+            m, n = len(p), np.tile(n, (len(p), 1))
+            q = np.r_[p - side * wide, p + side * wide] + np.tile(n, (2, 1)) * .6
+            marks.add(q, facing(q, np.array([(i, i + 1, m + i + 1, m + i) for i in range(m - 1)]), np.tile(n, (2, 1))), STITCH, on(q), np.tile(n, (2, 1)))
+    put(leather, gloves.cuff(), hold)
+    for p in gloves.cuff_seams():
+        seam(p, 1.2, STITCH, marks, gloves.on_cuff, hold, step=6.5)
+    upper_, lower_ = gloves.bands()
+    put(cloth, upper_, rig.upper)
+    put(cloth, lower_, hold)
+    for p in gloves.wrinkles():
+        seam(p, 1.1, STITCH, own['gloves_lines'], shift(body.upper, -1.4), rig.upper, step=6)
+    plate, more = gloves.plate()
+    put(metal, plate, hold, steel)
+    for q, g, n in more:
+        metal.add(q, g, rgb(METAL_DARK), hold(q), n, ink=0, solid=False)
+    for part in gloves.studs():
+        put(metal, part, hold, steel)
+    twin(own, lambda v, w: w[:, rig.OTHER])
+    return own, None
+
+
+OWN_FILES = {'sports': make_sports, 'shorts': make_shorts, 'sundress': make_sundress, 'sandals': make_sandals, 'boots': make_boots, 'gloves': make_gloves}
+for name, make in OWN_FILES.items():
+    if not ONLY or name in ONLY:
+        layers, extras = make()
+        export(os.path.join(OUT, 'clothes', f'{name}.glb'), layers, rig.OWN.get(name, []), extras)
+if not ONLY:
+    export(os.path.join(OUT, 'dancer.glb'), L, rig.BODY)

@@ -1,14 +1,16 @@
 // The model next to its sheet, and how much their outlines have in common.
 //   node scripts/dancer/compare.ts <folder> hair                   all drawings of a sheet (art/dancer/sheets.json)
 //   node scripts/dancer/compare.ts <folder> hair bob --widths      one drawing, and how far it reaches left and right of the middle, every 12 rows
-//   node scripts/dancer/compare.ts <folder> clothes
-// Writes <drawing>.png: for each view the sheet, the model, and the outlines (green: both, red: only the sheet, blue: only the model).
+//   node scripts/dancer/compare.ts <folder> athletic --skip "front 60,760,240,960  front 460,760,640,960  side 1120,1140,1490,1345"
+//     doesn't count some boxes (columns and rows), for what the model does not have yet
+// Writes <drawing>.png: for each view the sheet, the model, and the outlines (green: both, red: only the sheet, blue: only the model, grey: not counted).
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHIN, flag, MIDDLE, type Picture, pixels, run, sheetOf, sheetPath, turnaround, uri, VIEWS } from './shared.ts';
+import { CHIN, flag, MIDDLE, option, type Picture, pixels, run, sheetOf, sheetPath, turnaround, uri, VIEWS } from './shared.ts';
 
 const args = process.argv.slice(2), widths = flag(args, 'widths');
+const skip = [...option(args, 'skip', '').matchAll(/(\w+) (\d+),(\d+),(\d+),(\d+)/g)].map(([, view, ...box]) => ({ view, box: box.map(Number) }));
 const [folder, name, ...only] = args;
 const sheet = sheetOf(name);
 
@@ -73,7 +75,12 @@ await run(async (t) => {
       const b = silhouette(cut(M, (x, y) => [x + x0, y + r0], W, H), W, H, (sheet.greyBelow ?? 1e9) - r0);
       let both = 0, any = 0;
       const marks = Buffer.alloc(W * H);
-      for (let k = 0; k < W * H; k++) { both += a[k] & b[k]; any += a[k] | b[k]; marks[k] = a[k] + 2 * b[k]; }
+      const out = skip.filter((s) => s.view === v).map((s) => s.box);
+      for (let k = 0; k < W * H; k++) {
+        const x = x0 + (k % W), y = r0 + Math.floor(k / W);
+        if (out.some(([l, t, r, b]) => x >= l && x < r && y >= t && y < b)) { marks[k] = a[k] | b[k] ? 4 : 0; continue; }
+        both += a[k] & b[k]; any += a[k] | b[k]; marks[k] = a[k] + 2 * b[k];
+      }
       line.push(`${v} ${((100 * both) / any).toFixed(1)}%`);
       parts.push({ box: [x0, x1], at: d[v], middle: MIDDLE[v], marks: marks.toString('base64') });
       if (widths) for (let y = 6; y < H; y += 12) {
@@ -94,7 +101,7 @@ await run(async (t) => {
         g.drawImage(A, (at[0] + (x0 - middle) * o.s) * k, (at[1] + (o.r0 - o.chin) * o.s) * k, W * o.s * k, H * o.s * k, X, 0, w, h);
         g.drawImage(B, x0, o.r0, W, H, X + w, 0, w, h);
         const m = Object.assign(document.createElement('canvas'), { width: W, height: H }), i = new ImageData(W, H), bits = atob(marks);
-        for (let n = 0; n < W * H; n++) i.data.set([[255, 255, 255, 255], [220, 60, 60, 255], [70, 90, 220, 255], [170, 215, 170, 255]][bits.charCodeAt(n)], n * 4);
+        for (let n = 0; n < W * H; n++) i.data.set([[255, 255, 255, 255], [220, 60, 60, 255], [70, 90, 220, 255], [170, 215, 170, 255], [215, 215, 215, 255]][bits.charCodeAt(n)], n * 4);
         m.getContext('2d')!.putImageData(i, 0, 0);
         g.drawImage(m, X + 2 * w, 0, w, h);
         X += w * 3 + 8;
