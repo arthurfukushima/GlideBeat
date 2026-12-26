@@ -16,7 +16,8 @@ const nothing: unknown = new Proxy(() => nothing, { get: () => nothing, set: () 
 (globalThis as { document?: unknown }).document ??= { createElement: () => ({ getContext: () => nothing }) };
 
 const files = new Map<string, Promise<DancerFile>>();
-function read(name: string) {
+/** One of her files by its name, such as `clothes/shorts`. */
+export function read(name: string) {
   const known = files.get(name);
   if (known) return known;
   const b = readFileSync(fileURLToPath(new URL(`../../src/dancer/${name}.glb`, import.meta.url)));

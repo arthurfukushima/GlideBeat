@@ -266,18 +266,29 @@ export class DancerModel {
     this.face.brows = colour.brow;
   }
 
+  /** Takes in clothes from a file. They stay out of sight until she wears them. */
+  take(file: DancerFile) {
+    if ([...file.meshes.keys()].every((name) => this.meshes.has(name))) return;
+    this.attach(file);
+    this.show(this.shows);
+  }
+
+  private show(names: ReadonlySet<string>) {
+    this.shows = names;
+    for (const { all, drawn } of this.joined) {
+      all.show((name) => names.has(name));
+      for (const o of drawn) o.visible = all.shape.drawRange.count > 0;
+    }
+    for (const [name, all] of this.alone) for (const o of all) o.visible = names.has(name);
+  }
+
   /** `clothes`: the files of pieces she hasn't worn before (loadClothes). She keeps them. */
   wear(outfit: Outfit, clothes: Clothes = new Map()) {
     this.dyeHair(hairOf(outfit).colour);
-    for (const file of clothes.values()) if (![...file.meshes.keys()].every((name) => this.meshes.has(name))) this.attach(file);
+    for (const file of clothes.values()) this.take(file);
     const now = shown(outfit), on = new Set(visible(outfit));
     for (const name of on) if (!this.meshes.has(name)) throw new Error(`mesh "${name}" has not been loaded`);
-    this.shows = new Set([...this.meshes.keys()].filter((name) => on.has(name) || !CLOTHING.has(name)));
-    for (const { all, drawn } of this.joined) {
-      all.show((name) => this.shows.has(name));
-      for (const o of drawn) o.visible = all.shape.drawRange.count > 0;
-    }
-    for (const [name, all] of this.alone) for (const o of all) o.visible = this.shows.has(name);
+    this.show(new Set([...this.meshes.keys()].filter((name) => on.has(name) || !CLOTHING.has(name))));
     this.worn.uSkirt.value = now.some(({ piece }) => piece.skirt) ? 1 : 0;
     this.worn.uArmpits.value = now.some(({ piece }) => piece.skirt || piece.is?.includes('short')) ? 1 : 0;
     for (const { piece, colour } of now) {

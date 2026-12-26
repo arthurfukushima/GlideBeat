@@ -224,13 +224,17 @@ export class App {
     this.coming.set(tab, job);
     this.refresh();
     const got = await file.catch(() => null);
-    // Putting something on for the first time takes longer than a frame, so not in the middle of a song.
-    while (this.session) await new Promise((r) => setTimeout(r, 200));
+    await this.noSong();
     if (this.coming.get(tab) !== job) return null;
     this.coming.delete(tab);
     this.refresh();
     if (!got) this.missing(name);
     return got;
+  }
+
+  /** Putting something on for the first time takes longer than a frame, so that waits for the end of a song. */
+  private async noSong() {
+    while (this.session) await new Promise((r) => setTimeout(r, 200));
   }
 
   private async pickHair(id: string) {
@@ -249,7 +253,11 @@ export class App {
     if (slot === 'top') this.coming.delete('dress');
     if (slot === 'dress' && id !== 'none') this.coming.delete('top');
     const fetch = async () => {
-      if (piece.file) this.clothes.set(id, await loadPiece(piece));
+      if (!this.absent(piece)) return true;
+      const file = await loadPiece(piece);
+      await this.noSong();
+      await this.stage.take(file);
+      this.clothes.set(id, file);
       return true;
     };
     if (!(await this.bring(slot, id, piece.name, fetch()))) return;

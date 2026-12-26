@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { dressed, Layers } from '../scripts/dancer/live.ts';
+import { dressed, Layers, read } from '../scripts/dancer/live.ts';
 import type { Dancer } from '../src/dancer/dancer.ts';
 import { POUCH, type Pouches } from '../src/dancer/pouches.ts';
 
@@ -52,6 +52,22 @@ describe('the pouches', () => {
     const [pants, bare, shorts] = [await place('pants'), await place('none'), await place('shorts')];
     pants.forEach((p, i) => expect(p.distanceTo(bare[i])).toBeLessThan(1e-9));
     expect(Math.max(...pants.map((p, i) => p.distanceTo(shorts[i])))).toBeGreaterThan(0.005);
+  });
+});
+
+describe('clothes that have just arrived', () => {
+  it('stay out of sight until she wears them', async () => {
+    const { d, outfit } = await dressed(), { model } = d;
+    const drawn = () => model.group.children.flatMap((o) => (o instanceof THREE.SkinnedMesh && o.visible ? [Math.min(o.geometry.index!.count, o.geometry.drawRange.count)] : []));
+    const shows = [...model.shows], triangles = drawn();
+    for (const id of ['shorts', 'sundress', 'shorts']) model.take(await read(`clothes/${id}`));
+    expect([...model.shows]).toEqual(shows);
+    expect(drawn()).toEqual(triangles);
+    d.wear({ ...outfit, worn: { ...outfit.worn, bottom: 'shorts' } });
+    expect(model.shows.has('short_pants')).toBe(true);
+    expect(drawn()).not.toEqual(triangles);
+    d.wear(outfit);
+    expect(drawn()).toEqual(triangles);
   });
 });
 

@@ -202,7 +202,22 @@ export class Stage {
 
   warm() {
     this.confettiFx.warm();
-    this.renderer.compile(this.scene, this.camera);
+    void this.compile();
+  }
+
+  /** Gets clothes from a file ready while she still wears others. Otherwise their first picture would take a few hundred milliseconds. */
+  async take(file: DancerFile) {
+    this.dancer.model.take(file);
+    await this.compile();
+  }
+
+  /** The graphics card does this beside its other work, unless something has to be drawn that is not ready. */
+  private compile() {
+    // Shaders depend on what they draw to: the screen, or the picture that the glow is added to.
+    this.renderer.setRenderTarget(this.composer?.readBuffer ?? null);
+    const done = this.renderer.compileAsync(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    return done;
   }
 
   confetti(n: number, rain = false) {
