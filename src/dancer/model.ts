@@ -62,11 +62,10 @@ export const loadDancer = () => load(url);
 export const loadHair = (id: string) => load(HAIR_FILES[`./hair/${id}.glb`]);
 /** A piece that is not in dancer.glb. */
 export const loadPiece = ({ id }: Piece) => load(CLOTHES_FILES[`./clothes/${id}.glb`]);
-/** All such pieces she shows in an outfit, as far as they could be downloaded. */
+/** All such pieces she shows in an outfit, as far as they could be downloaded. Always in the same order, which decides what is drawn first where two of them touch. */
 export async function loadClothes(outfit: Outfit): Promise<Clothes> {
-  const clothes: Clothes = new Map();
-  await Promise.all(shown(outfit).filter(({ piece }) => piece.file).map(({ piece }) => loadPiece(piece).then((file) => void clothes.set(piece.id, file), () => {})));
-  return clothes;
+  const files = await Promise.all(shown(outfit).filter(({ piece }) => piece.file).map(async ({ piece }) => [piece.id, await loadPiece(piece).catch(() => null)] as const));
+  return new Map(files.filter((f): f is [string, DancerFile] => !!f[1]));
 }
 
 /** Downloads a file once. After a failure the next call tries again. */

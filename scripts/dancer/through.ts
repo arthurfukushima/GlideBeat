@@ -41,7 +41,7 @@ if (!share) {
     process.stderr.write(stderr);
     return stdout.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Line);
   };
-  for (const top of tops) for (const under of unders) for (const shoe of songs && !args.includes('--shoes') ? ['none'] : shoes) {
+  for (const top of tops) for (const under of unders) for (const shoe of songs && !process.argv.includes('--shoes') ? ['none'] : shoes) {
     const lines = (await Promise.all(Array.from({ length: PROGRAMS }, (_, i) => run(top, under, shoe, i)))).flat().sort((a, b) => a.at - b.at);
     for (const kind of songs ? ['songs'] : ['poses', 'moves'].filter((k) => part.includes(k))) {
       console.log(`${skirt ? dress : top}, ${under}, ${shoe}${gloves === 'none' ? '' : `, ${gloves}`}: ${kind === 'poses' ? 'held poses' : `${kind} at ${fps} frames per second`}`);
