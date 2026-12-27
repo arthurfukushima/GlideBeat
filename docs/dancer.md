@@ -489,6 +489,7 @@ What the shaders do for a skirt (`materials.ts`):
 
 `IN_SKIRT` in `poses.ts` lists what she does differently in a skirt. Only the fields that differ are given, and the right version is mirrored as usual. They are used as long as she wears a piece with an entry in `skirt.ts`, also when it goes on or off while she holds a pose. Without a skirt nothing changes.
 
+- **Only dances count.** She never fights in a dress: kicks and somersaults would show her shorts, and her legs would come through the cloth. `App.change` puts her earlier clothes on for a fight, and in the menus she dances in a dress even if a fight is picked.
 - **Her hips stay above both knees.** Then cloth can hang over them; `tests/skirt.test.ts` checks it. In `floorSlap` that means more bend from the hips instead of a deeper squat, in `tuckJump` feet up behind her instead of knees in front.
 - **Give her time.** Every pose in the list takes at least 0.2 s (`slow`), and her feet move with her hips. Moves otherwise reach their first pose in 0.13 s, which no cloth can follow. If a pose only needs that, an empty entry is enough, as for `powerFists`.
 - In a pose with hands on her hips, the hands move outwards by themselves until they lie on the skirt.

@@ -15,7 +15,7 @@ import { wearFrom } from './wear.ts';
 
 const q = new URLSearchParams(location.search);
 const only = q.get('only')?.split(',');
-const cells = only ?? Object.keys(POSES).filter((n) => !n.endsWith('R'));
+const cells = only ?? Object.keys(POSES).filter((n) => !/[R~]$/.test(n));
 const cols = Number(q.get('cols') ?? (only ? Math.min(4, cells.length) : 9));
 const rows = Math.ceil(cells.length / cols);
 const W = innerWidth;

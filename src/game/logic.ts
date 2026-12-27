@@ -27,6 +27,8 @@ export interface LiveNote {
   /** The same thumb's previous note, and the other half of a pair. */
   prev: LiveNote | null;
   twin: LiveNote | null;
+  /** Colour in a boss battle, where it says who attacks: 0 = she does, 1 = the boss. */
+  hue?: 0 | 1;
 }
 
 interface Pointer {
@@ -86,12 +88,13 @@ export class GameLogic {
   private pointers = new Map<number, Pointer>();
   private first = 0;
   private assistUntil = -Infinity;
+  private skipped = 0;
 
-  constructor(chart: Chart, layout: Layout, emit: (e: GameEvent) => void, o: { noFail?: boolean; difficulty?: Difficulty } = {}) {
+  constructor(chart: Chart, layout: Layout, emit: (e: GameEvent) => void, o: { noFail?: boolean; difficulty?: Difficulty; fight?: boolean } = {}) {
     this.layout = layout;
     this.emit = emit;
     this.noFail = !!o.noFail || chart.difficulty === 'easy';
-    this.board = new ScoreBoard(chart.difficulty);
+    this.board = new ScoreBoard(chart.difficulty, o.fight);
     this.tickLen = 30 / chart.bpm;
     this.duo = chart.hands === 2;
     this.notes = chart.notes.map((n, index) => ({
@@ -111,12 +114,18 @@ export class GameLogic {
   /** Starts partway through: earlier notes are dropped without being judged. */
   skipTo(t: number) {
     for (const l of this.notes) if (l.n.t < t) Object.assign(l, { state: 'done', doneAt: -99 });
+    this.skipped = this.notes.reduce((s, l) => s + (l.state === 'done' ? (l.n.type === 'slider' ? 2 : 1) : 0), 0);
     while (this.first < this.notes.length && this.notes[this.first].state === 'done') this.first++;
   }
 
   /** Total judgements in the map; equals the best possible combo. */
   get totalJudgements() {
     return this.notes.reduce((s, l) => s + (l.n.type === 'slider' ? 2 : 1), 0);
+  }
+
+  /** Judgements still possible after `skipTo`. */
+  get judgements() {
+    return this.totalJudgements - this.skipped;
   }
 
   get finished() {
@@ -146,8 +155,9 @@ export class GameLogic {
 
   private score(l: LiveNote, part: 'tap' | 'head' | 'tail' | 'flick', judge: Judge, x: number, y: number, t: number, o: { quiet?: boolean; wrongWay?: boolean } = {}) {
     this.board.add(judge, t, o.quiet);
+    if (part !== 'head' && judge !== 'miss') this.board.kos++;
     if (!o.quiet) this.emit({ k: 'hit', note: l, part, judge, x, y, t, wrongWay: o.wrongWay });
-    if (this.board.energy <= 0 && !this.noFail && !this.failed) {
+    if (this.board.hp <= 0 && !this.noFail && !this.failed) {
       this.failed = true;
       this.emit({ k: 'failed' });
     }

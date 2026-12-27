@@ -1,6 +1,10 @@
 # GlideBeat
 
-A dance rhythm game for the browser, played with one thumb or two. The dancer performs at the top of the screen, you play below, and every note you hit is a dance move.
+A rhythm game for the browser, played with one thumb or two. Every note you hit is a move. There are three ways to play each song:
+
+- **Dance:** the dancer performs at the top of the screen, you play below, and every note is a dance move.
+- **Street:** every note is a blow. Shadow fighters keep coming, and she leaps at them down a neon street until the song ends.
+- **Boss:** one opponent for the whole song, a giant shadow. The two trade blows until the last note, and you have to beat him.
 
 **[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
 
@@ -19,6 +23,10 @@ npm run dev
 
 ## How to play
 
+Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the same notes. Best scores are kept apart.
+
+### Dance
+
 | Note | What to do |
 |---|---|
 | Blue or pink circle | Tap it when the ring closes |
@@ -31,12 +39,47 @@ npm run dev
 - Running out of energy ends the song on Normal and Hard. Easy never fails.
 - On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
 
+### Fights
+
+- **A miss is a hit you take.** It costs 11% HP on Normal and 12% on Hard. Perfect wins back 3% and Great 1.8%.
+- With no HP left you are knocked out and the song ends. That can't happen on Easy, and Settings has a no-fail option.
+- Fever also makes her blows flying ones.
+- A dress is not made for kicks. For a fight she changes into the clothes she wore before it, and gets the dress back afterwards.
+
+### Street
+
+| Enemy | What to do | In the fight |
+|---|---|---|
+| Blue or pink | Tap it when its ring closes | One blow sends it flying |
+| With a ribbon | Press it, then drag it along the ribbon | A flurry of blows, then a finisher |
+| Gold, with an arrow | Press, then swipe the way it points | A heavy kick throws it that way |
+
+- You touch the lower 60% of the screen. The number on an enemy is its turn.
+- She never walks up to an enemy by herself: the touch launches her. Near ones get punches, far ones flying kicks, slides and dives. With time to spare she adds a somersault.
+- Swiping a gold enemy the wrong way, or not at all, still counts as Good.
+
+### Boss
+
+The fight is in the upper half of the screen and the targets are below it. The colour of a target says whose turn it is.
+
+| Target | What to do | In the fight | If you miss |
+|---|---|---|---|
+| Blue | Tap it when its ring closes | Her blow lands. On a Good, he blocks it | He blocks and hits back |
+| Pink | Tap it when its ring closes | She blocks his blow. On a Good, it pushes her back | His blow lands |
+| Gold, with an arrow | Press, then swipe the way it points | She dodges that way, and hits back if there is time | His blow lands |
+| Ribbon, blue or pink | Press it, then drag it along the ribbon | A flurry of her blows, or she keeps her guard up against his | The flurry breaks off |
+
+- His health bar runs out on the last note, which knocks him out, if your accuracy is 60% or more. With less he is still standing: he wins, and the result isn't saved as a best score. This also goes for Easy.
+- Turns are about four notes long. He winds up before each of his blows. In some turns they step apart and throw spells instead. The targets work the same way.
+- The battle follows the song. It starts on the street, rises above the clouds at the first drop, crashes back down when the song calms, and for the finale the sky itself breaks.
+- With two hands, colours mean attack and defence as well, not left and right. Linked targets are double blows and double blocks.
+
 ### Two hands
 
-Pick **2 hands** above the difficulty. The play area grows to 60% of the screen and splits down the middle: the left thumb plays the blue notes, the right thumb the pink ones.
+Pick **2 hands** above the difficulty. The screen splits down the middle: the left thumb plays the left half, the right thumb the right half. In a dance and on the street, blue notes are on the left and pink ones on the right.
 
 - A thumb only counts in the half where it touched down. If it strays over the line it lets go of its ribbon until it comes back.
-- Linked circles are a pair: tap both at once.
+- Linked notes are a pair: tap both at once.
 - Easy mostly alternates between hands. Normal adds pairs, and taps for one hand while the other holds a ribbon. Hard adds ribbons for both hands.
 - Best scores are kept apart from one-thumb scores.
 - On a computer, Z plays the left half and X the right. They aim by themselves; hold the key to follow a ribbon.
@@ -67,7 +110,7 @@ The songs marked "sung" were AI-generated with Google Flow Music. All other song
 
 Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo. Shuffles and shanties, whose beats split into three, work too.
 
-The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `dance` list in that file sets which move the dancer does on which beat. Run `npm run songs -- menu` to render it again after a change.
+The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `dance` list in that file sets which move the dancer does on which beat, and `boxing` what she does while Street or Boss is picked. Run `npm run songs -- menu` to render it again after a change.
 
 ### Change or add a song
 
@@ -105,16 +148,45 @@ blender -b --factory-startup -P art/dancer/build.py     # under a minute, longer
 
 While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=point,kick` enlarges some of them, `&yaw=90` turns the camera, `?dance` shows all hairstyles dancing, `?colours` every hair colour, and `?turnaround` the views of the drawings.
 
+## Change the street fight
+
+- HP lost and won back: `HURT` and `HEAL` in `src/game/scoring.ts`.
+- Which blow answers which note, by distance (`NEAR` and `LONG`, in metres): `src/fight/strikes.ts`.
+- How fast she crosses the stage (`leap`) and when she somersaults (`plan`): `src/fight/brawl.ts`.
+- Where enemies come from, where she lands and how they fly off: `src/fight/floor.ts`.
+- Trails of light behind her: `src/stage/trail.ts`.
+- How fast the fight moves down the street in each part of a song: `SLOW` and `FAST` in `src/fight/road.ts`. **Reduced flashing** halves it, and stops the camera from swaying after her. The camera, the fighters and the targets all move together, so beat maps and touches work as if everything stood still.
+- How the street looks: `src/stage/street.ts`. A side street crosses wherever a new section of the song begins.
+- The camera: `src/fight/shoulder.ts` (`HIGH` and `BACK` in metres, `FOV` in degrees). The stage and the rules share it, so an enemy is always exactly where it is touched. The touched part of the screen is set in `src/game/layout.ts`.
+- Where she waits, and on which side of the next target: `PLACES` and `home` in `src/fight/floor.ts`. How fast the camera catches up with her after a blow: `fallBack` in `src/fight/brawl.ts`. She darkens while a target lies over her (`uShaded` in `src/dancer/materials.ts`).
+- How enemies look: `src/fight/shadows.ts`. They stay dark until their turn is near (`heat` in `src/fight/brawl.ts`).
+- How targets look: `src/fight/targets.ts`, which changes what a dance draws (`src/game/playfield.ts`). During play the street turns down its light and colour (`quiet` in `src/stage/shaders.ts`), so that only targets are bright.
+
+## Change the boss battle
+
+- Moves: `src/fight/exchanges.ts` lists every blow together with its answer: both poses, the part of the body it meets, how hard it hits and how far it pushes. `DODGES` has the way out for each swipe. The distance between the two is worked out from their poses (`src/fight/contact.ts`), and the fist or foot is led to the exact spot in the last moments (`src/stage/spar.ts`).
+- Whose turn it is, and which move answers which note: `src/fight/bout.ts`.
+- Timing of wind-ups, contacts and pushes, how far apart they stand, and the ending: `src/fight/duel.ts`.
+- Accuracy it takes to beat him: `BEATS_BOSS` in `src/game/scoring.ts`.
+- Where the battle goes: `src/fight/saga.ts`. It starts on the street, takes off with the first `drop` of a song, comes back down when the song calms, and breaks through the sky for its `finale`.
+- The camera: `src/fight/director.ts`. `SHOTS` has the angles and `PICKS` says which of them suit which moment. It cuts on the beat, and always keeps both whole in the picture above the targets. Where the targets begin: `src/game/layout.ts`.
+- Spells: the entries with a `spell` in `src/fight/exchanges.ts`. How often they fly: `planSpells` in `src/fight/bout.ts`.
+- How spells, auras, wings and explosions look: `src/stage/spectacle.ts` decides what appears and when, `src/stage/fx.ts` draws it all in one go. Sky, clouds, floating rocks and the black hole: `src/stage/heavens.ts`.
+- Shock waves, speed lines and the frames in two colours when a heavy blow lands: `src/stage/lens.ts`. **Reduced flashing** turns those frames off and calms the camera. Low graphics quality goes without all three.
+- Sounds: `src/music/sfx.ts`.
+- How he looks: `src/fight/boss.ts`.
+- Open `/dev-duets.html` while the dev server runs to see every pair of moves frame by frame, with the measured distance between the two at contact. `?only=her.jab,his,dodge.up` picks some of them, `&judge=good` shows a sloppy tap and `&judge=miss` a miss.
+
 ## Tests
 
 ```
-npm test                         # rules, every map, audio alignment, song importer (under a minute)
-npm run build && npm run e2e     # plays every map in Microsoft Edge (about 5 minutes)
+npm test                         # rules, every map, the fights, audio alignment, song importer (about a minute)
+npm run build && npm run e2e     # dances every map and fights some in Microsoft Edge (about 6 minutes)
 ```
 
 Set `BROWSER_CHANNEL=chrome` to use Chrome instead.
 
-To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`. Add `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
+To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`. Add `&mode=street` or `&mode=boss` for a fight, `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
 
 ## Code map
 
@@ -127,5 +199,6 @@ To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`
 | `art/dancer` | Drawings of the dancer and the script that builds her model |
 | `music` | Source files of recorded songs, not part of the built game |
 | `src/game` | Rules, scoring, playfield drawing, play session |
-| `src/dancer`, `src/stage` | Character, set, lights, camera |
+| `src/fight` | Enemies and the boss: where they stand, what they do, how they and the targets look |
+| `src/dancer`, `src/stage` | The dancer, set, street, lights, camera |
 | `src/ui` | Menus and overlay |

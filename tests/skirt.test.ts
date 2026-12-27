@@ -14,6 +14,8 @@ import { choose } from '../src/dancer/wardrobe.ts';
 vi.setConfig({ testTimeout: 60000 });
 
 const SPB = 0.5;
+/** She never fights in a dress (App.change). */
+const DANCES = Object.keys(MOVES).filter((m) => !MOVES[m].blow && !MOVES[m].flip);
 /** The skirt's bones in the world. */
 const places = ({ model }: Dancer) => [...model.bones].filter(([n]) => n.startsWith('skirt')).map(([, b]) => b.getWorldPosition(new THREE.Vector3()));
 const furthest = (a: THREE.Vector3[], b: THREE.Vector3[]) => Math.max(...a.map((p, i) => p.distanceTo(b[i])));
@@ -78,7 +80,7 @@ describe.each(Object.keys(SKIRTS))('the skirt of %s', (dress) => {
     const { d, outfit } = await dressed({ dress }), watch = new Watch(d, outfit, SKIRTS[dress].hips);
     let t = 1;
     // Moves to the right mirror those to the left.
-    for (const move of Object.keys(MOVES).filter((m) => fps < 60 || !m.endsWith('R'))) {
+    for (const move of DANCES.filter((m) => fps < 60 || !m.endsWith('R'))) {
       d.relax(t);
       t = dance(d, t, 0.2, fps);
       d.trigger(move, { t, spb: SPB, tier: 2, hold: 1 });
@@ -124,7 +126,9 @@ describe.each(Object.keys(SKIRTS))('the skirt of %s', (dress) => {
   it('keeps her hips above her knees in every pose', async () => {
     const { d } = await dressed({ dress });
     let t = 1;
-    for (const pose of Object.keys(POSES).filter((n) => !n.endsWith('R'))) {
+    // Blows are for fights, and so is everything in mid-air ("~").
+    const fights = new Set(Object.keys(MOVES).filter((m) => !DANCES.includes(m)).flatMap((m) => MOVES[m].poses));
+    for (const pose of Object.keys(POSES).filter((n) => !/[R~]$/.test(n) && !fights.has(n))) {
       t = hold(d, t, pose);
       expect(height(d, 'hips') - Math.min(height(d, 'shinL'), height(d, 'shinR')), pose).toBeGreaterThan(0.05);
       // One knee may come up high, as in a kick, but not both.

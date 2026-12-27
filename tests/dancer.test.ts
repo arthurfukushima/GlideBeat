@@ -4,13 +4,14 @@ import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ALWAYS, HAIR_MOVES } from '../src/dancer/hair.ts';
+import { HER_BONES as B } from '../src/dancer/joints.ts';
 import { SKIRTS } from '../src/dancer/skirt.ts';
 import { defaultOutfit, goWith, HAIRSTYLES, meshesOf, type Outfit, pieces, shown, SLOTS, visible } from '../src/dancer/wardrobe.ts';
 
 const file = (name: string) => fileURLToPath(new URL(`../src/dancer/${name}.glb`, import.meta.url));
 
 interface Gltf {
-  nodes: { name: string; mesh?: number; skin?: number }[];
+  nodes: { name: string; mesh?: number; skin?: number; children?: number[]; translation?: number[] }[];
   meshes: { name: string; primitives: { attributes: Record<string, number>; indices: number }[] }[];
   skins: { joints: number[] }[];
   accessors: { count: number }[];
@@ -30,6 +31,21 @@ const BONES = [
   ...sides(['arm*', 'fore*', 'twist*', 'hand*', 'thigh*', 'shin*', 'foot*', 'toe*']),
   ...sides(['thumb', 'index', 'middle', 'ring', 'little'].flatMap((f) => [`${f}*1`, `${f}*2`])),
 ];
+
+/** The place of a bone at rest, seen from another one. None of them is turned. */
+function between(g: Gltf, from: string, to: string) {
+  const at = (name: string) => {
+    let i = g.nodes.findIndex((n) => n.name === name);
+    const sum = [0, 0, 0];
+    while (i >= 0) {
+      g.nodes[i].translation?.forEach((v, k) => { sum[k] += v; });
+      i = g.nodes.findIndex((n) => n.children?.includes(i));
+    }
+    return sum;
+  };
+  const a = from ? at(from) : [0, 0, 0];
+  return at(to).map((v, k) => v - a[k]);
+}
 
 /** Meshes that always show; the rest belong to a piece in wardrobe.ts. */
 const BODY = ['skin', 'headskin', 'fringe', 'fringe_lines', 'lines', 'face'];
@@ -58,6 +74,14 @@ describe('dancer.glb', () => {
   it('has every bone the dancer moves', () => {
     const there = bones(dancer);
     expect(BONES.filter((n) => !there.has(n))).toEqual([]);
+  });
+
+  it('is as tall and long-limbed as the fight thinks', () => {
+    const near = (got: number[], want: readonly number[], what: string) => got.forEach((v, k) => expect(Math.abs(v - want[k]), `${what} ${k}`).toBeLessThan(0.001));
+    near(between(dancer, '', 'hips').slice(1, 2), [B.hipY], 'hips');
+    near(between(dancer, '', 'footR').slice(1, 2), [B.ankle], 'ankle');
+    for (const [from, to, length] of [['armR', 'foreR', B.upper], ['foreR', 'handR', B.fore], ['thighR', 'shinR', B.thigh], ['shinR', 'footR', B.shin]] as const) near([Math.hypot(...between(dancer, from, to))], [length], to);
+    for (const [from, to, at] of [['hips', 'chest', B.waist], ['hips', 'thighR', B.leg], ['chest', 'neck', B.neck], ['chest', 'armR', B.shoulder], ['footR', 'toeR', B.toe]] as const) near(between(dancer, from, to), at, to);
   });
 
   it('has every mesh, bound to the skeleton and with what the shaders read', () => {

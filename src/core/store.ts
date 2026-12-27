@@ -3,6 +3,8 @@
 import type { Difficulty, Hands } from '../charts/types.ts';
 import { cleanOutfit, defaultOutfit, type Outfit } from '../dancer/wardrobe.ts';
 
+/** What a song is played as: a dance, a fight against the crowd on the street, or one against a boss. */
+export type Mode = 'dance' | 'street' | 'boss';
 export type Quality = 'auto' | 'high' | 'medium' | 'low';
 
 export interface Settings {
@@ -30,6 +32,9 @@ interface Save {
   lastSong: number;
   lastDifficulty: Difficulty;
   hands: Hands;
+  mode: Mode;
+  /** The first boss battle, which explains the colours, is behind them. */
+  bossMet: boolean;
   /** Her clothes and hair. */
   outfit: Outfit;
 }
@@ -44,6 +49,8 @@ const DEFAULTS: Save = {
   lastSong: 0,
   lastDifficulty: 'easy',
   hands: 1,
+  mode: 'dance',
+  bossMet: false,
   outfit: defaultOutfit(),
 };
 
@@ -67,11 +74,12 @@ export function persist() {
   }
 }
 
-export const bestKey = (song: string, d: Difficulty, hands: Hands) => `${song}:${d}${hands === 2 ? ':duo' : ''}`;
+/** Dances have no word for the mode: they were there first. */
+export const bestKey = (song: string, d: Difficulty, hands: Hands, mode: Mode) => `${song}:${d}${hands === 2 ? ':duo' : ''}${mode === 'dance' ? '' : `:${mode}`}`;
 
 /** Stores the result if it beats the old one. Returns true for a new best score. */
-export function recordBest(song: string, d: Difficulty, hands: Hands, result: Best) {
-  const key = bestKey(song, d, hands);
+export function recordBest(song: string, d: Difficulty, hands: Hands, mode: Mode, result: Best) {
+  const key = bestKey(song, d, hands, mode);
   const old = save.best[key];
   const better = !old || result.score > old.score;
   save.best[key] = better ? { ...result, fullCombo: result.fullCombo || !!old?.fullCombo } : { ...old, fullCombo: old.fullCombo || result.fullCombo };

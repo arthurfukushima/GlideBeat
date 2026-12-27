@@ -1,32 +1,8 @@
 // Audio playback and the song clock. Every moving part of the game reads time from here.
 
-import { drum, fm, makeBus, SR, type Stereo, synth } from '../music/dsp.ts';
+import { makeBus, SR } from '../music/dsp.ts';
+import { POWERS, SECONDS, SFX, type Sfx } from '../music/sfx.ts';
 import { save } from './store.ts';
-
-export type Sfx = 'tap' | 'flick' | 'slide' | 'end' | 'miss' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick';
-
-const SFX: Record<Sfx, (b: Stereo) => void> = {
-  tap: (b) => { drum(b, 'clap', 0, 0.55); drum(b, 'rim', 0, 0.8); },
-  flick: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'open', 0, 1); fm(b, 0, 0.05, 88, 0.5, 0, { ratio: 2, index: 1.2, decay: 0.09, gain: 0.3 }); },
-  slide: (b) => fm(b, 0, 0.02, 91, 0.6, 0, { ratio: 2, index: 0.5, decay: 0.05, gain: 0.2 }),
-  end: (b) => { drum(b, 'rim', 0, 0.7); fm(b, 0, 0.05, 84, 0.6, 0, { ratio: 3.5, index: 0.8, decay: 0.12, gain: 0.25 }); },
-  miss: (b) => synth(b, 0, 0.09, 42, 0.8, 0, { wave: 'square', a: 0.002, d: 0.08, s: 0.2, r: 0.08, cutoff: 420, gain: 0.35 }),
-  ui: (b) => fm(b, 0, 0.02, 81, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.07, gain: 0.3 }),
-  back: (b) => fm(b, 0, 0.02, 72, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.08, gain: 0.3 }),
-  count: (b) => fm(b, 0, 0.05, 76, 0.9, 0, { ratio: 1, index: 0.8, decay: 0.12, gain: 0.35 }),
-  go: (b) => [76, 83, 88].forEach((m) => fm(b, 0, 0.1, m, 0.7, 0, { ratio: 2, index: 0.8, decay: 0.25, gain: 0.22 })),
-  star: (b) => [84, 91].forEach((m, i) => fm(b, i * 0.06, 0.05, m, 0.8, 0, { ratio: 3.5, index: 1, decay: 0.3, gain: 0.25 })),
-  tick: (b) => fm(b, 0, 0.01, 96, 0.9, 0, { ratio: 1, index: 0.3, decay: 0.03, gain: 0.5 }),
-  fever: (b) => {
-    [72, 76, 79, 84, 88, 91].forEach((m, i) => fm(b, i * 0.045, 0.1, m, 0.7, (i % 2) - 0.5, { ratio: 2, index: 1.4, decay: 0.3, gain: 0.2 }));
-    drum(b, 'crash', 0.24, 0.8);
-  },
-  cheer: (b) => {
-    // Crowd-like wash made from many short noisy claps.
-    for (let i = 0; i < 150; i++) drum(b, 'clap', 0.03 + Math.random() * 1.7, 0.08 + 0.12 * Math.random());
-    drum(b, 'crash', 0, 0.9);
-  },
-};
 
 class AudioEngine {
   ctx: AudioContext | null = null;
@@ -58,16 +34,23 @@ class AudioEngine {
       this.musicBus.connect(ctx.destination);
       this.sfxBus.connect(ctx.destination);
       this.applyVolume();
-      for (const name of Object.keys(SFX) as Sfx[]) {
-        const bus = makeBus(name === 'cheer' ? 2.2 : name === 'fever' ? 1.4 : 0.5);
-        SFX[name](bus);
-        const buf = ctx.createBuffer(2, bus.L.length, SR);
-        buf.copyToChannel(bus.L as Float32Array<ArrayBuffer>, 0);
-        buf.copyToChannel(bus.R as Float32Array<ArrayBuffer>, 1);
-        this.sounds.set(name, buf);
-      }
+      for (const name of Object.keys(SFX) as Sfx[]) if (!POWERS.includes(name)) this.make(name);
     }
     if (this.ctx.state !== 'running') await this.ctx.resume();
+  }
+
+  /** Gets the sounds of a boss battle ready. Call it while the song loads. */
+  armPowers() {
+    for (const name of POWERS) if (!this.sounds.has(name)) this.make(name);
+  }
+
+  private make(name: Sfx) {
+    const bus = makeBus(SECONDS[name] ?? 0.5);
+    SFX[name](bus);
+    const buf = this.ctx!.createBuffer(2, bus.L.length, SR);
+    buf.copyToChannel(bus.L as Float32Array<ArrayBuffer>, 0);
+    buf.copyToChannel(bus.R as Float32Array<ArrayBuffer>, 1);
+    this.sounds.set(name, buf);
   }
 
   applyVolume() {
@@ -128,7 +111,7 @@ class AudioEngine {
     this.source = null;
   }
 
-  /** Tape-stop effect for running out of energy. The song clock freezes at once. */
+  /** Tape-stop effect for running out of energy or HP. The song clock freezes at once. */
   windDown(seconds = 0.9) {
     this.frozen = this.songTime();
     this.playing = false;

@@ -1,18 +1,19 @@
 // Draws the play area (notes, ribbons, hit effects) and the effects that fly up to the dancer.
+// The targets of a fight look different: src/fight/targets.ts.
 
 import type { ChartNote } from '../charts/types.ts';
 import { handAt, type Layout, toPx } from './layout.ts';
 import type { GameLogic, LiveNote } from './logic.ts';
 import type { Judge } from './scoring.ts';
 
-const TAU = Math.PI * 2;
-const HUES = { cyan: '#4fe6ff', pink: '#ff5fc4', gold: '#ffc44d', grey: '#8d8fb5' } as const;
-type Hue = keyof typeof HUES;
-const RAINBOW = ['#ff5f7e', '#ffb14d', '#f7ff6a', '#5dffa0', '#4fd8ff', '#a978ff', '#ff6fd0'];
+export const TAU = Math.PI * 2;
+export const HUES = { cyan: '#4fe6ff', pink: '#ff5fc4', gold: '#ffc44d', grey: '#8d8fb5', red: '#ff3352' } as const;
+export type Hue = keyof typeof HUES;
+export const RAINBOW = ['#ff5f7e', '#ffb14d', '#f7ff6a', '#5dffa0', '#4fd8ff', '#a978ff', '#ff6fd0'];
 export const JUDGE_TEXT: Record<Judge, string> = { perfect: 'PERFECT!', great: 'GREAT!', good: 'GOOD', miss: 'MISS' };
 
 interface Particle {
-  k: 'spark' | 'ring' | 'text' | 'orb' | 'flash' | 'dust';
+  k: 'spark' | 'ring' | 'text' | 'orb' | 'flash' | 'dust' | 'cross';
   x: number; y: number; vx: number; vy: number;
   age: number; life: number; size: number;
   hue: string;
@@ -22,38 +23,40 @@ interface Particle {
   power?: number;
 }
 
-const canvas = (w: number, h: number) => {
+export const canvas = (w: number, h: number) => {
   const c = document.createElement('canvas');
   c.width = Math.ceil(w);
   c.height = Math.ceil(h);
   return c;
 };
-const easeOut = (x: number) => 1 - (1 - x) ** 3;
-const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
+export const easeOut = (x: number) => 1 - (1 - x) ** 3;
+export const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
 export class Playfield {
   readonly el: HTMLCanvasElement;
-  private readonly g: CanvasRenderingContext2D;
+  protected readonly g: CanvasRenderingContext2D;
   layout!: Layout;
-  private dpr = 1;
-  private w = 0;
-  private hgt = 0;
-  private bg!: HTMLCanvasElement;
-  private readonly notes = new Map<string, HTMLCanvasElement>();
-  private readonly glows = new Map<string, HTMLCanvasElement>();
-  private readonly words = new Map<Judge, HTMLCanvasElement>();
-  private parts: Particle[] = [];
-  private readonly paths = new WeakMap<ChartNote, { key: string; path: Path2D; len: number }>();
+  protected dpr = 1;
+  protected w = 0;
+  protected hgt = 0;
+  protected bg!: HTMLCanvasElement;
+  protected readonly notes = new Map<string, HTMLCanvasElement>();
+  protected readonly glows = new Map<string, HTMLCanvasElement>();
+  protected readonly words = new Map<Judge, HTMLCanvasElement>();
+  protected parts: Particle[] = [];
+  protected readonly paths = new WeakMap<ChartNote, { key: string; path: Path2D; len: number }>();
   /** Pieces of the glowing line behind each finger. */
-  private readonly trail: { x: number; y: number; fx: number; fy: number; age: number }[] = [];
-  private readonly fingers = new Map<number, [number, number]>();
+  protected readonly trail: { x: number; y: number; fx: number; fy: number; age: number }[] = [];
+  protected readonly fingers = new Map<number, [number, number]>();
   /** Fades after a thumb strays over the middle line. */
-  private crossed = 0;
-  private shake = 0;
-  private time = 0;
+  protected crossed = 0;
+  protected shake = 0;
+  protected time = 0;
   colors: [string, string] = [HUES.cyan, HUES.pink];
   fever = 0;
   calm = false;
+  /** An energy orb that arrives opens a ring there. */
+  protected ringed = true;
   /** Called when an energy orb reaches the dancer. */
   onOrb: (power: number) => void = () => {};
 
@@ -102,7 +105,7 @@ export class Playfield {
 
   // ---------------------------------------------------------------- prepared images
 
-  private makeSprites() {
+  protected makeSprites() {
     const { dpr } = this;
     const r = this.layout.noteR;
     this.notes.clear();
@@ -159,28 +162,7 @@ export class Playfield {
     ];
     const size = Math.round(this.layout.noteR * 0.82);
     for (const [j, stops, ink] of texts) {
-      const c = canvas(size * 6.4 * dpr, size * 2 * dpr);
-      const g = c.getContext('2d')!;
-      g.scale(dpr, dpr);
-      g.font = `italic 800 ${size}px Kanit, sans-serif`;
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      const x = size * 3.2;
-      const y = size;
-      const fill = g.createLinearGradient(0, y - size * 0.45, 0, y + size * 0.4);
-      stops.forEach((s, i) => fill.addColorStop(i / (stops.length - 1), s));
-      g.lineJoin = 'round';
-      if (j !== 'miss') {
-        g.shadowColor = stops[1];
-        g.shadowBlur = 12 * dpr;
-      }
-      g.lineWidth = size * 0.24;
-      g.strokeStyle = ink;
-      g.strokeText(JUDGE_TEXT[j], x, y);
-      g.shadowBlur = 0;
-      g.fillStyle = fill;
-      g.fillText(JUDGE_TEXT[j], x, y);
-      this.words.set(j, c);
+      this.word(j, stops, ink, size, j === 'miss' ? null : stops[1], 12);
     }
 
     // Panel background: deep navy with converging lanes, like the reference.
@@ -235,13 +217,40 @@ export class Playfield {
     void top;
   }
 
+  /** Paints a judgement, with a glow or a shadow around it. */
+  protected word(j: Judge, stops: string[], ink: string, size: number, glow: string | null, blur: number) {
+    const { dpr } = this;
+    const c = canvas(size * 6.4 * dpr, size * 2 * dpr);
+    const g = c.getContext('2d')!;
+    g.scale(dpr, dpr);
+    g.font = `italic 800 ${size}px Kanit, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const x = size * 3.2;
+    const y = size;
+    const fill = g.createLinearGradient(0, y - size * 0.45, 0, y + size * 0.4);
+    stops.forEach((s, i) => fill.addColorStop(i / (stops.length - 1), s));
+    g.lineJoin = 'round';
+    if (glow) {
+      g.shadowColor = glow;
+      g.shadowBlur = blur * dpr;
+    }
+    g.lineWidth = size * 0.24;
+    g.strokeStyle = ink;
+    g.strokeText(JUDGE_TEXT[j], x, y);
+    g.shadowBlur = 0;
+    g.fillStyle = fill;
+    g.fillText(JUDGE_TEXT[j], x, y);
+    this.words.set(j, c);
+  }
+
   /** Colour of the notes on the left (0) or right (1) of the screen, with two hands. */
-  private sideHue(side: number) {
+  protected sideHue(side: number) {
     return handAt(this.layout, side * this.layout.width) ? HUES.pink : HUES.cyan;
   }
 
   /** Soft round glow in any colour, cached. */
-  private glow(col: string) {
+  protected glow(col: string) {
     let c = this.glows.get(col);
     if (!c) {
       c = canvas(64, 64);
@@ -258,7 +267,7 @@ export class Playfield {
     return c;
   }
 
-  private blob(x: number, y: number, size: number, col: string, alpha: number) {
+  protected blob(x: number, y: number, size: number, col: string, alpha: number) {
     if (alpha <= 0) return;
     this.g.globalAlpha = Math.min(1, alpha);
     this.g.drawImage(this.glow(col), x - size, y - size, size * 2, size * 2);
@@ -266,12 +275,12 @@ export class Playfield {
 
   // ---------------------------------------------------------------- effects
 
-  private add(p: Partial<Particle> & Pick<Particle, 'k' | 'x' | 'y' | 'life' | 'hue'>) {
+  protected add(p: Partial<Particle> & Pick<Particle, 'k' | 'x' | 'y' | 'life' | 'hue'>) {
     if (this.parts.length > 320) this.parts.splice(0, 40);
     this.parts.push({ vx: 0, vy: 0, age: 0, size: 6, ...p });
   }
 
-  private hueOf(l: LiveNote): string {
+  protected hueOf(l: LiveNote): string {
     if (this.fever > 0.5) return RAINBOW[(l.index + Math.floor(this.time * 4)) % RAINBOW.length];
     return l.n.type === 'flick' ? HUES.gold : l.n.color ? HUES.pink : HUES.cyan;
   }
@@ -309,7 +318,7 @@ export class Playfield {
     if (o.part !== 'head') this.orb(x, y, o.target, hue, power);
   }
 
-  private orb(x: number, y: number, [tx, ty]: [number, number], hue: string, power: number) {
+  protected orb(x: number, y: number, [tx, ty]: [number, number], hue: string, power: number) {
     const side = x < this.w / 2 ? -1 : 1;
     this.add({ k: 'orb', x, y, tx, ty, cx: (x + tx) / 2 + side * 70, cy: (y + ty) / 2 + 20, life: 0.36, hue, size: 11 + 7 * power, power });
   }
@@ -347,7 +356,7 @@ export class Playfield {
 
   // ---------------------------------------------------------------- drawing
 
-  private pathOf(n: ChartNote) {
+  protected pathOf(n: ChartNote) {
     const l = this.layout;
     const key = `${l.w}:${l.h}:${l.oy}:${l.mirror}`;
     let c = this.paths.get(n);
@@ -397,7 +406,7 @@ export class Playfield {
     g.globalCompositeOperation = 'source-over';
   }
 
-  private panel(beat: number) {
+  protected panel(beat: number) {
     const { g, layout: L } = this;
     const ph = 1 - (beat - Math.floor(beat));
     const pulse = this.calm ? 0.35 : ph * ph;
@@ -426,7 +435,7 @@ export class Playfield {
   }
 
   /** The line neither thumb should cross. */
-  private middle(dt: number) {
+  protected middle(dt: number) {
     const { g, layout: L } = this;
     const x = L.width / 2;
     g.fillStyle = '#c9d2ff';
@@ -443,7 +452,7 @@ export class Playfield {
   }
 
   /** Joins the two circles of a pair, so it reads as one move for both hands. */
-  private drawLink(a: LiveNote, b: LiveNote, t: number, approach: number) {
+  protected drawLink(a: LiveNote, b: LiveNote, t: number, approach: number) {
     const { g } = this;
     const [ax, ay] = toPx(this.layout, a.n.x, a.n.y);
     const [bx, by] = toPx(this.layout, b.n.x, b.n.y);
@@ -457,7 +466,7 @@ export class Playfield {
     g.stroke();
   }
 
-  private drawNotes(game: GameLogic, t: number, beat: number, approach: number) {
+  protected drawNotes(game: GameLogic, t: number, beat: number, approach: number) {
     const { g } = this;
     const { notes } = game;
     const live: LiveNote[] = [];
@@ -495,7 +504,7 @@ export class Playfield {
     g.globalAlpha = 1;
   }
 
-  private drawRibbon(l: LiveNote, t: number, approach: number) {
+  protected drawRibbon(l: LiveNote, t: number, approach: number) {
     const { g } = this;
     const { path, len } = this.pathOf(l.n);
     const since = t - (l.n.t - approach);
@@ -551,7 +560,7 @@ export class Playfield {
     g.setLineDash([]);
   }
 
-  private drawBall(game: GameLogic, l: LiveNote, t: number) {
+  protected drawBall(game: GameLogic, l: LiveNote, t: number) {
     const { g } = this;
     const [x, y] = game.ball(l, t);
     const R = this.layout.noteR;
@@ -575,7 +584,7 @@ export class Playfield {
     g.stroke();
   }
 
-  private drawHead(l: LiveNote, t: number, beat: number, approach: number) {
+  protected drawHead(l: LiveNote, t: number, beat: number, approach: number) {
     const { g } = this;
     const { n } = l;
     let [x, y] = toPx(this.layout, n.x, n.y);
@@ -629,7 +638,7 @@ export class Playfield {
     }
   }
 
-  private arrow(x: number, y: number, R: number, alpha: number, dir: number, beat: number) {
+  protected arrow(x: number, y: number, R: number, alpha: number, dir: number, beat: number) {
     const { g } = this;
     const a = this.layout.mirror ? Math.PI - dir : dir;
     g.save();
@@ -659,7 +668,7 @@ export class Playfield {
     g.restore();
   }
 
-  private drawTrail(dt: number) {
+  protected drawTrail(dt: number) {
     const { g, trail } = this;
     for (const p of trail) p.age += dt;
     while (trail.length && trail[0].age > 0.2) trail.shift();
@@ -678,7 +687,7 @@ export class Playfield {
     g.globalCompositeOperation = 'source-over';
   }
 
-  private drawParts(dt: number) {
+  protected drawParts(dt: number) {
     const { g } = this;
     const keep: Particle[] = [];
     for (const p of this.parts) {
@@ -691,12 +700,12 @@ export class Playfield {
             const a = Math.random() * TAU;
             keep.push({ k: 'spark', x: p.tx!, y: p.ty!, vx: Math.cos(a) * 160, vy: Math.sin(a) * 160, age: 0, life: 0.25, size: 2, hue: p.hue });
           }
-          keep.push({ k: 'ring', x: p.tx!, y: p.ty!, vx: 0, vy: 0, age: 0, life: 0.3, size: 16, hue: p.hue, power: 0.5 });
+          if (this.ringed) keep.push({ k: 'ring', x: p.tx!, y: p.ty!, vx: 0, vy: 0, age: 0, life: 0.3, size: 16, hue: p.hue, power: 0.5 });
         }
         continue;
       }
       keep.push(p);
-      g.globalCompositeOperation = p.k === 'text' || p.k === 'dust' ? 'source-over' : 'lighter';
+      g.globalCompositeOperation = p.k === 'text' || p.k === 'dust' || p.k === 'cross' ? 'source-over' : 'lighter';
       switch (p.k) {
         case 'spark': {
           const drag = Math.exp(-dt * 3.4);
@@ -721,6 +730,22 @@ export class Playfield {
           g.fillStyle = p.hue;
           g.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
           break;
+        case 'cross': {
+          const r = p.size * (0.62 + 0.25 * Math.max(0, 1 - u * 6));
+          g.globalAlpha = Math.min(1, (1 - u) * 2);
+          g.lineCap = 'round';
+          for (const [col, w] of [['#05061a', 0.52], [p.hue, 0.3]] as const) {
+            g.strokeStyle = col;
+            g.lineWidth = p.size * w;
+            g.beginPath();
+            for (const s of [-1, 1]) {
+              g.moveTo(p.x - r, p.y - r * s);
+              g.lineTo(p.x + r, p.y + r * s);
+            }
+            g.stroke();
+          }
+          break;
+        }
         case 'ring':
           g.globalAlpha = (1 - u) * (p.power ?? 1);
           g.strokeStyle = p.hue;

@@ -1,5 +1,5 @@
 import { DIFFICULTIES, type Difficulty, type Hands } from '../charts/types.ts';
-import { bestKey, save } from '../core/store.ts';
+import { bestKey, type Mode, save } from '../core/store.ts';
 import { choices, HAIR_COLOURS, HAIRSTYLES, hidden, type Outfit, type Slot, worn } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
 import { SONGS, type SongDef } from '../songs/index.ts';
@@ -20,10 +20,10 @@ export const splashScreen = () => `
     <button class="splash" data-act="enter"><span>Tap to start</span></button>
   </section>`;
 
-export const titleScreen = (hands: Hands) => `
+export const titleScreen = (hands: Hands, fighting: boolean) => `
   <section class="screen title">
     <h1 class="logo" aria-label="GlideBeat"><span>GLIDE</span><span>BEAT</span></h1>
-    <p class="tag">${hands === 2 ? 'Two thumbs' : 'One thumb'}. Every beat is a move.</p>
+    <p class="tag">${hands === 2 ? 'Two thumbs' : 'One thumb'}. Every beat is a ${fighting ? 'blow' : 'move'}.</p>
     <div class="stack">
       <button class="btn main" data-act="play-menu">Play</button>
       <button class="btn" data-act="style">${ICON.style} Style your dancer</button>
@@ -65,19 +65,19 @@ export const styleScreen = () => `
     <div class="sheet" id="style-sheet"></div>
   </section>`;
 
-export const firstTimeScreen = () => `
+export const firstTimeScreen = (fighting: boolean) => `
   <section class="screen center dim">
     <div class="card">
       <h2>First time here?</h2>
-      <p>A 40-second warm-up shows you taps, slides and flicks.</p>
+      <p>A 40-second warm-up shows you ${fighting ? 'how to punch, chain blows and kick' : 'taps, slides and flicks'}.</p>
       <button class="btn main" data-act="tutorial">Start warm-up</button>
       <button class="btn ghost" data-act="skip-tutorial">Skip to songs</button>
     </div>
   </section>`;
 
-export function selectScreen(index: number, diff: Difficulty, hands: Hands) {
+export function selectScreen(index: number, diff: Difficulty, hands: Hands, mode: Mode) {
   const rows = SONGS.map((s, i) => {
-    const best = save.best[bestKey(s.id, diff, hands)];
+    const best = save.best[bestKey(s.id, diff, hands, mode)];
     return `<button class="song ${i === index ? 'on' : ''}" data-act="song" data-i="${i}" aria-pressed="${i === index}" style="--a:${s.colors[0]};--b:${s.colors[1]}">
       ${cover(s.id, s.colors)}
       <span class="song-text"><b>${s.title}</b><small>${s.style} · ${Math.round(s.bpm)} BPM</small></span>
@@ -85,15 +85,19 @@ export function selectScreen(index: number, diff: Difficulty, hands: Hands) {
     </button>`;
   }).join('');
   const tabs = DIFFICULTIES.map((d) => `<button class="${d === diff ? 'on' : ''} d-${d}" data-act="diff" data-d="${d}" aria-pressed="${d === diff}">${NAMES[d]}<i>${SONGS[index].levels[d]}</i></button>`).join('');
+  const kinds = (['dance', 'street', 'boss'] as const).map((m) => `<button class="${m === mode ? 'on' : ''}" data-act="mode" data-m="${m}" aria-pressed="${m === mode}">${{ dance: 'Dance', street: 'Street', boss: 'Boss' }[m]}</button>`).join('');
   const modes = ([1, 2] as const).map((h) => `<button class="${h === hands ? 'on' : ''}" data-act="hands" data-h="${h}" aria-pressed="${h === hands}">${h === 1 ? '1 hand' : '2 hands'}</button>`).join('');
   return `
   <section class="screen select">
     <header><button class="icon-btn" data-act="home" aria-label="Back">${ICON.back}</button><h2>Pick a track</h2><button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.settings}</button></header>
     <div class="sheet">
       <div class="songs">${rows}</div>
-      <div class="tabs hands" role="group" aria-label="Hands">${modes}</div>
+      <div class="modes">
+        <div class="tabs hands kinds" role="group" aria-label="Dance or fight">${kinds}</div>
+        <div class="tabs hands" role="group" aria-label="Hands">${modes}</div>
+      </div>
       <div class="tabs" role="group" aria-label="Difficulty">${tabs}</div>
-      <button class="btn main" data-act="start">${ICON.play} Dance</button>
+      <button class="btn main" data-act="start">${ICON.play} ${mode === 'dance' ? 'Dance' : 'Fight'}</button>
     </div>
   </section>`;
 }
@@ -113,14 +117,15 @@ export const pauseScreen = (tutorial: boolean) => `
     </div>
   </section>`;
 
-export const failScreen = (percent: number) => `
+/** `boss` is the health the boss has left, from 0 to 1; undefined without one. */
+export const failScreen = (mode: Mode, percent: number, kos: number, boss?: number) => `
   <section class="screen center dim">
     <div class="card">
-      <h2 class="bad">Out of energy</h2>
-      <p>You made it through ${percent}% of the song.</p>
+      <h2 class="bad">${mode === 'dance' ? 'Out of energy' : 'Knocked out'}</h2>
+      <p>${mode === 'dance' ? `You made it through ${percent}% of the song.` : boss === undefined ? `You beat ${kos} ${kos === 1 ? 'enemy' : 'enemies'} and lasted ${percent}% of the song.` : `The boss had ${percentLeft(boss)} of his health left, ${percent}% into the song.`}</p>
       <button class="btn main" data-act="retry">${ICON.retry} Try again</button>
       <button class="btn ghost" data-act="quit">Choose another song</button>
-      <small>Easy never fails, and Settings has a no-fail option.</small>
+      <small>${mode === 'dance' ? 'Easy never fails' : "You can't be knocked out on Easy"}, and Settings has a no-fail option.</small>
     </div>
   </section>`;
 
@@ -134,20 +139,28 @@ export const readyScreen = () => `
     </div>
   </section>`;
 
-const CHEER: Record<string, string> = { SS: 'ULTIMATE', S: 'SENSATIONAL', A: 'GREAT SHOW', B: 'NICE MOVES', C: 'KEEP DANCING', D: 'WARMING UP' };
+const percentLeft = (hp: number) => `${Math.max(hp > 0 ? 1 : 0, Math.round(hp * 100))}%`;
 
-export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, b: ScoreBoard, isBest: boolean) {
-  const lines: [string, string, string] = b.fullCombo ? [CHEER[b.rank], 'FULL COMBO', `${b.rank} RANK`] : ['STAGE CLEAR', CHEER[b.rank], `${b.rank} RANK`];
+const CHEER: Record<string, string> = { SS: 'ULTIMATE', S: 'SENSATIONAL', A: 'GREAT SHOW', B: 'NICE MOVES', C: 'KEEP DANCING', D: 'WARMING UP' };
+const FIGHT_CHEER: typeof CHEER = { SS: 'UNTOUCHABLE', S: 'UNSTOPPABLE', A: 'GREAT FIGHT', B: 'STRONG FORM', C: 'STILL STANDING', D: 'BATTERED' };
+
+/** `boss` is the health the boss has left, from 0 to 1; undefined without one. */
+export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, mode: Mode, b: ScoreBoard, isBest: boolean, boss?: number) {
+  const lost = !!boss;
+  const cheer = (mode === 'dance' ? CHEER : FIGHT_CHEER)[b.rank];
+  const fight = mode === 'dance' ? '' : `<span>${lost ? `Boss ${percentLeft(boss)} HP left` : boss === 0 ? 'Boss knocked out' : `${b.kos} enemies beaten`}</span><span>${boss === undefined ? '' : 'You '}${Math.round(b.hp * 100)}% HP left</span>`;
+  const lines: [string, string, string] = lost ? ['HE IS STILL STANDING', 'BOSS WINS', `${b.rank} RANK`] : b.fullCombo ? [cheer, 'FULL COMBO', `${b.rank} RANK`] : [boss === undefined ? 'STAGE CLEAR' : 'BOSS BEATEN', cheer, `${b.rank} RANK`];
   const cell = (k: string, v: number, c: string) => `<div class="${c}"><b>${v}</b><small>${k}</small></div>`;
   return `
   <section class="screen results">
     <div class="sheet clear">
       ${badge(lines, b.stars)}
-      <p class="song-line">${s.title} · ${NAMES[d]}${hands === 2 ? ' · 2 hands' : ''}</p>
+      <p class="song-line">${s.title} · ${NAMES[d]}${hands === 2 ? ' · 2 hands' : ''}${{ dance: '', street: ' · Street', boss: ' · Boss' }[mode]}</p>
       <div class="big-score"><b id="final-score">0</b>${isBest ? '<em>New best</em>' : ''}</div>
-      <div class="facts"><span>${(b.accuracy * 100).toFixed(1)}% accuracy</span><span>${b.maxCombo}x max combo</span></div>
+      <div class="facts"><span>${(b.accuracy * 100).toFixed(1)}% accuracy</span><span>${b.maxCombo}x max combo</span>${fight}</div>
+      ${lost ? '<p class="song-line">60% accuracy beats him.</p>' : ''}
       <div class="cells">${cell('Perfect', b.counts.perfect, 'c-p')}${cell('Great', b.counts.great, 'c-g')}${cell('Good', b.counts.good, 'c-o')}${cell('Miss', b.counts.miss, 'c-m')}</div>
-      <div class="row"><button class="btn" data-act="retry">${ICON.retry} Again</button><button class="btn main" data-act="to-select">Next song</button></div>
+      <div class="row"><button class="btn ${lost ? 'main' : ''}" data-act="retry">${ICON.retry} Again</button><button class="btn ${lost ? '' : 'main'}" data-act="to-select">Next song</button></div>
     </div>
   </section>`;
 }

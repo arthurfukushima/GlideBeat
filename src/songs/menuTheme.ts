@@ -1,12 +1,14 @@
 import { MAJOR, Score } from '../music/score.ts';
 import type { ComposedSong } from './types.ts';
 
-/** One menu dance move: the beat it starts on, its name, and for looping moves how many beats it lasts. */
-export type DanceStep = [beat: number, move: string, hold?: number];
+/** One move on the menu: the beat it starts on, its name, and for looping moves how many beats it lasts. */
+export type MenuStep = [beat: number, move: string, hold?: number];
 
 export interface MenuTheme extends ComposedSong {
   loop: true;
-  dance: DanceStep[];
+  dance: MenuStep[];
+  /** What she does instead while a fight is chosen. */
+  boxing: MenuStep[];
 }
 
 const GROOVE = [1, 6, 4, 5];
@@ -14,7 +16,7 @@ const LIFT = [4, 5, 3, 6];
 const BREATHE = [4, 1, 2, 5];
 const BPM = 112;
 
-/** Looping theme behind the main menu, with its own hand-written choreography. */
+/** Looping theme behind the main menu, with its own hand-written choreography and shadow-boxing routine. */
 export const menuTheme: MenuTheme = {
   id: 'menu',
   title: 'Menu Theme',
@@ -109,5 +111,17 @@ export const menuTheme: MenuTheme = {
     [40, 'lungeL'], [41.5, 'lungeR'], [43, 'clapUp'], [44, 'spinL'], [46, 'runningMan', 2],
     // Breathe.
     [48, 'bodyWave', 4], [52, 'hipCircle', 4], [56, 'shoulderR'], [57.5, 'shoulderL'], [59, 'heart'], [60, 'vogue', 2], [62, 'squat'], [63, 'clapUp'],
+  ],
+  boxing: [
+    // Groove: single punches with room to breathe.
+    [0, 'crossL'], [4, 'jabR'], [6, 'jabL'], [9, 'jabR'], [10, 'crossR'], [13, 'hookL'], [14, 'roundhouseL'],
+    // Melody: one-twos.
+    [16, 'jabL'], [17.5, 'crossL'], [19, 'hookL'], [20, 'jabR'], [21.5, 'crossR'], [22, 'uppercutR'],
+    [24, 'elbowStrikeL'], [25.5, 'kneeL'], [27, 'frontKickR'], [28, 'flurryR', 2], [30, 'spinKickR'],
+    // Lift: kicks and jumps.
+    [32, 'risingBlowL'], [34, 'roundhouseR'], [36, 'jabR'], [37.5, 'crossR'], [38, 'spinKickL'],
+    [40, 'frontKickL'], [41.5, 'crossL'], [43, 'uppercutL'], [44, 'splitKick'], [46, 'comboL', 2],
+    // Breathe: slow kicks, then a flurry back to the top.
+    [48, 'sweepR'], [50, 'roundhouseR'], [52, 'sweepL'], [54, 'roundhouseL'], [56, 'jabR'], [57.5, 'crossR'], [59, 'kneeR'], [60, 'flurryL', 2], [62, 'hammerL'], [63, 'uppercutL'],
   ],
 };

@@ -56,7 +56,9 @@ if (!share) {
 const server = await createServer({ root: ROOT, logLevel: 'error', appType: 'custom', server: { middlewareMode: true, hmr: false, watch: null, ws: false } });
 const { dressed, Layers, Watch } = (await server.ssrLoadModule('/scripts/dancer/live.ts')) as typeof import('./live.ts');
 const { POSES } = (await server.ssrLoadModule('/src/dancer/poses.ts')) as typeof import('../../src/dancer/poses.ts'), { MOVES } = (await server.ssrLoadModule('/src/dancer/moves.ts')) as typeof import('../../src/dancer/moves.ts');
-const pick = (names: string[]) => names.filter((n) => !only || only.split(',').includes(n)), mm = (v: number) => `${(v * 1000).toFixed(0)} mm`;
+/** She never fights in a dress, so blows and their poses, and whatever is in mid-air ("~"), only count without one. */
+const blows = Object.keys(MOVES).filter((m) => MOVES[m].blow || MOVES[m].flip), fights = new Set([...blows, ...blows.flatMap((m) => MOVES[m].poses)]);
+const pick = (names: string[]) => names.filter((n) => (only ? only.split(',').includes(n) : !skirt || !(fights.has(n) || n.endsWith('~')))), mm = (v: number) => `${(v * 1000).toFixed(0)} mm`;
 const WAIST = 0.932, SPB = 0.5;
 
 /** What was found in one frame. */

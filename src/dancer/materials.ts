@@ -15,7 +15,14 @@ export const look = {
   /** Contour width in metres. */
   uWidth: { value: 0.0036 },
   uInk: { value: new THREE.Color('#4d2b20') },
+  /** 1 while a target lies over her in a street fight. */
+  uShaded: { value: 0 },
 };
+
+/** She steps back into the shade, so that a target that lies over her stands out. */
+const SHADED = /* glsl */ `
+  uniform float uShaded;
+  vec3 shaded(vec3 c) { return mix(c, mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))) * vec3(0.8, 0.85, 1.2), c, 0.6) * 0.3, uShaded); }`;
 
 type Tone = { value: THREE.Color };
 /** The colours of a piece players can dye. */
@@ -140,6 +147,7 @@ const VERT = /* glsl */ `
   }`;
 
 const FRAG = /* glsl */ `
+  ${SHADED}
   uniform vec3 uRimA, uRimB, uKey;
   uniform float uTime, uFlash, uReflect, uRainbow, uStage, uFlat;
   #ifdef PARTS
@@ -265,7 +273,7 @@ const FRAG = /* glsl */ `
       float turned = abs(dot(normalize(cross(dFdx(vP), dFdy(vP))), V));
       gl_FragDepth = 0.5 + 0.5 * vDepth.x / vDepth.y - max(abs(dFdx(gl_FragCoord.z)), abs(dFdy(gl_FragCoord.z))) * min(1.0, turned / 0.25) - 2e-7;
     #endif
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(shaded(col), 1.0);
     #include <colorspace_fragment>
   }`;
 
@@ -374,6 +382,7 @@ const contour = (defines: Record<string, unknown>, uniforms: Values) => new THRE
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
   fragmentShader: /* glsl */ `
+    ${SHADED}
     uniform vec3 uKey;
     #ifdef PARTS
       flat varying int vPart;
@@ -394,7 +403,7 @@ const contour = (defines: Record<string, unknown>, uniforms: Values) => new THRE
       float away = max(vAway, flatness * vSwung);
       // Where its inner side begins, close to her lap.
       if (vLined > 0.01 && flatness > 0.5) away = 1.0;
-      gl_FragColor = vec4(mix(uInk, uInside * uKey, smoothstep(uFrom - 0.03, uFrom + 0.03, away)), 1.0);
+      gl_FragColor = vec4(shaded(mix(uInk, uInside * uKey, smoothstep(uFrom - 0.03, uFrom + 0.03, away))), 1.0);
       #include <colorspace_fragment>
     }`,
 });
@@ -418,6 +427,7 @@ export function faceMaterial(map: THREE.Texture) {
         gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
       }`,
     fragmentShader: /* glsl */ `
+      ${SHADED}
       uniform sampler2D uMap;
       uniform vec3 uKey;
       varying vec2 vUv;
@@ -426,7 +436,7 @@ export function faceMaterial(map: THREE.Texture) {
         if (t.a < 0.004) discard;
         vec3 c = t.rgb / t.a;
         c = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
-        gl_FragColor = vec4(c * uKey, t.a);
+        gl_FragColor = vec4(shaded(c * uKey), t.a);
         #include <colorspace_fragment>
       }`,
   });
