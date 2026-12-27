@@ -13,6 +13,7 @@ export interface Analysis {
   start: number;
   /** File in music/<id>/ that holds the full mix. */
   mix: string;
+  triplet?: boolean;
   cues: Cue[];
 }
 
@@ -30,5 +31,6 @@ export function songCues(song: SongDef): Cue[] {
   if (Math.abs(a.bpm - song.bpm) > 1e-6 || a.bars !== song.bars) {
     throw new Error(`${song.id}: the song file says ${song.bpm} BPM and ${song.bars} bars, but the import measured ${a.bpm} and ${a.bars}`);
   }
+  if (!!a.triplet !== !!song.triplet) throw new Error(`${song.id}: set triplet to ${!!a.triplet} in the song file, as the import measured`);
   return a.cues;
 }

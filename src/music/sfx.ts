@@ -3,7 +3,8 @@
 import { drum, fm, SR, type Stereo, synth } from './dsp.ts';
 
 export type Sfx =
-  | 'tap' | 'punch' | 'light' | 'heavy' | 'block' | 'dodge' | 'hurt' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick'
+  | 'tap' | 'flick' | 'slide' | 'end' | 'miss'
+  | 'punch' | 'light' | 'heavy' | 'block' | 'dodge' | 'hurt' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick'
   // Powers of a boss battle.
   | 'zap' | 'burst' | 'shield' | 'beam' | 'launch' | 'dive' | 'crash' | 'shatter' | 'rise' | 'gone';
 
@@ -55,6 +56,10 @@ export const SECONDS: Partial<Record<Sfx, number>> = { cheer: 2.2, fever: 1.4, b
 
 export const SFX: Record<Sfx, (b: Stereo) => void> = {
   tap: (b) => { drum(b, 'clap', 0, 0.55); drum(b, 'rim', 0, 0.8); },
+  flick: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'open', 0, 1); fm(b, 0, 0.05, 88, 0.5, 0, { ratio: 2, index: 1.2, decay: 0.09, gain: 0.3 }); },
+  slide: (b) => fm(b, 0, 0.02, 91, 0.6, 0, { ratio: 2, index: 0.5, decay: 0.05, gain: 0.2 }),
+  end: (b) => { drum(b, 'rim', 0, 0.7); fm(b, 0, 0.05, 84, 0.6, 0, { ratio: 3.5, index: 0.8, decay: 0.12, gain: 0.25 }); },
+  miss: (b) => synth(b, 0, 0.09, 42, 0.8, 0, { wave: 'square', a: 0.002, d: 0.08, s: 0.2, r: 0.08, cutoff: 420, gain: 0.35 }),
   // Blows keep the sharp click of a tap, so the rhythm stays easy to hear, with some weight under it.
   punch: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'rim', 0, 0.75); drum(b, 'kick', 0, 0.4); },
   light: (b) => { drum(b, 'rim', 0, 0.55); drum(b, 'clap', 0, 0.25); },

@@ -1,9 +1,10 @@
 # GlideBeat
 
-A rhythm fighting game for the browser, played with one thumb or two. Every note is a blow, a block or a dodge. There are two ways to play each song:
+A rhythm game for the browser, played with one thumb or two. Every note you hit is a move. There are three ways to play each song:
 
+- **Dance:** the dancer performs at the top of the screen, you play below, and every note is a dance move.
+- **Street:** every note is a blow. Shadow fighters keep coming, and she leaps at them down a neon street until the song ends.
 - **Boss:** one opponent for the whole song, a giant shadow. The two trade blows until the last note, and you have to beat him.
-- **Street:** shadow fighters keep coming until the song ends. Touch one on its beat and she leaps across the street at it, while the fight moves down a neon street.
 
 **[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
 
@@ -22,13 +23,40 @@ npm run dev
 
 ## How to play
 
-Pick **Street** or **Boss** above the difficulty. Best scores are kept apart.
+Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the same notes. Best scores are kept apart.
+
+### Dance
+
+| Note | What to do |
+|---|---|
+| Blue or pink circle | Tap it when the ring closes |
+| Ribbon | Press the circle, then keep your thumb on the ball |
+| Gold arrow | Press, then swipe the way it points |
 
 - Timing: Perfect within 55 ms, Great within 100 ms, Good within 150 ms.
+- Swiping a gold note the wrong way, or not at all, still counts as Good.
+- Accurate hits fill the Fever bar. Fever lasts 10 seconds and doubles the score.
+- Running out of energy ends the song on Normal and Hard. Easy never fails.
+- On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
+
+### Fights
+
 - **A miss is a hit you take.** It costs 11% HP on Normal and 12% on Hard. Perfect wins back 3% and Great 1.8%.
 - With no HP left you are knocked out and the song ends. That can't happen on Easy, and Settings has a no-fail option.
-- Accurate hits fill the Fever bar. Fever lasts 10 seconds, doubles the score and makes her blows flying ones.
-- On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
+- Fever also makes her blows flying ones.
+- A dress is not made for kicks. For a fight she changes into the clothes she wore before it, and gets the dress back afterwards.
+
+### Street
+
+| Enemy | What to do | In the fight |
+|---|---|---|
+| Blue or pink | Tap it when its ring closes | One blow sends it flying |
+| With a ribbon | Press it, then drag it along the ribbon | A flurry of blows, then a finisher |
+| Gold, with an arrow | Press, then swipe the way it points | A heavy kick throws it that way |
+
+- You touch the lower 60% of the screen. The number on an enemy is its turn.
+- She never walks up to an enemy by herself: the touch launches her. Near ones get punches, far ones flying kicks, slides and dives. With time to spare she adds a somersault.
+- Swiping a gold enemy the wrong way, or not at all, still counts as Good.
 
 ### Boss
 
@@ -46,24 +74,12 @@ The fight is in the upper half of the screen and the targets are below it. The c
 - The battle follows the song. It starts on the street, rises above the clouds at the first drop, crashes back down when the song calms, and for the finale the sky itself breaks.
 - With two hands, colours mean attack and defence as well, not left and right. Linked targets are double blows and double blocks.
 
-### Street
-
-| Enemy | What to do | In the fight |
-|---|---|---|
-| Blue or pink | Tap it when its ring closes | One blow sends it flying |
-| With a ribbon | Press it, then drag it along the ribbon | A flurry of blows, then a finisher |
-| Gold, with an arrow | Press, then swipe the way it points | A heavy kick throws it that way |
-
-- You touch the lower 60% of the screen. The number on an enemy is its turn.
-- She never walks up to an enemy by herself: the touch launches her. Near ones get punches, far ones flying kicks, slides and dives. With time to spare she adds a somersault.
-- Swiping a gold enemy the wrong way, or not at all, still counts as Good.
-
 ### Two hands
 
-Pick **2 hands** above the difficulty. The screen splits down the middle: the left thumb plays the left half, the right thumb the right half. In a street fight, blue enemies are on the left and pink ones on the right.
+Pick **2 hands** above the difficulty. The screen splits down the middle: the left thumb plays the left half, the right thumb the right half. In a dance and on the street, blue notes are on the left and pink ones on the right.
 
 - A thumb only counts in the half where it touched down. If it strays over the line it lets go of its ribbon until it comes back.
-- Linked enemies are a pair: tap both at once to strike them with one blow.
+- Linked notes are a pair: tap both at once.
 - Easy mostly alternates between hands. Normal adds pairs, and taps for one hand while the other holds a ribbon. Hard adds ribbons for both hands.
 - Best scores are kept apart from one-thumb scores.
 - On a computer, Z plays the left half and X the right. They aim by themselves; hold the key to follow a ribbon.
@@ -83,14 +99,18 @@ Pick **2 hands** above the difficulty. The screen splits down the middle: the le
 | Gold Shoes | Funk / disco, sung | 114 |
 | Last Bell | Pop-punk, sung | 160 |
 | Corner Store Moon | Hip-hop / R&B, rap and sung | 92 |
+| Checkerboard Sunday | Ska-punk, sung | 148 |
+| Raise the Roof Off | Gospel / soul, sung | 124 |
+| Lanterns on the Harbor | Sea shanty, sung | 132 |
+| Copy My Move | Dance-pop / hip-hop, sung | 128 |
 
-Gold Shoes, Last Bell and Corner Store Moon were AI-generated with Google Flow Music. All other songs are synthesised by the code in `src/music`.
+The songs marked "sung" were AI-generated with Google Flow Music. All other songs are synthesised by the code in `src/music`.
 
 ### Add a recorded song
 
-Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo.
+Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo. Shuffles and shanties, whose beats split into three, work too.
 
-The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `routine` list in that file sets which blow the fighter throws on which beat. Run `npm run songs -- menu` to render it again after a change.
+The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `dance` list in that file sets which move the dancer does on which beat, and `boxing` what she does while Street or Boss is picked. Run `npm run songs -- menu` to render it again after a change.
 
 ### Change or add a song
 
@@ -99,6 +119,34 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 3. Run `npm run songs` (needs `ffmpeg`). It writes the audio and the beat maps for one hand (`chart.json`) and two (`duo.json`) to `public/songs/<id>/`.
 
 `npm run charts` rebuilds only the beat maps, which is quick when tuning difficulty. The limits that keep maps playable with one thumb are in `RULES` in `src/charts/types.ts`. For two hands, tune `STYLES` in `src/charts/duo.ts` and `DUO_RULES` in `src/charts/types.ts`.
+
+## Change the dancer
+
+**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, a sports top, a sundress, pants, shorts with suspenders, sneakers, sandals, boots and fingerless gloves, each in ten colours; every piece of clothing can come off. A dress takes the place of the top, and pants can go under it. The T-shirt hangs loose over pants and is tucked into the shorts. The choice is saved on the device.
+
+**In the code:** she is a 3D model, built by a script that follows the drawings in `art/dancer`.
+
+| To change | Edit |
+|---|---|
+| Colours, and which clothes and hairstyles exist | `src/dancer/wardrobe.ts` |
+| How each hairstyle swings | `src/dancer/hair.ts` |
+| How each skirt swings | `src/dancer/skirt.ts` |
+| Eyes, mouth, expressions (painted while the game runs) | `src/dancer/face.ts` |
+| Shading, outline, stage light on her | `src/dancer/materials.ts` |
+| Poses. Write the left version; the right one is mirrored for you. What is different in a skirt is at the end | `src/dancer/poses.ts` |
+| Moves (pose sequences, jumps, spins) | `src/dancer/moves.ts` |
+| Which notes trigger which moves | `src/charts/moveNames.ts`, then `npm run charts` |
+| Her shape, clothes, hair | `art/dancer`, then rebuild |
+
+None of these need [Blender](https://www.blender.org) except the last one, which needs version 5.3:
+
+```
+blender -b --factory-startup -P art/dancer/build.py     # under a minute, longer the first time
+```
+
+**[docs/dancer.md](docs/dancer.md) is the guide for new clothes, hairstyles and colours.** It has a recipe for each, how to measure a new drawing, the physics settings, tools for checking, and fixes for everything that went wrong so far.
+
+While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=point,kick` enlarges some of them, `&yaw=90` turns the camera, `?dance` shows all hairstyles dancing, `?colours` every hair colour, and `?turnaround` the views of the drawings.
 
 ## Change the street fight
 
@@ -112,7 +160,7 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 - The camera: `src/fight/shoulder.ts` (`HIGH` and `BACK` in metres, `FOV` in degrees). The stage and the rules share it, so an enemy is always exactly where it is touched. The touched part of the screen is set in `src/game/layout.ts`.
 - Where she waits, and on which side of the next target: `PLACES` and `home` in `src/fight/floor.ts`. How fast the camera catches up with her after a blow: `fallBack` in `src/fight/brawl.ts`. She darkens while a target lies over her (`uShaded` in `src/dancer/materials.ts`).
 - How enemies look: `src/fight/shadows.ts`. They stay dark until their turn is near (`heat` in `src/fight/brawl.ts`).
-- How targets look: `src/game/playfield.ts`. During play the street turns down its light and colour (`quiet` in `src/stage/shaders.ts`), so that only targets are bright.
+- How targets look: `src/fight/targets.ts`, which changes what a dance draws (`src/game/playfield.ts`). During play the street turns down its light and colour (`quiet` in `src/stage/shaders.ts`), so that only targets are bright.
 
 ## Change the boss battle
 
@@ -129,26 +177,16 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 - How he looks: `src/fight/boss.ts`.
 - Open `/dev-duets.html` while the dev server runs to see every pair of moves frame by frame, with the measured distance between the two at contact. `?only=her.jab,his,dodge.up` picks some of them, `&judge=good` shows a sloppy tap and `&judge=miss` a miss.
 
-## Change the fighter
-
-**Style your fighter** on the title screen changes hair, face, clothes, shoes and accessories. The choice is saved on the device.
-
-- Items and colours: `src/dancer/wardrobe.ts`. Add a line to a list and it appears on the style screen. Clothes, hairstyles and colours are pure data; new headwear and glasses also need a shape in `wear()` in `src/dancer/dancer.ts`.
-- Every item is unlocked. To lock some, change `isUnlocked` in the same file: locked items can't be picked, and a saved look that uses one goes back to the default.
-- Poses: `src/dancer/poses.ts`. Write the left version; the right one is mirrored for you.
-- Moves (pose sequences, jumps, spins): `src/dancer/moves.ts`.
-- Open `/dev-poses.html` while the dev server runs to see every pose at once. `?only=jab,roundhouse` enlarges some of them, `?style=hair:bob,top:hoodie` dresses the fighter, and `?each=hair` shows every item of one kind.
-
 ## Tests
 
 ```
-npm test                         # rules, every map, the fight, audio alignment, song importer (under a minute)
-npm run build && npm run e2e     # plays every map in Microsoft Edge (about 5 minutes)
+npm test                         # rules, every map, the fights, audio alignment, song importer (about a minute)
+npm run build && npm run e2e     # dances every map and fights some in Microsoft Edge (about 6 minutes)
 ```
 
 Set `BROWSER_CHANNEL=chrome` to use Chrome instead.
 
-To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`. Add `&mode=boss` or `&mode=street`, `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
+To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`. Add `&mode=street` or `&mode=boss` for a fight, `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
 
 ## Code map
 
@@ -157,9 +195,10 @@ To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`
 | `src/core` | Audio playback, song clock, saved data |
 | `src/music`, `src/songs` | Synth, mixer, compositions |
 | `src/charts` | Beat-map generators and validators, for one thumb and two |
-| `scripts` | Song renderer, recorded-song importer, browser tests |
+| `scripts` | Song renderer, recorded-song importer, browser tests, tools for checking the dancer |
+| `art/dancer` | Drawings of the dancer and the script that builds her model |
 | `music` | Source files of recorded songs, not part of the built game |
 | `src/game` | Rules, scoring, playfield drawing, play session |
-| `src/fight` | Enemies and the boss: where they stand, what they do, how they look |
-| `src/dancer`, `src/stage` | The player's fighter, set, lights, camera |
+| `src/fight` | Enemies and the boss: where they stand, what they do, how they and the targets look |
+| `src/dancer`, `src/stage` | The dancer, set, street, lights, camera |
 | `src/ui` | Menus and overlay |

@@ -2,7 +2,8 @@
 // or heel of whoever strikes to the exact spot where it meets the other one.
 
 import * as THREE from 'three';
-import { type Dancer, J, type Lead } from '../dancer/dancer.ts';
+import type { Dancer } from '../dancer/dancer.ts';
+import { J, type Lead } from '../dancer/joints.ts';
 import { Giant } from '../fight/boss.ts';
 import { ballAt, ballPast, ballRadius, type Build, clearance, HER, HIM, type Limb, limbJoints, meet, type Part, sideOf, sideways } from '../fight/contact.ts';
 import type { Actor, Duel, Grip, Hit, Missile } from '../fight/duel.ts';

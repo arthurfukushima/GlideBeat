@@ -3,11 +3,12 @@ import { songCues } from '../scripts/cues.ts';
 import { generateChart, tutorialChart } from '../src/charts/generate.ts';
 import { type Chart, type ChartNote, DIFFICULTIES } from '../src/charts/types.ts';
 import { validateChart } from '../src/charts/validate.ts';
+import { bestKey } from '../src/core/store.ts';
 import { MOVES } from '../src/dancer/moves.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
 import { makeLayout, toPx } from '../src/game/layout.ts';
 import { type GameEvent, GameLogic } from '../src/game/logic.ts';
-import { judgeTiming } from '../src/game/scoring.ts';
+import { judgeTiming, ScoreBoard } from '../src/game/scoring.ts';
 import { MENU, SONGS, TUTORIAL } from '../src/songs/index.ts';
 
 const layout = makeLayout(390, 844, false);
@@ -187,12 +188,26 @@ it('gets harder from Easy to Hard', () => {
   }
 });
 
-it('has a menu routine that fits its loop', () => {
-  const beats = MENU.routine.map(([beat]) => beat);
+it('starts a dance with most of its energy, and a fight with full health', () => {
+  const [dance, fight] = [new ScoreBoard('normal'), new ScoreBoard('normal', true)];
+  expect([dance.hp, fight.hp]).toEqual([0.8, 1]);
+  for (const b of [dance, fight]) { b.add('miss', 0); b.add('good', 0); }
+  expect(dance.hp).toBeCloseTo(0.694);
+  expect(fight.hp).toBeCloseTo(0.89);
+});
+
+it('keeps the best scores of dances where they always were', () => {
+  expect(bestKey('candy-static', 'hard', 1, 'dance')).toBe('candy-static:hard');
+  expect(bestKey('candy-static', 'hard', 2, 'dance')).toBe('candy-static:hard:duo');
+  expect(new Set((['dance', 'street', 'boss'] as const).map((m) => bestKey('candy-static', 'hard', 2, m))).size).toBe(3);
+});
+
+it.each(['dance', 'boxing'] as const)('has moves for the menu that fit its loop: %s', (kind) => {
+  const beats = MENU[kind].map(([beat]) => beat);
   expect(beats).toEqual([...new Set(beats)].sort((a, b) => a - b));
   expect(beats[0]).toBe(0);
   expect(beats.at(-1)).toBeLessThan(MENU.bars * 4);
-  for (const [, move] of MENU.routine) expect(MOVES[move]?.blow, move).toBe(true);
+  for (const [, move] of MENU[kind]) expect(!!MOVES[move]!.blow, move).toBe(kind === 'boxing');
 });
 
 it('has a tutorial that can be cleared perfectly', () => {

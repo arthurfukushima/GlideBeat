@@ -7,8 +7,10 @@ import { makeLayout } from './game/layout.ts';
 import { GameLogic } from './game/logic.ts';
 import { Playfield } from './game/playfield.ts';
 import { Session } from './game/session.ts';
-import { hasItem, isUnlocked, type Slot } from './dancer/wardrobe.ts';
+import { type Clothes, type DancerFile, loadHair, loadPiece } from './dancer/model.ts';
+import { choose, hairOf, HAIRSTYLES, hidden, inDress, type Piece, pieces, shown, type Slot, SLOTS, without, worn } from './dancer/wardrobe.ts';
 import { planStrikes } from './fight/strikes.ts';
+import { Targets } from './fight/targets.ts';
 import type { Section } from './music/score.ts';
 import { MENU, SONGS, type SongDef, TUTORIAL } from './songs/index.ts';
 import { type Shot, Stage } from './stage/stage.ts';
@@ -18,11 +20,13 @@ import * as ui from './ui/screens.ts';
 type ScreenName = 'splash' | 'title' | 'first' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate' | 'style';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
-const IDLE_MOVES = ['jabL', 'crossL', 'roundhouseR', 'hookL', 'uppercutL', 'frontKickR', 'jabR', 'elbowStrikeL', 'spinKickR', 'kneeL', 'crossR', 'risingBlowL'];
+const IDLE_MOVES = ['pointL', 'hipPopR', 'waveL', 'headphones', 'reachR', 'heart', 'shoulderL', 'vHands', 'peace', 'archerR', 'elbowL', 'spinR'];
+const IDLE_BLOWS = ['jabL', 'crossL', 'roundhouseR', 'hookL', 'uppercutL', 'frontKickR', 'jabR', 'elbowStrikeL', 'spinKickR', 'kneeL', 'crossR', 'risingBlowL'];
 
 export class App {
   readonly stage: Stage;
-  readonly field: Playfield;
+  /** What a dance and a fight draw over the stage. Both use the same canvas, one at a time. */
+  private readonly fields: { dance: Playfield; fight: Playfield };
   readonly hud: Hud;
   session: Session | null = null;
   screen: ScreenName = 'title';
@@ -35,11 +39,15 @@ export class App {
   private diff: Difficulty = save.lastDifficulty;
   private hands: Hands = save.hands;
   private mode: Mode = save.mode;
-  /** Where the current song is fought: the warm-up is always on the street. */
+  /** The mode of the current song: the warm-up of a boss battle is on the street. */
   private arena: Mode = save.mode;
   private readonly files = new Map<string, Promise<unknown>>();
   private before: ScreenName = 'title';
-  private styleTab = ui.STYLE_TABS[0].id;
+  private styleTab: ui.StyleTab = 'hair';
+  /** The files of clothes that have arrived so far. */
+  private readonly clothes: Clothes;
+  /** Pieces on their way to her, by the tab they were chosen in. */
+  private readonly coming = new Map<ui.StyleTab, { id: string }>();
   private last = performance.now();
   private idleT = 0;
   private idleBeat = -1;
@@ -56,23 +64,24 @@ export class App {
   private cal: { ticks: number[]; taps: number[]; start: number } | null = null;
   private wake: { release(): Promise<void> } | null = null;
   private readonly bot: BotMode | null;
-  /** Frames left of hidden effect warm-up, done once behind the first loading card. */
-  private warmFrames = 45;
+  /** Frames left of hidden effect warm-up, done behind the first loading card of a dance, and of a fight. */
+  private warmFrames = 0;
+  private readonly warm = new Set<'dance' | 'fight'>();
   private warmGame: GameLogic | null = null;
   readonly frameTimes: number[] = [];
 
-  constructor() {
+  constructor(dancer: DancerFile, hair: DancerFile, clothes: Clothes) {
+    this.clothes = clothes;
     const q = new URLSearchParams(location.search);
     const auto = q.get('auto');
     this.bot = auto === 'perfect' || auto === 'sloppy' || auto === 'none' ? auto : null;
     if (q.has('hands')) this.hands = q.get('hands') === '2' ? 2 : 1;
     const mode = q.get('mode');
-    if (mode === 'street' || mode === 'boss') this.mode = this.arena = mode;
-    this.stage = new Stage(this.stageEl);
-    this.stage.dancer.wear(save.style);
-    this.field = new Playfield(this.fieldEl);
+    if (mode === 'dance' || mode === 'street' || mode === 'boss') this.mode = this.arena = mode;
+    this.stage = new Stage(this.stageEl, dancer, hair, clothes, this.outfit);
+    this.fields = { dance: new Playfield(this.fieldEl), fight: new Targets(this.fieldEl) };
     this.hud = new Hud($('#hud'));
-    this.field.onOrb = (p) => {
+    for (const field of Object.values(this.fields)) field.onOrb = (p) => {
       if (!this.session?.duel) this.stage.dancer.pulse(0.5 + p * 0.5);
       this.stage.hit(0.2 * p);
     };
@@ -85,7 +94,31 @@ export class App {
     // Browsers block sound until a tap, so the menu music starts from a splash screen.
     this.show(this.bot && want ? 'title' : 'splash');
     if (this.bot && want) void audio.unlock().then(() => this.play(want, d ?? 'easy', Number(q.get('from') ?? 0)));
+    const lost = this.lost().map((slot) => worn(save.outfit, slot).piece.name);
+    if (lost.length) this.missing(new Intl.ListFormat('en-GB').format(lost));
     requestAnimationFrame(this.loop);
+  }
+
+  get field() {
+    return this.fields[this.arena === 'dance' ? 'dance' : 'fight'];
+  }
+  /** Whether she boxes in the menus. If not, she dances: always in a dress, which is not made for kicks. */
+  private get fighting() {
+    return this.mode !== 'dance' && !inDress(this.outfit);
+  }
+
+  /** For a fight she changes into what she had on before the dress. Afterwards she gets the dress back. */
+  private async change(fight: boolean) {
+    if (!inDress(save.outfit)) return;
+    const want = fight ? choose(save.outfit, 'dress', 'none') : save.outfit;
+    for (const { piece } of shown(want)) {
+      if (!this.absent(piece)) continue;
+      const file = await loadPiece(piece).catch(() => null);
+      if (!file) continue;
+      await this.stage.take(file);
+      this.clothes.set(piece.id, file);
+    }
+    this.stage.dancer.wear(without(want, this.absent), this.clothes);
   }
 
   // ---------------------------------------------------------------- layout
@@ -104,24 +137,28 @@ export class App {
 
   private sizeStage() {
     const r = this.frameEl.getBoundingClientRect();
+    // She dances above the notes. A fight fills the screen, and so do the menus.
+    const h = this.shot === 'dance' ? this.field.layout.top + 2 : r.height;
     this.stageEl.style.width = `${r.width}px`;
-    this.stageEl.style.height = `${r.height}px`;
-    this.stage.resize(r.width, r.height);
+    this.stageEl.style.height = `${h}px`;
+    this.stage.resize(r.width, h);
   }
 
   private setShot(shot: Shot) {
-    const swap = (this.shot === 'play') !== (shot === 'play');
+    const before = this.shot;
+    const swap = before !== shot && [before, shot].some((x) => x === 'dance' || x === 'fight');
     this.shot = shot;
     this.stage.setShot(shot);
     this.shade.classList.toggle('on', shot === 'select' || shot === 'results');
     if (!swap) return;
     this.stageEl.classList.add('swap');
+    if (before === 'dance' || shot === 'dance') this.sizeStage();
     requestAnimationFrame(() => requestAnimationFrame(() => this.stageEl.classList.remove('swap')));
   }
 
   private applySettings() {
     const s = save.settings;
-    this.stage.calm = this.field.calm = s.reducedFlash;
+    this.stage.calm = this.fields.dance.calm = this.fields.fight.calm = s.reducedFlash;
     audio.applyVolume();
   }
 
@@ -130,9 +167,9 @@ export class App {
   private show(name: ScreenName) {
     this.screen = name;
     const html: Partial<Record<ScreenName, () => string>> = {
-      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands), first: ui.firstTimeScreen, select: () => ui.selectScreen(this.song, this.diff, this.hands, this.mode), settings: ui.settingsScreen,
-      calibrate: ui.calibrateScreen, style: () => ui.styleScreen(this.styleTab), ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
-      fail: () => ui.failScreen(Math.round((this.session?.progress ?? 0) * 100), this.session?.logic.board.kos ?? 0, this.session?.duel?.hp),
+      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands, this.fighting), first: () => ui.firstTimeScreen(this.fighting), select: () => ui.selectScreen(this.song, this.diff, this.hands, this.mode), settings: ui.settingsScreen,
+      calibrate: ui.calibrateScreen, style: ui.styleScreen, ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
+      fail: () => ui.failScreen(this.arena, Math.round((this.session?.progress ?? 0) * 100), this.session?.logic.board.kos ?? 0, this.session?.duel?.hp),
     };
     const scroll = this.screens.querySelector('.songs')?.scrollTop ?? 0;
     this.screens.innerHTML = html[name]?.() ?? '';
@@ -143,13 +180,17 @@ export class App {
     }
     this.fieldEl.classList.toggle('live', name === 'play');
     if (name === 'play') this.fieldEl.classList.remove('gone');
-    // On the style screen the fists come down, so the clothes stay easy to see.
-    this.stage.dancer.stance = name === 'style' ? 'groove' : 'guard';
+    // On the style screen her fists come down, so the clothes stay easy to see.
+    const playing = name === 'play' || name === 'loading' || name === 'pause' || name === 'fail';
+    this.stage.dancer.stance = (playing ? this.arena !== 'dance' : this.fighting && name !== 'style') ? 'guard' : 'groove';
     if (name === 'splash' || name === 'title' || name === 'first') this.setShot('title');
     if (name === 'select') this.setShot('select');
-    if (name === 'style') this.showStyleTab(this.styleTab);
+    if (name === 'style') {
+      this.showStyleTab(this.styleTab);
+      for (const slot of this.lost()) void this.pickClothes(slot, worn(save.outfit, slot).piece.id, inDress(save.outfit));
+    }
     else this.stage.dancer.faceFront();
-    if (name === 'play' || name === 'loading') this.setShot('play');
+    if (name === 'play' || name === 'loading') this.setShot(this.arena === 'dance' ? 'dance' : 'fight');
     // While the theme plays, its sections set the colours.
     if ((name === 'splash' || name === 'title') && !this.menu) this.stage.setPalette(MENU.palettes[0], 'verse', 0.55);
     if (name === 'title' || name === 'first') void this.startMenu();
@@ -157,24 +198,122 @@ export class App {
     else this.cal = null;
   }
 
-  private showStyleTab(id: string) {
-    this.styleTab = id;
-    $('#style-sheet').innerHTML = ui.styleSheet(id);
-    this.screens.querySelectorAll('.rack .on').forEach((el) => el.scrollIntoView({ block: 'nearest', inline: 'center' }));
-    this.setShot(ui.STYLE_TABS.find((t) => t.id === id)!.close ? 'styleHead' : 'style');
+  /** Clothes with a file of their own that has not arrived. */
+  private readonly absent = ({ id, file }: Piece) => !!file && !this.clothes.has(id);
+  /** What she has on: the saved outfit without clothes that could not be loaded. */
+  private get outfit() {
+    return without(save.outfit, this.absent);
+  }
+  /** Where she should have on something that could not be loaded. */
+  private lost() {
+    return SLOTS.filter((slot) => !hidden(save.outfit, slot) && this.absent(worn(save.outfit, slot).piece));
   }
 
-  private wear(slot: Slot, id: string, el: HTMLElement) {
-    if (!hasItem(slot, id) || !isUnlocked(slot, id)) return;
-    save.style[slot] = id;
-    persist();
-    this.stage.dancer.wear(save.style);
-    this.stage.dancer.pulse(0.6);
-    // Changed in place, so the row keeps its scroll position.
-    for (const b of el.parentElement!.children) {
-      b.classList.toggle('on', b === el);
-      b.setAttribute('aria-pressed', String(b === el));
+  private showStyleTab(tab: ui.StyleTab) {
+    this.styleTab = tab;
+    this.refresh();
+    this.showPicked();
+    const close: Partial<Record<ui.StyleTab, Shot>> = { hair: 'styleHair', shoes: 'styleShoes', gloves: 'styleGloves' };
+    this.setShot(close[tab] ?? 'style');
+  }
+
+  /** Brings the rows of the style screen up to date. Buttons that stay are only marked anew, and with them the focus and the scroll position stay. */
+  private refresh() {
+    if (this.screen !== 'style') return;
+    const sheet = $('#style-sheet'), next = document.createElement('div');
+    next.innerHTML = ui.styleSheet(this.outfit, this.styleTab, this.coming.get(this.styleTab)?.id);
+    if (!sheet.children.length) return sheet.replaceChildren(...next.children);
+    const copy = (from: Element, to: Element, ...names: string[]) => names.forEach((n) => from.hasAttribute(n) ? to.setAttribute(n, from.getAttribute(n)!) : to.removeAttribute(n));
+    const items = (row: Element) => [...row.children].map((b) => b.textContent! + b.getAttribute('style')).join();
+    for (const [i, row] of [...next.children].entries()) {
+      const old = sheet.children[i];
+      copy(row, old, 'aria-label');
+      if (items(old) !== items(row)) old.replaceChildren(...row.children);
+      else [...row.children].forEach((b, k) => copy(b, old.children[k], 'class', 'aria-pressed', 'aria-busy'));
     }
+  }
+
+  private showPicked() {
+    this.screens.querySelectorAll('.rack .on').forEach((el) => el.scrollIntoView({ block: 'nearest', inline: 'center' }));
+  }
+
+  private changed() {
+    persist();
+    this.stage.dancer.wear(this.outfit, this.clothes);
+    this.stage.dancer.pulse(0.6);
+    this.refresh();
+  }
+
+  private pickColour(id: string) {
+    const { outfit } = save, tab = this.styleTab;
+    if (tab === 'hair') outfit.hairColour = id;
+    else outfit.colours[worn(this.outfit, tab).piece.id] = id;
+    this.changed();
+  }
+
+  private async pickPiece(id: string) {
+    const tab = this.styleTab;
+    await (tab === 'hair' ? this.pickHair(id) : this.pickClothes(tab, id));
+    // A slow download may end while another tab is open.
+    if (this.styleTab === tab) this.showPicked();
+  }
+
+  /** Waits for a piece while she keeps what she has on. Nothing comes back if it can't be loaded, or if another one was chosen instead by then. */
+  private async bring<T>(tab: ui.StyleTab, id: string, name: string, file: Promise<T>) {
+    const job = { id };
+    this.coming.set(tab, job);
+    this.refresh();
+    const got = await file.catch(() => null);
+    await this.noSong();
+    if (this.coming.get(tab) !== job) return null;
+    this.coming.delete(tab);
+    this.refresh();
+    if (!got) this.missing(name);
+    return got;
+  }
+
+  /** Putting something on for the first time takes longer than a frame, so that waits for the end of a song. */
+  private async noSong() {
+    while (this.session) await new Promise((r) => setTimeout(r, 200));
+  }
+
+  private async pickHair(id: string) {
+    const file = await this.bring('hair', id, HAIRSTYLES.find((h) => h.id === id)!.name, loadHair(id));
+    if (!file || id === save.outfit.hair) return;
+    save.outfit.hair = id;
+    this.stage.dancer.setHair(file, hairOf(save.outfit).style);
+    this.changed();
+    this.turnRound();
+  }
+
+  /** `under`: whether a bottom is meant for under a dress. */
+  private async pickClothes(slot: Slot, id: string, under = inDress(this.outfit)) {
+    const piece = pieces(slot).find((p) => p.id === id)!;
+    // Of a dress and a top, the last one chosen counts.
+    if (slot === 'top') this.coming.delete('dress');
+    if (slot === 'dress' && id !== 'none') this.coming.delete('top');
+    const fetch = async () => {
+      if (!this.absent(piece)) return true;
+      const file = await loadPiece(piece);
+      await this.noSong();
+      await this.stage.take(file);
+      this.clothes.set(id, file);
+      return true;
+    };
+    if (!(await this.bring(slot, id, piece.name, fetch()))) return;
+    const before = inDress(this.outfit);
+    save.outfit = choose(save.outfit, slot, id, under);
+    this.changed();
+    if (!before && inDress(this.outfit)) this.turnRound();
+  }
+
+  /** Shows a new hairstyle or dress from all sides, and how it swings. */
+  private turnRound() {
+    if (this.screen === 'style') this.stage.dancer.trigger('spinR', { t: this.dancerTime, spb: 0.62, tier: 1 });
+  }
+
+  private missing(name: string) {
+    this.toast(`${name} could not be loaded. Check the connection and try again.`);
   }
 
   toast(text: string) {
@@ -270,16 +409,23 @@ export class App {
     this.session?.dispose();
     this.session = null;
     this.hud.show(false);
-    this.arena = song.tutorial ? 'street' : this.mode;
+    this.arena = song.tutorial && this.mode === 'boss' ? 'street' : this.mode;
     this.resize();
+    const kind = this.arena === 'dance' ? 'dance' : 'fight';
+    if (!this.warm.has(kind)) {
+      this.warm.add(kind);
+      this.warmFrames = 45;
+      this.warmGame = null;
+    }
     this.show('loading');
-    this.screens.innerHTML = ui.loadingScreen(song, song.tutorial ? 'Warm-up' : `${diff[0].toUpperCase() + diff.slice(1)}${this.hands === 2 ? ' · 2 hands' : ''}${this.arena === 'boss' ? ' · Boss' : ''} · ${Math.round(song.bpm)} BPM`);
+    this.screens.innerHTML = ui.loadingScreen(song, song.tutorial ? 'Warm-up' : `${diff[0].toUpperCase() + diff.slice(1)}${this.hands === 2 ? ' · 2 hands' : ''}${{ dance: '', street: ' · Street', boss: ' · Boss' }[this.arena]} · ${Math.round(song.bpm)} BPM`);
     // A boss battle has its own camera, which is not there before the fighters are.
     if (this.warmFrames > 0 || this.arena === 'boss') this.screens.firstElementChild!.classList.add('cover-all');
     const shown = performance.now();
     try {
       const [file, { charts }, buffer] = await Promise.all([this.file(song.id), this.maps(song.id), audio.load(song.id)]);
       if (this.arena === 'boss') audio.armPowers();
+      await this.change(this.arena !== 'dance');
       await new Promise((r) => setTimeout(r, Math.max(0, 900 - (performance.now() - shown))));
       while (this.warmFrames > 0 && !document.hidden) await new Promise((r) => setTimeout(r, 30));
       if (job !== this.startJob) return;
@@ -306,13 +452,15 @@ export class App {
     void this.wake?.release();
     this.wake = null;
     this.stage.dancer.relax(this.idleT);
+    void this.change(false);
     this.show('select');
     void this.startPreview();
   }
 
   private failed() {
     // In a boss battle they both stay where the last blow left them.
-    if (!this.session?.duel) this.stage.dancer.freeze('down', this.dancerTime, 0.3);
+    if (this.arena === 'dance') this.stage.dancer.freeze('slump', this.dancerTime, 0.5);
+    else if (!this.session?.duel) this.stage.dancer.freeze('down', this.dancerTime, 0.3);
     this.show('fail');
   }
 
@@ -331,7 +479,7 @@ export class App {
     this.fieldEl.classList.remove('live');
     this.stage.face(null);
     this.setShot('results');
-    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, b, best, boss);
+    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, s.mode, b, best, boss);
     this.stage.dancer.freeze(!s.won ? 'slump' : b.stars >= 1 ? 'victory' : 'peace', this.dancerTime, 0.3);
     if (b.stars >= 2) this.stage.confetti(140, true);
     for (let i = 0; i < b.stars; i++) setTimeout(() => this.screen === 'results' && audio.sfx('star', { rate: 1 + i * 0.12 }), 480 + i * 170);
@@ -438,18 +586,18 @@ export class App {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
       if (b) void audio.unlock().then(() => this.act(b.dataset.act!, b));
     });
-    // On the style screen, dragging the fighter turns them around.
+    // On the style screen, dragging beside the rows turns the dancer.
     let grip: { id: number; x: number } | null = null;
     this.screens.addEventListener('pointerdown', (e) => {
       if (this.screen === 'style' && !grip && (e.target as HTMLElement).matches('.style')) grip = { id: e.pointerId, x: e.clientX };
     });
     addEventListener('pointermove', (e) => {
       if (grip?.id !== e.pointerId || this.screen !== 'style') return;
-      this.stage.dancer.turn += (e.clientX - grip.x) * 0.012;
+      this.stage.dancer.turnBy((e.clientX - grip.x) * 0.012);
       grip.x = e.clientX;
     });
     for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, (e) => { if (grip?.id === e.pointerId) grip = null; });
-    // A mouse wheel scrolls the rows of items sideways.
+    // A mouse wheel scrolls the rows sideways.
     this.screens.addEventListener('wheel', (e) => {
       const row = (e.target as HTMLElement).closest('.rack');
       if (row && !e.deltaX) row.scrollLeft += e.deltaY;
@@ -500,10 +648,13 @@ export class App {
         this.show('title');
         break;
       case 'style-tab':
-        this.showStyleTab(el.dataset.tab!);
+        this.showStyleTab(el.dataset.tab as ui.StyleTab);
         break;
-      case 'wear':
-        this.wear(el.dataset.slot as Slot, el.dataset.id!, el);
+      case 'piece':
+        void this.pickPiece(el.dataset.id!);
+        break;
+      case 'colour':
+        this.pickColour(el.dataset.id!);
         break;
       case 'song':
         this.song = Number(el.dataset.i);
@@ -526,10 +677,11 @@ export class App {
         this.show('select');
         break;
       case 'mode':
-        this.mode = this.arena = el.dataset.m === 'street' ? 'street' : 'boss';
+        this.mode = this.arena = el.dataset.m as Mode;
         save.mode = this.mode;
         persist();
         this.resize();
+        this.stage.dancer.relax(this.idleT);
         this.show('select');
         break;
       case 'start':
@@ -576,7 +728,7 @@ export class App {
 
   // ---------------------------------------------------------------- main loop
 
-  /** Clock used by the fighter outside of songs. */
+  /** Clock used by the dancer outside of songs. */
   private get dancerTime() {
     return this.idleT;
   }
@@ -611,13 +763,13 @@ export class App {
       t = audio.songTime();
       beat = (t * MENU.bpm) / 60;
       this.idleT = t;
-      this.boxMenu(t, beat);
+      this.danceMenu(t, beat);
     } else if (this.preview && audio.playing) {
       t = audio.songTime();
       beat = (t * this.preview.song.bpm) / 60;
       this.idleT = t;
-      this.boxPreview(t);
-    } else if (!s) this.boxIdle(beat);
+      this.dancePreview(t);
+    } else if (!s) this.danceIdle(beat);
     this.stage.render(t, beat, playing || !s || s.state === 'over' || s.state === 'failing' ? dt : 0.0001, audio.analyser);
     if (this.cal) this.pulseCalibration();
   };
@@ -632,7 +784,7 @@ export class App {
       ],
     }, this.field.layout, () => {});
     const frame = 45 - this.warmFrames--;
-    if (frame === 0) this.stage.warm();
+    if (frame === 0) this.stage.warm(this.arena !== 'dance');
     this.field.warm(this.warmGame, frame);
     this.hud.warm(frame);
     if (this.warmFrames > 0) return;
@@ -650,15 +802,17 @@ export class App {
     dancer.trigger(move, { t, spb, hold, tier: 1 });
   }
 
-  private boxIdle(beat: number) {
+  private danceIdle(beat: number) {
     const b = Math.floor(beat);
     if (b === this.idleBeat || (this.screen !== 'splash' && this.screen !== 'title' && this.screen !== 'first')) return;
     this.idleBeat = b;
-    if (b % 4 === 0) this.shadowBox(IDLE_MOVES[(b / 4) % IDLE_MOVES.length], this.idleT, 60 / 112);
+    if (b % 4) return;
+    if (this.fighting) this.shadowBox(IDLE_BLOWS[(b / 4) % IDLE_BLOWS.length], this.idleT, 60 / 112);
+    else this.stage.dancer.trigger(IDLE_MOVES[(b / 4) % IDLE_MOVES.length], { t: this.idleT, spb: 60 / 112, tier: 1 });
   }
 
-  /** Follows the menu theme's routine and section colours, repeat after repeat. */
-  private boxMenu(t: number, beat: number) {
+  /** Follows the menu theme's choreography and section colours, repeat after repeat. */
+  private danceMenu(t: number, beat: number) {
     if (beat < 0) return;
     const length = MENU.bars * 4;
     const repeat = Math.floor(beat / length);
@@ -668,25 +822,32 @@ export class App {
       this.menuSection = section;
       this.stage.setPalette(MENU.palettes[section.palette], section.kind, section.energy);
     }
-    const i = MENU.routine.findLastIndex(([start]) => at >= start);
-    const step = repeat * MENU.routine.length + i;
+    const steps = this.fighting ? MENU.boxing : MENU.dance;
+    const i = steps.findLastIndex(([start]) => at >= start);
+    const step = repeat * steps.length + i;
     if (i < 0 || step === this.menuStep) return;
     this.menuStep = step;
-    const [start, move, hold = 1] = MENU.routine[i];
+    const [start, move, hold = 1] = steps[i];
     const spb = 60 / MENU.bpm;
     // A move that is long overdue (after a slow frame) is skipped rather than played late.
-    if ((at - start) * spb < 0.2 && this.screen !== 'style') this.shadowBox(move, t, spb, hold * spb);
+    // On the style screen she only grooves, so what she wears stays easy to see.
+    if ((at - start) * spb >= 0.2 || this.screen === 'style') return;
+    if (this.fighting) this.shadowBox(move, t, spb, hold * spb);
+    else this.stage.dancer.trigger(move, { t, spb, hold: hold * spb, tier: 1 });
   }
 
-  /** In the song list the fighter shadow-boxes to the song's own beat map. */
-  private boxPreview(t: number) {
+  /** In the song list she performs the song's real choreography, or shadow-boxes to its beat map. */
+  private dancePreview(t: number) {
     const p = this.preview!;
     const { notes } = p.file.charts.normal!;
     if (p.next === 0) p.next = notes.findIndex((n) => n.t >= p.from - 0.01);
     while (p.next < notes.length && notes[p.next].t <= t) {
       const n = notes[p.next];
       const blow = p.blows[p.next++];
-      if (t - n.t < 0.2 && n.t < p.to) this.shadowBox(blow, t, 60 / p.song.bpm, n.end - n.t);
+      if (t - n.t >= 0.2 || n.t >= p.to) continue;
+      const spb = 60 / p.song.bpm;
+      if (this.fighting) this.shadowBox(blow, t, spb, n.end - n.t);
+      else this.stage.dancer.trigger(n.move, { t, spb, hold: n.end - n.t, tier: 1, accent: n.accent });
     }
     if (t > p.to) {
       p.next = 0;

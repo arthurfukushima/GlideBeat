@@ -22,7 +22,7 @@ export interface ChartNote {
   /** Number drawn on the note. */
   num: number;
   color: 0 | 1;
-  /** Dance move for this note. The fight ignores it: src/fight/strikes.ts picks a blow instead. */
+  /** Dance move the character performs when this note is hit. A fight ignores it: src/fight/strikes.ts picks a blow instead. */
   move: string;
   accent?: boolean;
   /** Two-handed maps only: the half it belongs to, 0 = left and 1 = right (before mirroring). */

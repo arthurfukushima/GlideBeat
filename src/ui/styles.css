@@ -101,25 +101,30 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .r-SS, .r-S { color: var(--gold); } .r-A { color: #7dffb0; } .r-B { color: var(--cyan); } .r-C, .r-D { color: #c3a6ff; }
 .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 16px; background: #0d1136d0; }
 .tabs button { min-height: 44px; border: 0; border-radius: 12px; background: none; color: var(--muted); font-weight: 600; font-size: 16px; }
-.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.tabs.hands { grid-template-columns: 1fr 1fr; }
+.modes { display: grid; grid-template-columns: 13fr 10fr; gap: 6px; }
+.tabs.hands { grid-template-columns: 1fr 1fr; gap: 2px; }
+.tabs.kinds { grid-template-columns: repeat(3, auto); }
+.tabs.hands button { padding: 0; font-size: min(16px, 4cqw); white-space: nowrap; }
 .tabs.hands button { min-height: 40px; }
 .tabs.hands .on { background: var(--cyan); }
 .tabs i { margin-left: 7px; font-weight: 800; }
 .tabs .on { color: #0a0d2a; }
 .tabs .d-easy.on { background: #7dffb0; } .tabs .d-normal.on { background: var(--gold); } .tabs .d-hard.on { background: #ff7da6; }
 
-.style { justify-content: space-between; touch-action: none; cursor: grab; }
-.style .sheet { margin: 0 -18px calc(var(--sab) * -1 - 18px); padding: 14px 18px calc(var(--sab) + 18px); border-radius: 24px 24px 0 0; border-top: 1.5px solid var(--line); background: #0a0d2ae0; cursor: auto; }
-.racks { display: grid; gap: 8px; align-content: center; min-height: 104px; }
-.rack { display: flex; gap: 8px; margin: 0 -18px; padding: 2px 18px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x; }
-.chip { flex: none; min-height: 46px; padding: 0 16px; border: 1.5px solid var(--line); border-radius: 14px; background: #161b4c; font-size: 16px; font-weight: 600; }
+.style { touch-action: none; cursor: grab; }
+.style:active { cursor: grabbing; }
+.hint { margin-top: 2px; text-align: center; font-size: 14px; pointer-events: none; text-shadow: 0 1px 6px #05040f; }
+.style .sheet { margin: auto -18px calc(var(--sab) * -1 - 18px); padding: 14px 18px calc(var(--sab) + 18px); border-radius: 24px 24px 0 0; border-top: 1.5px solid var(--line); background: #0a0d2ae0; cursor: auto; }
+.rack { display: flex; align-items: center; gap: 8px; min-height: 50px; margin: 0 -18px; padding: 2px 18px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x; }
+.chip { flex: none; min-height: 46px; padding: 0 13px; border: 1.5px solid var(--line); border-radius: 14px; background: #161b4c; font-size: 16px; font-weight: 600; }
 .chip.on { color: var(--ink); border-color: transparent; background: linear-gradient(100deg, #63f0ff, #a9b8ff 45%, #ff86d3); }
-.swatch { flex: none; width: 46px; height: 46px; padding: 0; border: 3px solid transparent; border-radius: 50%; background: var(--c) padding-box, #ffffff30 border-box; background-clip: padding-box, border-box; }
+.chip[aria-busy] { animation: blink 0.4s infinite alternate; }
+/* Six and a half fit in a row: the cut-off one shows that it scrolls. */
+.swatch { --size: calc((100cqw - 18px) / 6.5 - 8px); flex: none; width: var(--size); height: var(--size); padding: 0; border: 3px solid transparent; border-radius: 50%; background: linear-gradient(135deg, var(--c) 62%, var(--d) 62%) padding-box, #ffffff30 border-box; }
 .swatch.on { border-color: #fff; box-shadow: 0 0 14px var(--cyan); }
-.style .rack :focus-visible { outline-offset: -4px; }
-.style .tabs { display: flex; }
-.style .tabs button { flex: 1 1 auto; min-width: 44px; padding: 0 2px; font-size: 15px; }
+.rack :focus-visible { outline-offset: -4px; }
+.style .tabs { display: flex; gap: 2px; }
+.style .tabs button { flex: 1 1 auto; min-width: 44px; padding: 0 3px; font-size: min(16px, 3.9cqw); }
 .style .tabs .on { background: var(--cyan); }
 
 .intro.cover-all { background: rgb(6 8 34 / 0.985); animation: none; }
@@ -177,7 +182,7 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 /* ------------------------------------------------ in-game overlay */
 #hud { position: absolute; inset: 0; pointer-events: none; }
 .hud-progress { position: absolute; inset: 0 0 auto; height: 4px; background: #ffffff1f; }
-.hud-progress i, .hp i, .hud-fever i { display: block; width: 100%; height: 100%; transform-origin: left; transform: scaleX(0); will-change: transform; }
+.hud-progress i, .hp i, .energy i, .hud-fever i { display: block; width: 100%; height: 100%; transform-origin: left; transform: scaleX(0); will-change: transform; }
 .hud-progress i { background: linear-gradient(90deg, var(--cyan), var(--pink)); }
 .hud-top { position: absolute; inset: calc(var(--sat) + 11px) 12px auto 14px; display: flex; justify-content: space-between; align-items: flex-start; }
 .hud-top .icon-btn { pointer-events: auto; border-color: transparent; background: #0a0d2a80; }
@@ -186,6 +191,13 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .hud-score > b { font-size: 25px; font-style: italic; font-weight: 800; font-variant-numeric: tabular-nums; }
 .hud-score > span { display: flex; gap: 10px; font-size: 15px; font-weight: 600; color: #cfd5ff; font-variant-numeric: tabular-nums; }
 .hud-score em, .hud-score i { font-style: normal; }
+.energy { display: flex; align-items: center; gap: 5px; margin-top: 5px; color: #7dffb0; }
+.energy svg { width: 16px; height: 16px; }
+.energy > div { width: 86px; height: 7px; border-radius: 4px; overflow: hidden; background: #ffffff2b; }
+.energy i { background: currentColor; transition: transform 0.15s; }
+.energy.low { color: #ff6b8d; animation: blink 0.5s infinite alternate; }
+/* A dance has a small bar for energy, a fight a big one for health. */
+.fight .energy, #hud:not(.fight) :is(.hp, .kos) { display: none; }
 .kos { display: flex; align-items: center; gap: 3px; color: var(--gold); }
 .kos svg { width: 17px; height: 17px; }
 .hp { display: flex; align-items: center; gap: 6px; margin: 0 0 11px -2px; color: #7dffb0; }
@@ -210,13 +222,14 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 @keyframes hurt { 0% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes hurt-calm { 0% { opacity: 0.35; } 100% { opacity: 0; } }
 @keyframes blink { to { opacity: 0.55; } }
-.hud-combo { position: absolute; left: 0; right: 0; bottom: calc(100% - var(--split) - 4px); text-align: center; line-height: 0.95; font-style: italic; opacity: 0; transition: opacity 0.15s; will-change: opacity; }
+.hud-combo { position: absolute; left: 0; right: 0; bottom: calc(100% - var(--split) + 13px); text-align: center; line-height: 0.95; font-style: italic; opacity: 0; transition: opacity 0.15s; will-change: opacity; }
 .hud-combo.on { opacity: 1; }
 .hud-combo small, .hud-combo b { display: block; font-weight: 800; color: #d9f7ff; text-shadow: 0 0 10px #2aa8ff, 0 2px 0 #11306e, 0 0 3px #11306e; }
 .hud-combo small { font-size: 15px; }
 .hud-combo b { font-size: 31px; will-change: transform; }
 .hud-combo.hot b, .hud-combo.hot small { color: #fff0c4; text-shadow: 0 0 12px #ff7a3c, 0 2px 0 #7a1550, 0 0 3px #7a1550; }
-/* The fight fills the space above the targets, so the combo goes on one line between the two. */
+.fight .hud-combo { bottom: calc(100% - var(--split) - 4px); }
+/* A boss battle fills the space above the targets, so the combo goes on one line between the two. */
 .boss .hud-combo { bottom: auto; top: calc(var(--split) + 3px); }
 .boss .hud-combo small, .boss .hud-combo b { display: inline-block; }
 .boss .hud-combo small { margin-right: 6px; }
@@ -224,7 +237,8 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .boss.done .hud-combo { opacity: 0; }
 .bump { animation: bump 0.16s; }
 @keyframes bump { 30% { transform: scale(1.24); } }
-.hud-fever { position: absolute; left: 39px; width: min(46cqw, 200px); top: calc(var(--sat) + 29px); height: 6px; border-radius: 3px; overflow: hidden; background: #ffffff1c; }
+.hud-fever { position: absolute; left: 14px; right: 14px; top: calc(var(--split) + 8px); height: 7px; border-radius: 4px; overflow: hidden; background: #ffffff1c; }
+.fight .hud-fever { left: 39px; right: auto; width: min(46cqw, 200px); top: calc(var(--sat) + 29px); height: 6px; border-radius: 3px; }
 .hud-fever i { background: linear-gradient(90deg, var(--gold), #ff7a5c, var(--pink)); }
 .hud-fever span { display: none; }
 .hud-fever.on i { background: linear-gradient(90deg, #ff5f7e, #ffb14d, #f7ff6a, #5dffa0, #4fd8ff, #a978ff, #ff6fd0); }
@@ -248,10 +262,12 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .boss .hud-caption.blue b { color: var(--cyan); }
 .boss .hud-caption.pink b { color: var(--pink); }
 .tutorial .hud-score, .tutorial .hud-combo, .tutorial .hud-fever { visibility: hidden; }
+.tutorial:not(.fight) .hud-top { justify-content: flex-end; }
 
 #toast { position: absolute; left: 18px; right: 18px; bottom: calc(var(--sab) + 24px); padding: 12px 16px; text-align: center; border-radius: 14px; background: #3a1236; border: 1.5px solid #ff7da6; opacity: 0; transform: translateY(20px); transition: 0.25s; pointer-events: none; }
 #toast.on { opacity: 1; transform: none; }
 
+@container (min-width: 440px) { .swatch { --size: calc((100cqw - 18px) / 8.5 - 8px); } }
 @container (max-height: 700px) {
   .cover { width: 40px; height: 40px; }
   .song { padding: 5px 12px 5px 6px; }

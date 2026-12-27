@@ -2,14 +2,18 @@
 // Open /dev-duets.html while running `npm run dev`.
 //   ?only=her.jab,his.cross,dodge.up  pick pairs    ?judge=perfect|good|miss    ?at=-0.2,0,0.1  seconds from the contact
 //   ?cam=screen|side|top|front    ?early=0.1  tap this much before the beat (or after, if negative)
+//   ?wear=tee:navy,pants,none     other clothes (wear.ts)
 import * as THREE from 'three';
 import type { Chart, ChartNote } from '../charts/types.ts';
 import { Dancer } from '../dancer/dancer.ts';
+import { loadClothes, loadDancer, loadHair } from '../dancer/model.ts';
+import { hairOf } from '../dancer/wardrobe.ts';
 import { Duel } from '../fight/duel.ts';
 import { DODGES, HERS, HIS } from '../fight/exchanges.ts';
 import { toPx, makeLayout } from '../game/layout.ts';
 import { GameLogic } from '../game/logic.ts';
 import { Spar } from '../stage/spar.ts';
+import { wearFrom } from './wear.ts';
 
 const q = new URLSearchParams(location.search);
 const judge = q.get('judge') ?? 'perfect';
@@ -30,7 +34,9 @@ renderer.setSize(W, ch * pairs.length);
 renderer.setScissorTest(true);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#2a2550');
-const dancer = new Dancer();
+const outfit = wearFrom(q), { style } = hairOf(outfit);
+const dancer = new Dancer(await loadDancer(), await loadHair(style.id), style);
+dancer.wear(outfit, await loadClothes(outfit));
 dancer.stance = 'guard';
 const spar = new Spar(dancer);
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(6, 6, 1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2c2766', transparent: true, opacity: 0.75 }));
@@ -38,7 +44,7 @@ floor.position.y = -0.002;
 scene.add(dancer.group, dancer.reflection, ...dancer.shadowMeshes, spar.giant.group, floor);
 const cam = new THREE.PerspectiveCamera(46, cw / ch, 0.1, 60);
 
-const layout = makeLayout(390, 844, false);
+const layout = makeLayout(390, 844, false, 0, 1, 'boss');
 const rows: string[] = [];
 pairs.forEach((key, row) => {
   const [who, name, against] = key.split('.');

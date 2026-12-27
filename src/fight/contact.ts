@@ -3,6 +3,7 @@
 // every frame to bring a fist to the forearm that stops it.
 
 import * as THREE from 'three';
+import { type Bones, BONES, HER_BONES } from '../dancer/joints.ts';
 import type { V3 } from '../dancer/poses.ts';
 import { figure, J } from './figure.ts';
 
@@ -10,11 +11,11 @@ import { figure, J } from './figure.ts';
 export interface Limb { kind: 'hand' | 'elbow' | 'knee' | 'foot'; side: 0 | 1 }
 export type Part = 'head' | 'chest' | 'belly' | 'arm0' | 'arm1' | 'shin0' | 'shin1';
 
-/** How big a fighter is, how thick for that size, and whether the poses are used mirrored. */
-export interface Build { size: number; bulk: number; mirrored: boolean }
+/** How big a fighter is, how thick for that size, whether the poses are used mirrored, and the skeleton at size 1. */
+export interface Build { size: number; bulk: number; mirrored: boolean; bones: Bones }
 /** Both turn their chest to the camera: she faces right with the mirrored poses, he faces left. */
-export const HER: Build = { size: 1, bulk: 1, mirrored: true };
-export const HIM: Build = { size: 1.2, bulk: 1.28, mirrored: false };
+export const HER: Build = { size: 1, bulk: 1, mirrored: true, bones: HER_BONES };
+export const HIM: Build = { size: 1.2, bulk: 1.28, mirrored: false, bones: BONES };
 
 export const poseOf = (b: Build, name: string, air = false) => `${name}${b.mirrored ? 'R' : ''}${air ? '~' : ''}`;
 /** The joint of a pair that is on the leading (0) or the other side (1). */
@@ -121,7 +122,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 /** The joints of a pose, for a fighter who stands at (x, y, z) and faces `yaw`. */
 export function stand(b: Build, pose: string, z = 0, yaw = 0, y = 0, x = 0) {
-  return figure(poseOf(b, pose)).map((p) => p.clone().multiplyScalar(b.size).applyAxisAngle(UP, yaw).add(Q.set(x, y, z)));
+  return figure(poseOf(b, pose), b.bones).map((p) => p.clone().multiplyScalar(b.size).applyAxisAngle(UP, yaw).add(Q.set(x, y, z)));
 }
 
 export interface Meeting {
@@ -149,10 +150,10 @@ export function meeting(a: Build, pose: string, limb: Limb, from: V3 | undefined
     gap += ball.z - out.z;
   }
   // Not every point is within reach: closer, then.
-  const long = limb.kind === 'elbow' || limb.kind === 'knee' ? Infinity : reachOf(limb) * a.size * 0.985 + ballPast(a, limb) * 0.9;
+  const long = limb.kind === 'elbow' || limb.kind === 'knee' ? Infinity : reachOf(a, limb) * a.size * 0.985 + ballPast(a, limb) * 0.9;
   let off = place(gap);
   while (out.distanceTo(mine[root]) > long && gap > 0.4) off = place((gap -= 0.01));
   return { gap, at: out, off };
 }
 
-const reachOf = (l: Limb) => (l.kind === 'foot' ? 0.751 : 0.44);
+const reachOf = ({ bones: b }: Build, l: Limb) => (l.kind === 'foot' ? b.thigh + b.shin : b.upper + b.fore);

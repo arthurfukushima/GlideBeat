@@ -31,7 +31,7 @@ function battle(c: Chart, { mode = 'perfect' as BotMode, hands = 1 as Hands, mir
   const g: GameLogic = new GameLogic(c, layout, (e) => {
     if (e.k === 'hit') hits.push({ t: g.time, e });
     duel.on(e, { t: g.time, spb: 60 / c.bpm, tier: g.board.combo >= 30 ? 3 : 0 });
-  }, { noFail });
+  }, { noFail, fight: true });
   const duel: Duel = new Duel(g, c.bpm, mirror, parts);
   const bots = hands === 2 ? [new Bot(g, mode, 0), new Bot(g, mode, 1)] : [new Bot(g, mode)];
   const eyes = (watch ? SCREENS : []).map(([w, h]) => {
@@ -178,7 +178,7 @@ describe('one exchange', () => {
   const both = [hers.indexOf(false), hers.lastIndexOf(true)];
   const tap = (offset: number, i: number) => {
     const layout = makeLayout(360, 640, false, 0, 1, 'boss');
-    const g: GameLogic = new GameLogic(c, layout, (e) => duel.on(e, { t: g.time, spb: 0.5, tier: 0 }), { noFail: true });
+    const g: GameLogic = new GameLogic(c, layout, (e) => duel.on(e, { t: g.time, spb: 0.5, tier: 0 }), { noFail: true, fight: true });
     const duel: Duel = new Duel(g, c.bpm);
     const at = c.notes[i].t + offset;
     let down = false;

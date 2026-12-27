@@ -1,12 +1,14 @@
 import { MAJOR, Score } from '../music/score.ts';
 import type { ComposedSong } from './types.ts';
 
-/** One move of the menu routine: the beat it starts on, its name, and for looping moves how many beats it lasts. */
-export type Blow = [beat: number, move: string, hold?: number];
+/** One move on the menu: the beat it starts on, its name, and for looping moves how many beats it lasts. */
+export type MenuStep = [beat: number, move: string, hold?: number];
 
 export interface MenuTheme extends ComposedSong {
   loop: true;
-  routine: Blow[];
+  dance: MenuStep[];
+  /** What she does instead while a fight is chosen. */
+  boxing: MenuStep[];
 }
 
 const GROOVE = [1, 6, 4, 5];
@@ -14,7 +16,7 @@ const LIFT = [4, 5, 3, 6];
 const BREATHE = [4, 1, 2, 5];
 const BPM = 112;
 
-/** Looping theme behind the main menu, with its own hand-written shadow-boxing routine. */
+/** Looping theme behind the main menu, with its own hand-written choreography and shadow-boxing routine. */
 export const menuTheme: MenuTheme = {
   id: 'menu',
   title: 'Menu Theme',
@@ -98,7 +100,19 @@ export const menuTheme: MenuTheme = {
     s.hit('reverse', 15, 12, 0.8, 60 / BPM);
     return s;
   },
-  routine: [
+  dance: [
+    // Groove.
+    [0, 'vHands'], [4, 'hipPopL'], [6, 'hipPopR'], [9, 'waveL'], [10, 'headphones'], [13, 'waveR'], [14, 'heart'],
+    // Melody.
+    [16, 'pointL'], [17.5, 'pointR'], [19, 'shoulderL'], [20, 'elbowR'], [21.5, 'elbowL'], [22, 'hipPopR'],
+    [24, 'archerL'], [25.5, 'archerR'], [27, 'kickL'], [28, 'armWave', 2], [30, 'peace'],
+    // Lift.
+    [32, 'starJump'], [34, 'glideL'], [36, 'pointR'], [37.5, 'pointL'], [38, 'glideR'],
+    [40, 'lungeL'], [41.5, 'lungeR'], [43, 'clapUp'], [44, 'spinL'], [46, 'runningMan', 2],
+    // Breathe.
+    [48, 'bodyWave', 4], [52, 'hipCircle', 4], [56, 'shoulderR'], [57.5, 'shoulderL'], [59, 'heart'], [60, 'vogue', 2], [62, 'squat'], [63, 'clapUp'],
+  ],
+  boxing: [
     // Groove: single punches with room to breathe.
     [0, 'crossL'], [4, 'jabR'], [6, 'jabL'], [9, 'jabR'], [10, 'crossR'], [13, 'hookL'], [14, 'roundhouseL'],
     // Melody: one-twos.

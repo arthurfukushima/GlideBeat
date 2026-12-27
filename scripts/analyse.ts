@@ -159,10 +159,12 @@ export interface Grid {
   start: number;
   /** Largest typical distance between hits and the grid over any 8 bars, in ms. */
   drift: number;
-  /** Share of drum hits within 30 ms of a 16th note. */
+  /** Share of drum hits within 30 ms of a 16th note, or of a triplet. */
   fit: number;
   /** Delay of every second 16th note, as a fraction of a 16th. */
   swing: number;
+  /** The beat splits into three instead of four, as in a shuffle or a shanty. */
+  triplet: boolean;
   /** Score of the best and second-best bar start; close values mean the choice is uncertain. */
   downbeat: [number, number];
 }
@@ -229,6 +231,10 @@ export function findGrid(drums: Float32Array, mix: Float32Array, hint?: number, 
   const odd = off.filter((o) => o.k % 2 !== 0).map((o) => o.d / sixteenth);
   const swing = odd.length > 12 ? Math.max(0, Math.min(0.45, median(odd))) : 0;
   const err = off.map((o) => ({ t: o.t, d: o.d - (o.k % 2 !== 0 ? swing * sixteenth : 0) }));
+  const straight = err.filter((e) => Math.abs(e.d) < 0.03).length / err.length;
+  const third = (eighth * 2) / 3;
+  const thirds = hits.filter((h) => Math.abs(h.t - zero - Math.round((h.t - zero) / third) * third) < 0.03).length / hits.length;
+  const triplet = straight < 0.75 && thirds > 0.75;
   const window = eighth * 64;
   // Only 8th notes count: swung 16ths move about by design.
   const steady = off.filter((o) => o.k % 2 === 0);
@@ -273,8 +279,9 @@ export function findGrid(drums: Float32Array, mix: Float32Array, hint?: number, 
     bpm: Math.round((30 / eighth) * 1000) / 1000,
     start,
     drift,
-    fit: err.filter((e) => Math.abs(e.d) < 0.03).length / err.length,
-    swing: swing < 0.06 ? 0 : swing,
+    fit: triplet ? thirds : straight,
+    swing: triplet || swing < 0.06 ? 0 : swing,
+    triplet,
     downbeat: [order[0][0], order[1][0]],
   };
 }
@@ -325,13 +332,16 @@ export interface Tracks {
 /** Weaker rises than this are vibrato, echoes or timbre changes inside a note. */
 const MIN_ONSET = 0.75;
 
-export interface Range { bpm: number; start: number; bars: number; swing: number }
+export interface Range { bpm: number; start: number; bars: number; swing: number; triplet?: boolean }
 
 export function findCues(tr: Tracks, g: Range): Cue[] {
   const spb = 60 / g.bpm;
-  const step = spb / 4;
-  const last = g.bars * 16;
-  /** Nearest 16th note, allowing for swing. */
+  /** Slots per beat: 16th notes or triplets. */
+  const per = g.triplet ? 3 : 4;
+  const inBar = per * 4;
+  const step = spb / per;
+  const last = g.bars * inBar;
+  /** Nearest slot, allowing for swing. */
   const slot = (t: number) => {
     const u = (t - g.start) / step;
     let best = 0, dist = Infinity;
@@ -341,7 +351,7 @@ export function findCues(tr: Tracks, g: Range): Cue[] {
     }
     return best;
   };
-  const beat = (k: number) => k / 4 + (k % 2 !== 0 ? g.swing / 4 : 0);
+  const beat = (k: number) => k / per + (k % 2 !== 0 ? g.swing / per : 0);
   const cues: Cue[] = [];
 
   // Sung syllables, or the most melodic range of the mix.
@@ -363,8 +373,8 @@ export function findCues(tr: Tracks, g: Range): Cue[] {
     let end = o.frame + 8;
     while (end < stop && level[end] > after * 0.55) end++;
     const steps = Math.max(1, Math.round((frameTime(end) - o.t) / step));
-    cues.push({ beat: beat(k), dur: steps / 4, midi: 60, weight: tr.vocals ? 0.8 + 0.3 * Math.min(1, o.level) : 0.6 + 0.4 * Math.min(1, o.level), accent: k % 16 === 0 });
-    sung.add(Math.floor(k / 16));
+    cues.push({ beat: beat(k), dur: steps / per, midi: 60, weight: tr.vocals ? 0.8 + 0.3 * Math.min(1, o.level) : 0.6 + 0.4 * Math.min(1, o.level), accent: k % inBar === 0 });
+    sung.add(Math.floor(k / inBar));
   });
 
   // Drum accents support the singing, and carry the bars without it.
@@ -372,9 +382,10 @@ export function findCues(tr: Tracks, g: Range): Cue[] {
   for (const h of hits) {
     const k = slot(h.t);
     if (k < 0 || k > last || h.level < 0.3) continue;
-    const solo = tr.vocals && !sung.has(Math.floor(k / 16));
-    const strong = k % 4 === 0 ? 1 : k % 2 === 0 ? 0.85 : 0.7;
-    cues.push({ beat: beat(k), dur: 0.25, midi: 48, weight: (solo ? 0.9 : 0.45) * strong * (0.7 + 0.3 * Math.min(1, h.level)), accent: k % 16 === 0 });
+    const solo = tr.vocals && !sung.has(Math.floor(k / inBar));
+    // The last triplet of a beat is the swung 8th note.
+    const strong = k % per === 0 ? 1 : k % per === 2 ? 0.85 : 0.7;
+    cues.push({ beat: beat(k), dur: 0.25, midi: 48, weight: (solo ? 0.9 : 0.45) * strong * (0.7 + 0.3 * Math.min(1, h.level)), accent: k % inBar === 0 });
   }
   return cues.sort((a, b) => a.beat - b.beat).map((c) => ({ ...c, beat: Math.round(c.beat * 1e4) / 1e4, weight: Math.round(c.weight * 100) / 100 }));
 }

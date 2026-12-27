@@ -1,10 +1,10 @@
 // Settings and best results, saved on the device.
 
 import type { Difficulty, Hands } from '../charts/types.ts';
-import { cleanStyle, type DancerStyle, DEFAULT_STYLE } from '../dancer/wardrobe.ts';
+import { cleanOutfit, defaultOutfit, type Outfit } from '../dancer/wardrobe.ts';
 
-/** Who she fights: the crowd on the street, or one boss for the whole song. */
-export type Mode = 'street' | 'boss';
+/** What a song is played as: a dance, a fight against the crowd on the street, or one against a boss. */
+export type Mode = 'dance' | 'street' | 'boss';
 export type Quality = 'auto' | 'high' | 'medium' | 'low';
 
 export interface Settings {
@@ -35,8 +35,8 @@ interface Save {
   mode: Mode;
   /** The first boss battle, which explains the colours, is behind them. */
   bossMet: boolean;
-  /** What the fighter wears. */
-  style: DancerStyle;
+  /** Her clothes and hair. */
+  outfit: Outfit;
 }
 
 const KEY = 'glidebeat.v1';
@@ -49,15 +49,16 @@ const DEFAULTS: Save = {
   lastSong: 0,
   lastDifficulty: 'easy',
   hands: 1,
-  mode: 'boss',
+  mode: 'dance',
   bossMet: false,
-  style: DEFAULT_STYLE,
+  outfit: defaultOutfit(),
 };
 
 function load(): Save {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Save>;
-    return { ...DEFAULTS, ...raw, settings: { ...DEFAULTS.settings, ...raw.settings }, best: raw.best ?? {}, style: cleanStyle(raw.style) };
+    // `style` is what the first dancer wore. Nothing of that exists any more.
+    const { style: _, ...raw } = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Save> & { style?: unknown };
+    return { ...DEFAULTS, ...raw, settings: { ...DEFAULTS.settings, ...raw.settings }, best: raw.best ?? {}, outfit: cleanOutfit(raw.outfit) };
   } catch {
     return structuredClone(DEFAULTS);
   }
@@ -73,7 +74,8 @@ export function persist() {
   }
 }
 
-export const bestKey = (song: string, d: Difficulty, hands: Hands, mode: Mode) => `${song}:${d}${hands === 2 ? ':duo' : ''}${mode === 'boss' ? ':boss' : ''}`;
+/** Dances have no word for the mode: they were there first. */
+export const bestKey = (song: string, d: Difficulty, hands: Hands, mode: Mode) => `${song}:${d}${hands === 2 ? ':duo' : ''}${mode === 'dance' ? '' : `:${mode}`}`;
 
 /** Stores the result if it beats the old one. Returns true for a new best score. */
 export function recordBest(song: string, d: Difficulty, hands: Hands, mode: Mode, result: Best) {

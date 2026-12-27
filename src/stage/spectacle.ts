@@ -3,7 +3,7 @@
 // it with the pictures of src/stage/fx.ts.
 
 import * as THREE from 'three';
-import { J, JOINTS } from '../dancer/dancer.ts';
+import { J, JOINTS } from '../dancer/joints.ts';
 import { HER, HIM } from '../fight/contact.ts';
 import type { Director } from '../fight/director.ts';
 import type { Duel, Hit, Missile, News, Place } from '../fight/duel.ts';

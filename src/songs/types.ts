@@ -23,6 +23,8 @@ interface SongInfo {
   sections: Section[];
   /** Any whole number; reshuffles shapes and note types when a map comes out dull. */
   chartSeed?: number;
+  /** Beats split into three instead of four, as in a shuffle. */
+  triplet?: boolean;
   tutorial?: boolean;
   /** Rendered as a seamless loop, with no beat maps. */
   loop?: boolean;

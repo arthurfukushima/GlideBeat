@@ -19,11 +19,11 @@ export interface Layout {
   hands: Hands;
 }
 
-export function makeLayout(width: number, screenH: number, mirror: boolean, safeBottom = 0, hands: Hands = 1, mode: Mode = 'street'): Layout {
-  // The fight fills the screen, and its lower part is within reach of a thumb. A boss battle takes place above the targets.
-  const top = Math.round(screenH * (mode === 'street' ? 0.4 : hands === 2 ? 0.45 : 0.5));
-  // Two thumbs share the width, so they get smaller notes and narrower margins.
+export function makeLayout(width: number, screenH: number, mirror: boolean, safeBottom = 0, hands: Hands = 1, mode: Mode = 'dance'): Layout {
+  // Two thumbs share the width, so they get more height, smaller notes and narrower margins.
   const duo = hands === 2;
+  // A street fight fills the screen, and its lower part is within reach of a thumb. A dance or a boss battle takes place above the notes.
+  const top = Math.round(screenH * (mode === 'street' ? 0.4 : mode === 'boss' ? (duo ? 0.45 : 0.5) : duo ? 0.4 : 0.5));
   const height = screenH - top;
   const noteR = duo ? Math.max(29, Math.min(38, width * 0.077)) : Math.max(29, Math.min(40, width * 0.086));
   const mx = noteR + (duo ? 6 : 14);

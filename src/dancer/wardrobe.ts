@@ -1,213 +1,336 @@
-// Everything the player can put on the dancer. Plain data: the shapes are built in dancer.ts and head.ts.
-// To add an item, add a line here. Saved games store ids, so don't rename them.
+// What the dancer can wear. Plain data: art/dancer builds the shapes, this file says which meshes belong to which piece.
+// Saved games store the ids, so don't rename them.
 
-export interface Item {
+/** Three flat tones, as on the model sheet, and for some pieces a fourth: the flowers of a dress, the soles of sandals, the leather on shorts.
+ *  `ink`: contour of dark cloth, on which her brown one would hardly show. */
+export interface Colour { id: string; name: string; main: string; dark: string; line: string; accent?: string; ink?: string }
+/** What pieces go by when they affect each other. short: leaves her waist bare. loose: a wide top. tucks: takes the end of a top in. long: hangs down over her shoes. */
+export type Trait = 'short' | 'loose' | 'tucks' | 'long';
+export interface Piece {
   id: string;
   name: string;
-  /** Colours shown on the button. Items without one are shown by name. */
-  swatch?: string[];
-}
-export interface Skin extends Item { color: string; shade: string; lip: string; blush: string; line: string }
-export interface Eyes extends Item { iris: [string, string, string] }
-export interface HairColor extends Item { root: string; mid: string; tip: string; brow: string }
-export interface Cloth extends Item { main: string; trim: string; holo?: boolean }
-export interface Shoes extends Item { upper: string; strap: string; sole: string }
-export interface Gear extends Item { main: string; cup: string; glow: string }
-
-type P3 = [number, number, number];
-/** A springy tail of hair. Positions are relative to the centre of the head. */
-export interface Tail { at: P3; dir: P3; seg: number; width: number }
-export interface HairStyle extends Item {
-  /** Where the hair ends, as an angle from the crown: fringe, locks beside the face, gap at the ears, back of the head. */
-  edge: { front: number; lock: number; ear: number; back: number };
-  /** How jagged the ends are. */
-  spike: number;
-  /** Let long hair hang straight down instead of hugging the head. */
-  hang?: boolean;
-  tails?: Tail[];
-  buns?: P3[];
-  /** Replacements for tails and buns that would poke through a cap. */
-  capTails?: Tail[];
-  capBuns?: P3[];
+  /** Meshes that show while it is worn. */
+  meshes: string[];
+  is?: Trait[];
+  /** What changes about it next to a piece with a trait: which of its meshes go, and which come instead. Those can be in the other piece's file. */
+  next?: Partial<Record<Trait, { hide?: string[]; show?: string[] }>>;
+  /** They are in a file of its own, src/dancer/clothes/<id>.glb, that is only loaded when she wears it. All others are in dancer.glb. */
+  file?: true;
+  /** It has a skirt. Two of these never go together. */
+  skirt?: true;
+  /** Long legs, which need more room under a skirt. */
+  trousers?: true;
+  /** Pouches at her sides: no skirt goes over them, and her hands keep off them. */
+  pouches?: true;
+  /** How far it stands off her back, in metres. Her hair rests on it. What several pieces have adds up. */
+  thick?: number;
+  /** How much further than a T-shirt it stands off her chest, in metres: a braid lies on it. */
+  front?: number;
+  /** The first one is the model sheet's. Pieces without colours look the way they were modelled. */
+  colours: Colour[];
 }
 
-/** [position along the limb (0 = shoulder or hip, 1 = elbow or knee, 2 = wrist or ankle), radius] */
-export type Profile = [number, number][];
-export interface Top extends Item {
-  /** Rings from hem to collar: [height above the waist, half width, half depth, forward offset, colour]. */
-  body: [number, number, number, number, 'main' | 'trim'][];
-  /** Half the angle left open at the front, in radians. */
-  open?: number;
-  sleeve?: { shape: Profile; to: number; color: 'main' | 'trim'; cuff?: 'main' | 'trim' };
-  detail?: 'hood' | 'star';
+/** One tone of a colour: each channel times k. */
+const tone = (hex: string, k: number) => `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')}`;
+/** Shadow and lines follow from the colour unless they are given: the lighter the cloth, the lighter they are, as on the sheet. */
+function colour(id: string, name: string, main: string, dark?: string, line?: string): Colour {
+  const light = (parseInt(main.slice(1, 3), 16) * 0.3 + parseInt(main.slice(3, 5), 16) * 0.59 + parseInt(main.slice(5, 7), 16) * 0.11) / 255;
+  return { id, name, main, dark: dark ?? tone(main, 0.7 + 0.16 * light), line: line ?? tone(main, 0.42 + 0.22 * light) };
 }
-export interface Bottom extends Item { shape: Profile; to: number; stripe?: boolean }
-
-const cloth = (id: string, name: string, main: string, trim: string, holo = false): Cloth => ({ id, name, main, trim, holo, swatch: holo ? ['#9fe0ff', '#b79cff', '#ffa6e0'] : [main, trim] });
-const hairColor = (id: string, name: string, root: string, mid: string, tip: string, brow: string): HairColor => ({ id, name, root, mid, tip, brow, swatch: [root, mid, tip] });
-const eyes = (id: string, name: string, ...iris: [string, string, string]): Eyes => ({ id, name, iris, swatch: iris });
-const skin = (id: string, name: string, color: string, shade: string, lip: string, blush: string, line: string): Skin => ({ id, name, color, shade, lip, blush, line, swatch: [color] });
-const shoes = (id: string, name: string, upper: string, strap: string, sole: string): Shoes => ({ id, name, upper, strap, sole, swatch: [upper, strap, sole] });
-const gear = (id: string, name: string, main: string, cup: string, glow: string): Gear => ({ id, name, main, cup, glow, swatch: [main, cup, glow] });
-
-/** Mirrors a tail to the other side of the head. */
-const both = (t: Tail): Tail[] => [t, { ...t, at: [-t.at[0], t.at[1], t.at[2]], dir: [-t.dir[0], t.dir[1], t.dir[2]] }];
-const bothAt = ([x, y, z]: P3): P3[] => [[x, y, z], [-x, y, z]];
-
-const FACE_FRAME = { front: 1.13, lock: 0.95, ear: 0.55, back: 0.55 };
-const LOW_TAIL: Tail = { at: [0, -0.045, -0.155], dir: [0, -0.35, -0.94], seg: 0.072, width: 0.8 };
+const flowers = (accent: string, c: Colour, ink?: string): Colour => ({ ...c, accent, ...(ink && { ink }) });
+/** Sportswear and its second tone, in the black ink of its sheet. */
+const gear = (accent: string, ...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), accent, ink: '#1a1110' });
+/** The soles of sandals are a little darker than their straps. */
+const sandal = (...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), accent: tone(c[2], 0.87) });
 
 export const WARDROBE = {
-  skin: [
-    skin('porcelain', 'Porcelain', '#ffe6da', '#ffc6d2', '#e0587c', '255,96,140', '#be545c'),
-    skin('peach', 'Peach', '#fbd6c0', '#ffc2c8', '#d9476c', '255,96,140', '#be545c'),
-    skin('honey', 'Honey', '#f0bd95', '#ffb5b0', '#cc4460', '246,84,104', '#a84a48'),
-    skin('golden', 'Golden', '#dda274', '#ffb0a4', '#bd3d55', '236,76,84', '#8f3f38'),
-    skin('amber', 'Amber', '#c08054', '#ffa99c', '#b03a4e', '226,66,70', '#74302a'),
-    skin('bronze', 'Bronze', '#9c6140', '#ffa39c', '#c04458', '220,62,66', '#57211e'),
-    skin('cocoa', 'Cocoa', '#774630', '#ffa4a4', '#c4405e', '214,60,72', '#3f1615'),
-    skin('espresso', 'Espresso', '#573226', '#ffaab0', '#c43e68', '206,58,80', '#2a0d10'),
-  ],
-  eyes: [
-    eyes('violet', 'Violet', '#3b1480', '#8a3df0', '#ff8af0'),
-    eyes('ocean', 'Ocean', '#0a2f80', '#2a86f0', '#7ff0ff'),
-    eyes('jade', 'Jade', '#0a4a3c', '#1fa870', '#b4ff9a'),
-    eyes('hazel', 'Hazel', '#3a1c0c', '#9a5a24', '#ffc06a'),
-    eyes('ruby', 'Ruby', '#560a26', '#d82a50', '#ffa078'),
-    eyes('silver', 'Silver', '#2c3350', '#8290b8', '#eef4ff'),
-  ],
-  hair: [
-    { id: 'side-pony', name: 'Side pony', edge: FACE_FRAME, spike: 1, tails: [{ at: [0.05, 0.15, -0.115], dir: [0.86, 0.5, -0.32], seg: 0.078, width: 1 }], capTails: [LOW_TAIL] },
-    { id: 'high-pony', name: 'High pony', edge: { front: 1.05, lock: 1.05, ear: 0.75, back: 0.4 }, spike: 0.7, tails: [{ at: [0, 0.158, -0.105], dir: [0, 0.62, -0.78], seg: 0.092, width: 0.86 }], capTails: [{ ...LOW_TAIL, seg: 0.086 }] },
-    { id: 'twin-tails', name: 'Twin tails', edge: FACE_FRAME, spike: 1, tails: both({ at: [0.128, 0.105, -0.095], dir: [0.88, 0.3, -0.36], seg: 0.08, width: 0.74 }), capTails: both({ at: [0.118, -0.06, -0.1], dir: [0.8, -0.4, -0.44], seg: 0.074, width: 0.66 }) },
-    { id: 'bob', name: 'Bob', edge: { front: 1.2, lock: 1.02, ear: 0, back: 0 }, spike: 0.32, hang: true },
-    { id: 'crop', name: 'Short crop', edge: { front: 1.02, lock: 0.36, ear: 0.1, back: 0.52 }, spike: 1.25 },
-    { id: 'space-buns', name: 'Space buns', edge: FACE_FRAME, spike: 0.8, buns: bothAt([0.105, 0.142, -0.088]), capBuns: bothAt([0.088, -0.062, -0.135]) },
-  ] satisfies HairStyle[] as HairStyle[],
-  hairColor: [
-    hairColor('ultraviolet', 'Ultraviolet', '#7a35e0', '#c868ff', '#ffa3ea', '#5a2390'),
-    hairColor('jet', 'Jet black', '#1d1a2e', '#2f2a4c', '#4b4380', '#1c1626'),
-    hairColor('espresso', 'Espresso', '#3a2019', '#63382a', '#96583c', '#33190f'),
-    hairColor('copper', 'Copper', '#8f3214', '#d4602a', '#ffa35c', '#6e2a14'),
-    hairColor('blonde', 'Blonde', '#c98f3c', '#f3cf74', '#fff0bc', '#8a5c22'),
-    hairColor('platinum', 'Platinum', '#b9bbd6', '#e6e8f8', '#ffffff', '#77789a'),
-    hairColor('cherry', 'Cherry', '#8a0f30', '#dc2850', '#ff7a86', '#5e0c26'),
-    hairColor('bubblegum', 'Bubblegum', '#ea4fa2', '#ff8cc8', '#ffd0ea', '#a02c70'),
-    hairColor('lagoon', 'Lagoon', '#0c4f9c', '#1fa4dc', '#7dffe6', '#123a72'),
-    hairColor('split-mint', 'Mint dip', '#241f3a', '#1f9c86', '#8dffc4', '#1f1a30'),
-  ],
   top: [
+    { id: 'none', name: 'None', meshes: ['skin_top', 'skin_fold', 'skin_vest', 'cami', 'cami_hem', 'lines_top', 'lines_hem', 'lines_shoulders'], next: { tucks: { hide: ['cami_hem', 'lines_hem'] } }, colours: [] },
     {
-      id: 'crop-jacket', name: 'Crop jacket', open: 0.62,
-      body: [[0.035, 0.128, 0.104, 0, 'trim'], [0.066, 0.13, 0.106, 0, 'trim'], [0.085, 0.158, 0.13, 0, 'main'], [0.16, 0.166, 0.134, 0, 'main'], [0.235, 0.158, 0.118, 0, 'main'], [0.292, 0.118, 0.092, -0.004, 'main'], [0.318, 0.082, 0.078, -0.01, 'trim'], [0.366, 0.086, 0.084, -0.022, 'trim']],
-      sleeve: { shape: [[0, 0.036], [0.12, 0.062], [0.4, 0.068], [0.95, 0.056], [1.45, 0.071], [1.78, 0.066], [1.86, 0.04], [2, 0.038]], to: 2, color: 'main', cuff: 'trim' },
+      id: 'tee', name: 'T-shirt', meshes: ['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines'], thick: 0.007,
+      is: ['loose'], next: { tucks: { hide: ['tee_hem', 'tee_hem_lines'], show: ['tee_tucked', 'tee_tucked_lines'] } },
+      colours: [
+        colour('light-grey', 'Light grey', '#dcdcd8', '#bebbb9', '#8e8f89'),
+        colour('white', 'White', '#f7f5ef'),
+        colour('black', 'Black', '#3b3a42'),
+        colour('navy', 'Navy', '#38456e'),
+        colour('sky', 'Sky blue', '#a3cdea'),
+        colour('mint', 'Mint', '#aedfc6'),
+        colour('lemon', 'Lemon', '#f5e08a'),
+        colour('coral', 'Coral', '#ee8a78'),
+        colour('pink', 'Pink', '#f3b4c6'),
+        colour('lavender', 'Lavender', '#c6b8e6'),
+      ],
     },
     {
-      id: 'hoodie', name: 'Hoodie', detail: 'hood',
-      body: [[-0.06, 0.138, 0.112, 0, 'trim'], [-0.03, 0.142, 0.115, 0, 'trim'], [-0.012, 0.162, 0.132, 0, 'main'], [0.08, 0.164, 0.134, 0, 'main'], [0.17, 0.164, 0.132, 0, 'main'], [0.235, 0.156, 0.116, 0, 'main'], [0.29, 0.116, 0.09, 0, 'main'], [0.325, 0.07, 0.066, 0, 'main']],
-      sleeve: { shape: [[0, 0.04], [0.12, 0.066], [0.5, 0.07], [1, 0.063], [1.5, 0.068], [1.78, 0.062], [1.86, 0.042], [2, 0.04]], to: 2, color: 'main', cuff: 'trim' },
+      id: 'sports', name: 'Sports top', meshes: ['sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_top', 'skin_sports', 'lines_shoulders'], file: true, is: ['short'], thick: 0.005, front: 0.008,
+      colours: [
+        gear('#474643', 'white', 'White', '#f2f0ec', '#cfc3bd', '#8d837d'),
+        gear('#f0ede6', 'black', 'Black', '#45444a', '#302e35', '#1d1b20'),
+        gear('#3a3b41', 'grey', 'Grey', '#b4b5b8'),
+        gear('#f2efe8', 'red', 'Red', '#cd4a44'),
+        gear('#2f3a5c', 'sky', 'Sky blue', '#9fcbeb'),
+        gear('#f1c64f', 'navy', 'Navy', '#3f4e80'),
+        gear('#3d4a45', 'mint', 'Mint', '#a9dec5'),
+        gear('#4a4048', 'pink', 'Pink', '#f2aac0'),
+        gear('#46433b', 'yellow', 'Yellow', '#f4d766'),
+        gear('#3f3a52', 'lavender', 'Lavender', '#c3b3e6'),
+      ],
     },
+  ],
+  /** Takes the place of the top, which stays chosen underneath. */
+  dress: [
+    { id: 'none', name: 'None', meshes: [], colours: [] },
     {
-      id: 'bomber', name: 'Bomber', open: 0.42,
-      body: [[-0.045, 0.138, 0.112, 0, 'trim'], [-0.012, 0.14, 0.114, 0, 'trim'], [0.008, 0.164, 0.134, 0, 'main'], [0.1, 0.17, 0.138, 0, 'main'], [0.18, 0.166, 0.134, 0, 'main'], [0.24, 0.157, 0.117, 0, 'main'], [0.292, 0.118, 0.092, -0.004, 'main'], [0.315, 0.08, 0.076, -0.008, 'trim'], [0.34, 0.076, 0.074, -0.014, 'trim']],
-      sleeve: { shape: [[0, 0.038], [0.12, 0.064], [0.5, 0.065], [1, 0.058], [1.6, 0.06], [1.8, 0.056], [1.86, 0.04], [2, 0.039]], to: 2, color: 'trim', cuff: 'main' },
+      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'skin_fold', 'skin_vest', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
+      colours: [
+        flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#e0c298', '#8f6c49')),
+        flowers('#b7cbe4', colour('white', 'White', '#fbf8f0')),
+        flowers('#8dbde3', colour('sky', 'Sky blue', '#c5e2f4')),
+        flowers('#8ccbab', colour('mint', 'Mint', '#cdeedc')),
+        flowers('#ee9db2', colour('pink', 'Pink', '#fad5dd')),
+        flowers('#ae9adb', colour('lavender', 'Lavender', '#ddd3f2')),
+        flowers('#f0a47a', colour('peach', 'Peach', '#fcd8c0')),
+        flowers('#f6b1a2', colour('red', 'Red', '#d2524d')),
+        // Dark cloth needs more room between its tones than the rule gives it, or bow and folds are lost from afar.
+        flowers('#a3b7e6', colour('navy', 'Navy', '#495a90', '#2f3b66', '#1c2446'), '#12131f'),
+        flowers('#d0b1ac', colour('black', 'Black', '#54505c', '#36333d', '#1d1b22'), '#0f0d12'),
+      ],
     },
-    {
-      id: 'tee', name: 'Star tee', detail: 'star',
-      body: [[-0.05, 0.142, 0.115, 0, 'main'], [-0.02, 0.141, 0.114, 0, 'main'], [0.09, 0.138, 0.111, 0, 'main'], [0.18, 0.145, 0.116, 0, 'main'], [0.255, 0.137, 0.098, 0, 'main'], [0.3, 0.096, 0.073, 0, 'main'], [0.316, 0.07, 0.06, 0, 'trim'], [0.328, 0.058, 0.053, 0, 'trim']],
-      sleeve: { shape: [[0, 0.038], [0.12, 0.063], [0.62, 0.066]], to: 0.62, color: 'main' },
-    },
-    {
-      id: 'tank', name: 'Track tank',
-      body: [[-0.05, 0.138, 0.111, 0, 'trim'], [-0.026, 0.137, 0.11, 0, 'trim'], [0.0, 0.134, 0.108, 0, 'main'], [0.09, 0.128, 0.102, 0, 'main'], [0.18, 0.138, 0.111, 0, 'main'], [0.255, 0.128, 0.094, 0, 'main'], [0.3, 0.092, 0.07, 0, 'main'], [0.316, 0.068, 0.058, 0, 'trim'], [0.334, 0.056, 0.052, 0, 'trim']],
-    },
-  ] satisfies Top[] as Top[],
-  topColor: [
-    cloth('holo', 'Holographic', '#ffffff', '#6b5bd0', true),
-    cloth('blackout', 'Blackout', '#27243c', '#ff5fc4'),
-    cloth('cloud', 'Cloud', '#f4f2ff', '#5a7dff'),
-    cloth('cherry', 'Cherry', '#e02c4e', '#fff0f2'),
-    cloth('hot-pink', 'Hot pink', '#ff58b4', '#5b2a9c'),
-    cloth('cobalt', 'Cobalt', '#2f62f0', '#ffd24d'),
-    cloth('lime', 'Lime', '#b6f03c', '#2a2648'),
-    cloth('sunset', 'Sunset', '#ff8a3c', '#7a2468'),
   ],
   bottom: [
-    { id: 'leggings', name: 'Leggings', to: 2, stripe: true, shape: [[0, 0.05], [0.12, 0.09], [0.5, 0.078], [0.95, 0.058], [1.3, 0.061], [1.8, 0.043], [2, 0.041]] },
-    { id: 'baggy', name: 'Baggy pants', to: 2, stripe: true, shape: [[0, 0.056], [0.12, 0.096], [0.5, 0.099], [1, 0.086], [1.5, 0.093], [1.76, 0.086], [1.88, 0.054], [2, 0.052]] },
-    { id: 'flares', name: 'Flares', to: 2, stripe: true, shape: [[0, 0.05], [0.12, 0.09], [0.5, 0.079], [0.95, 0.062], [1.25, 0.066], [2, 0.112]] },
-    { id: 'shorts', name: 'Shorts', to: 0.76, stripe: true, shape: [[0, 0.056], [0.12, 0.096], [0.76, 0.094]] },
-  ] satisfies Bottom[] as Bottom[],
-  bottomColor: [
-    cloth('midnight', 'Midnight', '#342a68', '#63f3ff'),
-    cloth('blackout', 'Blackout', '#22203a', '#ff5fc4'),
-    cloth('cloud', 'Cloud', '#ece9ff', '#ff7cc8'),
-    cloth('denim', 'Denim', '#3f66b8', '#ffc870'),
-    cloth('cherry', 'Cherry', '#c42446', '#ffffff'),
-    cloth('hot-pink', 'Hot pink', '#f04ca8', '#fff27a'),
-    cloth('olive', 'Olive', '#6a7a3e', '#ff9a4d'),
-    cloth('sand', 'Sand', '#d9b98c', '#5a3a7c'),
+    { id: 'none', name: 'None', meshes: ['skin_bottom', 'skin_seat', 'lines_legs', 'shorts', 'shorts_top', 'lines_bottom'], next: { short: { hide: ['shorts_top'], show: ['cream_waist'] } }, colours: [] },
+    {
+      id: 'pants', name: 'Pants', meshes: ['pants', 'pants_top', 'pants_lines', 'pants_top_lines'], trousers: true, is: ['long'],
+      next: { short: { hide: ['pants_top', 'pants_top_lines'], show: ['pants_waist', 'pants_waist_lines'] } },
+      colours: [
+        colour('dark-grey', 'Dark grey', '#6e6e6c', '#58575a', '#3b3835'),
+        colour('black', 'Black', '#3f3e45'),
+        colour('navy', 'Navy', '#3a4668'),
+        colour('denim', 'Denim', '#5b7eae'),
+        colour('khaki', 'Khaki', '#c4ab82'),
+        colour('olive', 'Olive', '#7b7e54'),
+        colour('burgundy', 'Burgundy', '#7e3a48'),
+        colour('brown', 'Brown', '#7a5a45'),
+        colour('cream', 'Cream', '#ece2cc'),
+        colour('light-grey', 'Light grey', '#b9b9b8'),
+      ],
+    },
+    {
+      id: 'shorts', name: 'Shorts', file: true, is: ['tucks'], pouches: true, thick: 0.008, front: 0.005,
+      meshes: ['short_pants', 'short_pants_lines', 'short_pants_leather', 'short_pants_metal', 'short_pants_shade', 'suspenders', 'suspenders_metal', 'short_pants_skin', 'skin_bottom', 'lines_legs'],
+      next: { loose: { hide: ['suspenders', 'suspenders_metal'], show: ['suspenders_tee', 'suspenders_tee_metal'] } },
+      colours: [
+        gear('#6a5546', 'black', 'Black', '#48453f', '#332e2e', '#1c1614'),
+        gear('#8a5f3c', 'denim', 'Denim', '#5b7eae'),
+        gear('#6f4a30', 'khaki', 'Khaki', '#bda47c'),
+        gear('#5c4534', 'olive', 'Olive', '#74774f'),
+        gear('#9a7048', 'cream', 'Cream', '#ece2cc'),
+        gear('#4a4244', 'grey', 'Grey', '#a3a4a8'),
+        gear('#8f6b47', 'navy', 'Navy', '#37436a'),
+        gear('#463833', 'burgundy', 'Burgundy', '#7e3a48'),
+        gear('#3d302a', 'brown', 'Brown', '#80604a'),
+        gear('#7a5a50', 'pink', 'Pink', '#e5a3b6'),
+      ],
+    },
   ],
   shoes: [
-    shoes('neon-ice', 'Neon ice', '#fff4ff', '#ff6fc4', '#8ff6ff'),
-    shoes('blackout', 'Blackout', '#2a2742', '#7a6cff', '#ff5fc4'),
-    shoes('cherry-pop', 'Cherry pop', '#e8304f', '#ffffff', '#ffe08a'),
-    shoes('slime', 'Slime', '#f2fff0', '#2c2a48', '#a6ff4d'),
-    shoes('gold-rush', 'Gold rush', '#ffc84a', '#ffffff', '#ff9a4d'),
-    shoes('cobalt', 'Cobalt', '#2f62f0', '#ffd24d', '#ffffff'),
-    shoes('bubblegum', 'Bubblegum', '#ff8ccc', '#ffffff', '#c79cff'),
-    shoes('lavender', 'Lavender', '#c8b4ff', '#5a3ac0', '#7dffd8'),
+    { id: 'none', name: 'None', meshes: ['skin_shoes', 'skin_ankles', 'lines_shoes', 'lines_ankles'], colours: [] },
+    {
+      id: 'sneakers', name: 'Sneakers', meshes: ['sneakers', 'sneakers_lines', 'soles', 'skin_ankles', 'lines_ankles'],
+      colours: [
+        colour('brown', 'Brown', '#726359', '#554c47', '#3f342d'),
+        colour('black', 'Black', '#3f3e45'),
+        colour('grey', 'Grey', '#9a9a9c'),
+        colour('white', 'White', '#f4f1ea'),
+        colour('red', 'Red', '#c94a45'),
+        colour('navy', 'Navy', '#3d4a72'),
+        colour('teal', 'Teal', '#3f8f90'),
+        colour('mustard', 'Mustard', '#d9a83f'),
+        colour('pink', 'Pink', '#ee9db4'),
+        colour('lilac', 'Lilac', '#b3a2dc'),
+      ],
+    },
+    {
+      id: 'sandals', name: 'Sandals', meshes: ['sandals', 'sandals_soles', 'sandals_foot', 'sandals_lines'], file: true,
+      colours: [
+        sandal('tan', 'Tan', '#d09d75', '#b9815c', '#51250f'),
+        sandal('brown', 'Brown', '#85583f'),
+        sandal('black', 'Black', '#45414a'),
+        sandal('white', 'White', '#f5f0e6'),
+        sandal('gold', 'Gold', '#e3c077'),
+        sandal('silver', 'Silver', '#c8ccd6'),
+        sandal('red', 'Red', '#cb514b'),
+        sandal('pink', 'Pink', '#f1acbe'),
+        sandal('sky', 'Sky blue', '#9ccae9'),
+        sandal('mint', 'Mint', '#a3dcc1'),
+      ],
+    },
+    {
+      id: 'boots', name: 'Boots', file: true,
+      meshes: ['boots', 'boots_lines', 'boots_laces', 'boots_soles', 'boots_shine', 'boots_shaft', 'boots_shaft_lines', 'boots_shaft_laces', 'boots_socks'],
+      next: { long: { hide: ['boots_shaft', 'boots_shaft_lines', 'boots_shaft_laces', 'boots_socks'], show: ['boots_slim', 'boots_slim_lines', 'boots_slim_laces'] } },
+      colours: [
+        gear('#575150', 'leather', 'Leather', '#62524a', '#4b3d36', '#251914'),
+        gear('#8c8a8c', 'black', 'Black', '#45434a'),
+        gear('#efe6d4', 'cognac', 'Cognac', '#9c5f3a'),
+        gear('#6f4f38', 'sand', 'Sand', '#d3b183'),
+        gear('#4b4a4c', 'white', 'White', '#f2ede3'),
+        gear('#4c4648', 'red', 'Red', '#b9443f'),
+        gear('#e6e1d6', 'navy', 'Navy', '#3f4c78'),
+        gear('#c9b48b', 'olive', 'Olive', '#6f7450'),
+        gear('#fbf3ee', 'pink', 'Pink', '#eda3b8'),
+        gear('#4a4458', 'lilac', 'Lilac', '#b5a5dd'),
+      ],
+    },
   ],
-  headwear: [
-    { id: 'headphones', name: 'Headphones' },
-    { id: 'cat-ears', name: 'Cat ears' },
-    { id: 'cap', name: 'Cap' },
-    { id: 'none', name: 'None' },
+  gloves: [
+    { id: 'none', name: 'None', meshes: ['skin_hands'], colours: [] },
+    {
+      id: 'gloves', name: 'Gloves', meshes: ['gloves', 'gloves_lines', 'gloves_bands', 'gloves_metal'], file: true,
+      colours: [
+        gear('#4c4543', 'red', 'Red', '#9a4f47', '#6b3632', '#2a1512'),
+        gear('#8c8a8c', 'black', 'Black', '#45434a'),
+        gear('#463a34', 'brown', 'Brown', '#8a5c40'),
+        gear('#6f4f38', 'sand', 'Sand', '#d3b183'),
+        gear('#4b4a4c', 'white', 'White', '#f2ede3'),
+        gear('#c6c9d4', 'navy', 'Navy', '#3f4c78'),
+        gear('#2f3a5c', 'sky', 'Sky blue', '#9fcbeb'),
+        gear('#3d4a45', 'mint', 'Mint', '#a9dec5'),
+        gear('#4a4048', 'pink', 'Pink', '#eda3b8'),
+        gear('#4a4458', 'lavender', 'Lavender', '#b9a9e0'),
+      ],
+    },
   ],
-  headwearColor: [
-    gear('ice', 'Ice', '#f4f0ff', '#3a2a78', '#6ff5ff'),
-    gear('blackout', 'Blackout', '#2a2742', '#17142c', '#ff5fc4'),
-    gear('cherry', 'Cherry', '#e02c4e', '#5c1030', '#ffd0a0'),
-    gear('hot-pink', 'Hot pink', '#ff6fc0', '#ffffff', '#fff27a'),
-    gear('cobalt', 'Cobalt', '#2f62f0', '#14265c', '#ffd24d'),
-    gear('lime', 'Lime', '#b6f03c', '#2a2648', '#b6f03c'),
-    gear('gold', 'Gold', '#ffc84a', '#6a3a14', '#fff0b0'),
-    gear('lavender', 'Lavender', '#c8b4ff', '#5a3ac0', '#7dffd8'),
-  ],
-  glasses: [
-    { id: 'none', name: 'None' },
-    { id: 'shades', name: 'Shades' },
-    { id: 'round', name: 'Round' },
-  ],
-} satisfies Record<string, Item[]>;
+} satisfies Record<string, Piece[]>;
+
+/** Three flat tones were not enough for her hair: its colour, its ends, the valleys of its waves, its inner side, crisp shadows, two kinds of
+ *  drawn lines, the light on it, and its contour. The eyebrows have three of their own: the hairs, the line below and the line on top. */
+export interface HairColour {
+  id: string; name: string;
+  main: string; end: string; low: string; under: string; dark: string; line: string; faint: string; shine: string; ink: string;
+  brow: [string, string, string];
+}
+export interface Hairstyle {
+  /** Also the name of its file in src/dancer/hair. */
+  id: string;
+  name: string;
+  /** How its shadows are stored: gradients, or shapes with an edge (materials.ts). */
+  shadows: 'soft' | 'crisp';
+}
+export const HAIRSTYLES: Hairstyle[] = [
+  { id: 'long', name: 'Long hair', shadows: 'soft' },
+  { id: 'ponytail', name: 'High ponytail', shadows: 'crisp' },
+  { id: 'twintails', name: 'Twin tails', shadows: 'crisp' },
+  { id: 'bob', name: 'Short bob', shadows: 'crisp' },
+  { id: 'braid', name: 'Side braid', shadows: 'crisp' },
+  { id: 'halfup', name: 'Half-up', shadows: 'crisp' },
+];
+/** For every hairstyle. The first one is the model sheet's; the others keep its steps between the tones. */
+export const HAIR_COLOURS: HairColour[] = [
+  { id: 'blonde', name: 'Blonde', main: '#f4e5c3', end: '#e2cfae', low: '#e3cba6', under: '#cdb190', dark: '#dabd97', line: '#7d5c43', faint: '#b8976f', shine: '#fdf6e2', ink: '#4d2b20', brow: ['#d6bd8e', '#8d6a50', '#6b4736'] },
+  { id: 'caramel', name: 'Caramel', main: '#dba46c', end: '#c98f58', low: '#c58a53', under: '#9f6b40', dark: '#ba7e4a', line: '#6b4027', faint: '#a06c40', shine: '#f5d6ab', ink: '#40220f', brow: ['#b9834f', '#80502f', '#5d3820'] },
+  { id: 'brown', name: 'Brown', main: '#8d6048', end: '#7c523c', low: '#784e39', under: '#573729', dark: '#6d4533', line: '#3a2219', faint: '#5b392a', shine: '#c79b7c', ink: '#2c1811', brow: ['#74503d', '#4f3225', '#38221a'] },
+  { id: 'black', name: 'Black', main: '#45414e', end: '#3b3743', low: '#37333f', under: '#28252e', dark: '#302c37', line: '#18161d', faint: '#28252e', shine: '#86819a', ink: '#141118', brow: ['#4a4552', '#312d38', '#201d25'] },
+  { id: 'copper', name: 'Copper', main: '#d96f43', end: '#c45e36', low: '#c05b34', under: '#934126', dark: '#b2512f', line: '#602717', faint: '#994527', shine: '#f8b288', ink: '#3f190e', brow: ['#b85d38', '#7f3a21', '#5c2817'] },
+  { id: 'silver', name: 'Silver', main: '#dfe1e8', end: '#cbced8', low: '#c6c9d5', under: '#a7abb9', dark: '#b8bcca', line: '#626577', faint: '#969aaa', shine: '#fbfcff', ink: '#363543', brow: ['#b9bcc8', '#7b7e8e', '#5b5d6d'] },
+  { id: 'pink', name: 'Pink', main: '#f7b6cb', end: '#eba0b9', low: '#e899b4', under: '#cb7a98', dark: '#dd89a7', line: '#8b425e', faint: '#c27291', shine: '#ffe6ee', ink: '#53233a', brow: ['#e092ac', '#a75a76', '#80415a'] },
+  { id: 'sky', name: 'Sky blue', main: '#a8d5f1', end: '#91c2e4', low: '#8abbdf', under: '#6997bf', dark: '#79abd2', line: '#386189', faint: '#6494be', shine: '#e8f7ff', ink: '#22395a', brow: ['#85b4d8', '#4f7ca5', '#375c82'] },
+  { id: 'lilac', name: 'Lilac', main: '#d0c0ee', end: '#bdabe2', low: '#b8a5dd', under: '#9683bf', dark: '#a794d0', line: '#5b4887', faint: '#907cb9', shine: '#f3ecff', ink: '#352a56', brow: ['#b09edb', '#7864a5', '#584680'] },
+  { id: 'mint', name: 'Mint', main: '#b5e8d2', end: '#9ed8bf', low: '#97d1b8', under: '#71ab92', dark: '#85c1a7', line: '#3d705c', faint: '#6da78e', shine: '#ecfff6', ink: '#1f4537', brow: ['#90c9ae', '#568d76', '#3c6a57'] },
+];
 
 export type Slot = keyof typeof WARDROBE;
 export const SLOTS = Object.keys(WARDROBE) as Slot[];
-/** The id worn in every slot. */
-export type DancerStyle = Record<Slot, string>;
+export const pieces = (slot: Slot): Piece[] => WARDROBE[slot];
 
-export const DEFAULT_STYLE: DancerStyle = {
-  skin: 'peach', eyes: 'violet', hair: 'side-pony', hairColor: 'ultraviolet', top: 'crop-jacket', topColor: 'holo',
-  bottom: 'leggings', bottomColor: 'midnight', shoes: 'neon-ice', headwear: 'headphones', headwearColor: 'ice', glasses: 'none',
-};
+/** The piece chosen in every slot, and the last colour chosen for each piece. `under`: the bottom she wears under a dress. It is kept apart from
+ *  the one she wears without, and so is the top, so all of that is back when the dress comes off. */
+export interface Outfit { hair: string; hairColour: string; worn: Record<Slot, string>; under: string; colours: Record<string, string> }
 
-/** Whether the player may wear an item. Everything is free for now; unlock rules go here. */
-export function isUnlocked(_slot: Slot, _id: string) {
-  return true;
-}
+/** T-shirt, pants and sneakers in the sheet's colours. */
+export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers', gloves: 'none' }, under: 'none', colours: {} });
 
-export const hasItem = (slot: Slot, id: unknown) => WARDROBE[slot].some((x) => x.id === id);
+/** Whether two pieces can be worn together. */
+export const goWith = (a: Piece, b: Piece) => ![[a, b], [b, a]].some(([x, y]) => x.skirt && (y.skirt || y.pouches));
 
-/** The item worn in a slot. */
-export const worn = <S extends Slot>(style: DancerStyle, slot: S) => (WARDROBE[slot] as Item[]).find((x) => x.id === style[slot]) as (typeof WARDROBE)[S][number];
-
-/** Turns whatever was saved into a complete, wearable style. */
-export function cleanStyle(raw: unknown): DancerStyle {
-  const from = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<Slot, unknown>>;
-  const out = { ...DEFAULT_STYLE };
+/** An outfit from saved data. Keeps what still exists; anything missing or broken goes back to the sheet's look. */
+export function cleanOutfit(raw: unknown): Outfit {
+  const from = (raw && typeof raw === 'object' ? raw : {}) as { [K in keyof Outfit]?: unknown };
+  const out = defaultOutfit();
+  const has = (list: { id: string }[], id: unknown): id is string => list.some((x) => x.id === id);
+  const at = (o: unknown, key: string) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[key] : undefined);
+  if (has(HAIRSTYLES, from.hair)) out.hair = from.hair;
+  if (has(HAIR_COLOURS, from.hairColour)) out.hairColour = from.hairColour;
   for (const slot of SLOTS) {
-    const id = from[slot];
-    if (hasItem(slot, id) && isUnlocked(slot, id as string)) out[slot] = id as string;
+    const piece = at(from.worn, slot);
+    if (has(pieces(slot), piece)) out.worn[slot] = piece;
+    for (const { id, colours } of pieces(slot)) {
+      const colour = at(from.colours, id);
+      if (has(colours, colour)) out.colours[id] = colour;
+    }
   }
-  return out;
+  if (has(pieces('bottom'), from.under)) out.under = from.under;
+  return fit(out);
 }
+
+export const hairOf = (outfit: Outfit) => ({
+  style: HAIRSTYLES.find((h) => h.id === outfit.hair) ?? HAIRSTYLES[0],
+  colour: HAIR_COLOURS.find((c) => c.id === outfit.hairColour) ?? HAIR_COLOURS[0],
+});
+
+export interface Worn { piece: Piece; colour?: Colour }
+/** The piece chosen in a slot and its colour, if it has any. For bottoms that is the one under the dress while she has a dress on. */
+export function worn(outfit: Outfit, slot: Slot): Worn {
+  const id = slot === 'bottom' && inDress(outfit) ? outfit.under : outfit.worn[slot];
+  const piece = pieces(slot).find((p) => p.id === id) ?? pieces(slot)[0];
+  return { piece, colour: piece.colours.find((c) => c.id === outfit.colours[piece.id]) ?? piece.colours[0] };
+}
+export const inDress = (outfit: Outfit) => outfit.worn.dress !== 'none';
+/** A dress takes the place of the top. */
+export const hidden = (outfit: Outfit, slot: Slot) => slot === 'top' && inDress(outfit);
+
+/** What she really has on. */
+export const shown = (outfit: Outfit): Worn[] => SLOTS.filter((slot) => !hidden(outfit, slot)).map((slot) => worn(outfit, slot));
+
+/** Every mesh a piece can show, whatever else she wears. */
+export const meshesOf = ({ meshes, next = {} }: Piece) => [...meshes, ...Object.values(next).flatMap(({ show = [] }) => show)];
+
+/** The meshes that show of an outfit. Everything that draws her or asks what she has on goes by this. */
+export function visible(outfit: Outfit): string[] {
+  const now = shown(outfit).map(({ piece }) => piece);
+  return [...new Set(now.flatMap((piece) => {
+    const changes = now.flatMap(({ is = [] }) => is.map((trait) => piece.next?.[trait] ?? {})), hide = changes.flatMap((c) => c.hide ?? []);
+    return [...piece.meshes, ...changes.flatMap((c) => c.show ?? [])].filter((name) => !hide.includes(name));
+  }))];
+}
+
+/** What a slot has for her now: under a dress nothing that has a skirt or pouches. */
+export const choices = (outfit: Outfit, slot: Slot) => pieces(slot).filter((p) => slot !== 'bottom' || !inDress(outfit) || goWith(worn(outfit, 'dress').piece, p));
+
+function put(outfit: Outfit, slot: Slot, id: string, under = inDress(outfit)) {
+  if (slot === 'bottom' && under) outfit.under = id;
+  else outfit.worn[slot] = id;
+}
+
+/** Takes off what doesn't go with something else she has on. `first` stays. */
+function fit(outfit: Outfit, first?: Slot) {
+  for (const slot of [...(first ? [first] : []), ...SLOTS]) for (const other of SLOTS) {
+    if (slot === other || hidden(outfit, slot) || hidden(outfit, other)) continue;
+    if (!goWith(worn(outfit, slot).piece, worn(outfit, other).piece)) put(outfit, other, 'none');
+  }
+  return outfit;
+}
+
+/** The outfit after she chose a piece. A dress goes on without anything under it, and a top instead of a dress.
+ *  `under`: whether a bottom is meant for under the dress, if she chose it a while ago. */
+export function choose(outfit: Outfit, slot: Slot, id: string, under = inDress(outfit)): Outfit {
+  const out = { ...outfit, worn: { ...outfit.worn } };
+  if (slot === 'dress' && !inDress(outfit)) out.under = 'none';
+  if (slot === 'top') out.worn.dress = 'none';
+  put(out, slot, id, under);
+  return fit(out, slot);
+}
+
+/** The outfit without pieces that are not there, because their files could not be loaded. */
+export const without = (outfit: Outfit, missing: (piece: Piece) => boolean) => SLOTS.reduce((o, slot) => (missing(worn(o, slot).piece) ? choose(o, slot, 'none') : o), outfit);

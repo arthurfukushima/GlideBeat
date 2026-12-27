@@ -17,12 +17,27 @@ import type { Playfield } from './playfield.ts';
 
 const LEAD_IN = 2.4;
 const TIPS: [number, number, string, string][] = [
+  [0, 16, 'Tap on the beat', 'Touch each circle as its ring closes in.'],
+  [17, 28, 'Follow the ribbon', 'Press the circle, then keep your thumb on the ball.'],
+  [29, 40, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
+  [41, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
+];
+const DUO_TIPS: typeof TIPS = [
+  [0, 15, 'A thumb for each side', 'Left thumb plays the left half, right thumb the right half.'],
+  [16, 21, 'Both at once', 'Tap linked circles together.'],
+  [22, 32, 'Follow the ribbon', 'Keep your thumb on the ball, on its own side of the line.'],
+  [33, 41, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
+  [42, 53, 'One holds, one taps', 'Keep the ribbon while the other thumb taps.'],
+  [54, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
+];
+/** The same warm-up as a street fight. */
+const FIGHT_TIPS: typeof TIPS = [
   [0, 16, 'Tap on the beat', 'Touch each enemy as its ring closes to knock it out.'],
   [17, 28, 'Drag them along', 'Press the enemy, then keep your thumb on it to the end of the ribbon.'],
   [29, 40, 'Throw the gold ones', 'Press, then swipe the way the arrow points.'],
   [41, 64, 'Put it together', 'Every note you miss is a hit you take.'],
 ];
-const DUO_TIPS: typeof TIPS = [
+const DUO_FIGHT_TIPS: typeof TIPS = [
   [0, 15, 'A thumb for each side', 'Left thumb fights the left half, right thumb the right half.'],
   [16, 21, 'Both at once', 'Tap linked enemies together.'],
   [22, 32, 'Drag them along', 'Keep your thumb on the enemy, on its own side of the line.'],
@@ -58,10 +73,10 @@ export class Session {
   readonly logic: GameLogic;
   readonly bots: Bot[];
   readonly mode: Mode;
-  /** One of these, depending on the mode. */
+  /** One of these in a fight, depending on the mode. */
   readonly brawl: Brawl | null = null;
   readonly duel: Duel | null = null;
-  private readonly fight: Fight;
+  private readonly fight: Fight | null = null;
   private readonly road: Road | null = null;
   state: 'play' | 'paused' | 'resuming' | 'failing' | 'ending' | 'over' = 'play';
   private readonly file: SongFile;
@@ -79,6 +94,8 @@ export class Session {
   private counted = 0;
   private lastMilestone = 0;
   private lastT = -LEAD_IN;
+  /** Beat time of the last dance move: the second tap of a pair must not start it again. */
+  private danced = -1;
   /** When the first target of each kind is due. */
   private readonly tips: { t: number; kind: keyof typeof BOSS_TIPS }[] = [];
   private knocked = false;
@@ -100,13 +117,13 @@ export class Session {
     this.hooks = o.hooks;
     this.mode = o.mode;
     this.spb = 60 / o.song.bpm;
-    this.logic = new GameLogic(o.chart, o.field.layout, (e) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial });
+    this.logic = new GameLogic(o.chart, o.field.layout, (e) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial, fight: o.mode !== 'dance' });
     const { sections } = o.file;
     const end = o.chart.notes[o.chart.notes.length - 1].end;
     if (o.mode === 'boss') {
       this.fight = this.duel = new Duel(this.logic, o.song.bpm, o.field.layout.mirror, sections);
       if (!save.bossMet) this.planTips();
-    } else {
+    } else if (o.mode === 'street') {
       // Less movement for players who asked for less flashing.
       this.road = new Road(sections, this.spb, end, save.settings.reducedFlash ? 0.5 : 1);
       this.fight = this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic, this.road, save.settings.reducedFlash));
@@ -125,7 +142,7 @@ export class Session {
     return this.chart.hands === 2;
   }
 
-  /** A boss has to be beaten; a street fight only has to be survived. */
+  /** A boss has to be beaten; a dance or a street fight only has to be survived. */
   get won() {
     return !this.duel || this.duel.hp <= 0;
   }
@@ -149,14 +166,14 @@ export class Session {
   start() {
     this.field.reset();
     this.stage.setFever(false);
-    this.stage.dancer.baseMood = 'cool';
+    this.stage.dancer.baseMood = this.fight ? 'cool' : 'smile';
     this.stage.dancer.relax(this.from - LEAD_IN);
     if (this.brawl) {
       this.stage.foes = this.brawl.foes;
       this.stage.drive(this.road, this.brawl);
     }
     this.stage.face(this.duel);
-    this.hud.show(true, this.song.tutorial, !!this.duel);
+    this.hud.show(true, this.song.tutorial, this.mode);
     audio.play(this.buffer, this.from, LEAD_IN);
     // On a timer, not per frame: real touches also arrive while a frame is being drawn.
     if (this.bots.length) this.botTimer = window.setInterval(() => this.state === 'play' && this.runBot(audio.songTime()), 4);
@@ -274,7 +291,7 @@ export class Session {
     const t = this.logic.time;
     const pan = 'x' in e ? (e.x / field.layout.width - 0.5) * 0.7 : 0;
     stage.tier = this.tier();
-    this.fight.on(e, { t, spb: this.spb, tier: stage.tier });
+    this.fight?.on(e, { t, spb: this.spb, tier: stage.tier });
     switch (e.k) {
       case 'arm':
         audio.sfx('tap', { gain: 0.6, pan });
@@ -288,7 +305,7 @@ export class Session {
       case 'tick':
         field.tick(e.x, e.y, e.ok, e.note);
         if (e.ok) {
-          audio.sfx(e.note.hue === 1 ? 'block' : 'light', { gain: e.note.hue === 1 ? 0.45 : 0.7, pan });
+          audio.sfx(!this.fight ? 'slide' : e.note.hue === 1 ? 'block' : 'light', { gain: e.note.hue === 1 ? 0.45 : 0.7, pan });
           if (!this.duel) stage.dancer.pulse(0.3);
         }
         break;
@@ -298,15 +315,25 @@ export class Session {
         field.hit(e.note, e.judge, e.x, e.y, { target, part: e.part });
         const { n } = e.note;
         if (e.judge === 'miss') {
-          audio.sfx('hurt', { gain: 1.2 });
-          this.hud.hurt(field.calm);
+          if (this.fight) {
+            audio.sfx('hurt', { gain: 1.2 });
+            this.hud.hurt(field.calm);
+          } else {
+            audio.sfx('miss', { gain: 0.6 });
+            stage.dancer.stumble(t, this.spb);
+          }
           this.lastMilestone = 0;
           break;
         }
         if (e.part !== 'tail') this.errors.push((t - n.t) * 1000);
         const gain = e.judge === 'perfect' ? 1 : e.judge === 'great' ? 0.85 : 0.6;
-        const heavy = e.part === 'flick' || e.part === 'tail';
-        audio.sfx(this.duel ? this.soundOf(this.duel, e.note, e.judge === 'good', e.part) : heavy ? 'heavy' : 'punch', { gain, pan });
+        const heavy = e.part === 'flick' || (!!this.fight && e.part === 'tail');
+        if (!this.fight) {
+          audio.sfx(e.part === 'flick' ? 'flick' : e.part === 'tail' ? 'end' : 'tap', { gain, pan });
+          if (e.part === 'tail' || (this.duo && n.t === this.danced)) stage.dancer.pulse(0.5);
+          else stage.dancer.trigger(n.move, { judge: e.judge, t, spb: this.spb, hold: n.end - t, tier: this.tier(), accent: n.accent });
+          if (e.part !== 'tail') this.danced = n.t;
+        } else audio.sfx(this.duel ? this.soundOf(this.duel, e.note, e.judge === 'good', e.part) : heavy ? 'heavy' : 'punch', { gain, pan });
         stage.hit(heavy ? 0.9 : n.accent ? 0.6 : 0.28);
         const c = this.logic.board.combo;
         const step = c >= 100 ? 50 : 25;
@@ -330,11 +357,13 @@ export class Session {
       case 'failed':
         this.state = 'failing';
         this.wait = 1.5;
-        this.fight.over = true;
-        this.hud.close();
-        // The camera steps back, so the targets left no longer cover their enemies.
-        field.el.classList.add('gone');
-        stage.release();
+        if (this.fight) {
+          this.fight.over = true;
+          this.hud.close();
+          // The camera steps back, so the targets left no longer cover their enemies.
+          field.el.classList.add('gone');
+          stage.release();
+        }
         this.lastT = t;
         audio.windDown(1);
         stage.setFever(false);
@@ -354,7 +383,7 @@ export class Session {
       if (this.keys.size) this.steerKeys(t);
       logic.update(t);
       this.follow(t);
-      this.fight.update(t, dt);
+      this.fight?.update(t, dt);
       if (this.duel) this.hear(this.duel);
       if (this.duel?.beaten && !this.knocked) this.knockOut();
       if (this.state === 'play' && logic.finished && t > this.lastEnd + 0.45) this.finish();
@@ -377,7 +406,8 @@ export class Session {
     } else if (this.state === 'failing' || this.state === 'ending') {
       const before = this.wait;
       this.wait -= dt;
-      this.fight.update(this.lastT, dt);
+      this.fight?.update(this.lastT, dt);
+      if (!this.fight && this.state === 'failing' && this.wait < 1.25) stage.dancer.stumble(this.lastT + (1.5 - this.wait), this.spb);
       if (this.duel) this.hear(this.duel);
       if (this.duel?.beaten && !this.knocked) this.knockOut();
       if (this.brawl && this.state === 'failing' && before >= 1.2 && this.wait < 1.2) stage.dancer.freeze('down', this.lastT + 0.3, 0.4);
@@ -418,7 +448,7 @@ export class Session {
     }
     if (this.song.tutorial) {
       const b = t / this.spb;
-      const tip = (this.duo ? DUO_TIPS : TIPS).find(([a, z]) => b >= a - 3 && b < z);
+      const tip = (this.fight ? (this.duo ? DUO_FIGHT_TIPS : FIGHT_TIPS) : this.duo ? DUO_TIPS : TIPS).find(([a, z]) => b >= a - 3 && b < z);
       this.hud.caption(tip?.[2] ?? '', tip?.[3] ?? '');
     } else if (this.tips.length) this.showTip(t);
   }
@@ -483,8 +513,10 @@ export class Session {
     const { board } = this.logic;
     this.stage.setFever(false);
     this.field.fever = 0;
-    this.fight.over = true;
-    this.stage.release();
+    if (this.fight) {
+      this.fight.over = true;
+      this.stage.release();
+    }
     if (this.duel) {
       // Her last beam takes its time.
       this.wait = this.won ? 4.1 : 2.7;
@@ -493,8 +525,10 @@ export class Session {
       if (!this.won) this.hud.banner('BOSS WINS');
       return;
     }
-    this.stage.dancer.goTo(0, 0);
-    this.stage.dancer.faceTo(0);
+    if (this.brawl) {
+      this.stage.dancer.goTo(0, 0);
+      this.stage.dancer.faceTo(0);
+    }
     this.stage.dancer.trigger('victory', { t: this.time, spb: this.spb, tier: 1 });
     this.stage.confetti(130);
     this.stage.fireworks(1.6);

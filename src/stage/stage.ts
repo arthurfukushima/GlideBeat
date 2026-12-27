@@ -4,8 +4,11 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { Quality } from '../core/store.ts';
-import { Dancer, J } from '../dancer/dancer.ts';
+import { Dancer } from '../dancer/dancer.ts';
+import { J } from '../dancer/joints.ts';
 import { look } from '../dancer/materials.ts';
+import type { Clothes, DancerFile } from '../dancer/model.ts';
+import { hairOf, type Outfit } from '../dancer/wardrobe.ts';
 import type { Effects, Foe, Spot } from '../fight/brawl.ts';
 import { Director } from '../fight/director.ts';
 import type { Actor, Duel, Hit } from '../fight/duel.ts';
@@ -25,10 +28,15 @@ import { noiseTexture, Street } from './street.ts';
 import { Trails } from './trail.ts';
 
 type Level = 'high' | 'medium' | 'low';
-/** The lens for the menus, which flatters her. The fight has a wider one. */
+/** The lens for dancing and the menus, which flatters her. The fight has a wider one. */
 const LENS = 30;
-/** How the character is framed: over her shoulder while playing, or full height behind menus. */
-export type Shot = 'play' | 'title' | 'select' | 'results' | 'style' | 'styleHead';
+/** How the dancer is framed: top half while dancing, over her shoulder in a fight, or full height behind menus. */
+export type Shot = 'dance' | 'fight' | 'title' | 'select' | 'results' | 'style' | 'styleHair' | 'styleShoes' | 'styleGloves';
+/** Metres that must stay visible, the height in the middle of the frame, and how steeply the camera looks down. */
+const FRAMES: Record<Exclude<Shot, 'fight'>, { w: number; h: number; y: number; pitch?: number }> = {
+  dance: { w: 1.85, h: 2.2, y: 0.92 }, title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 },
+  style: { w: 1.35, h: 3.1, y: 0.4 }, styleHair: { w: 0.8, h: 1.5, y: 1.1 }, styleShoes: { w: 0.7, h: 1.15, y: -0.14, pitch: 0.22 }, styleGloves: { w: 0.95, h: 1.5, y: 0.92 },
+};
 
 interface Beam { pivot: THREE.Object3D; flare: THREE.Mesh; phase: number; base: THREE.Vector2; amp: number }
 
@@ -50,7 +58,7 @@ interface Chase {
 }
 
 export class Stage implements Effects {
-  readonly dancer = new Dancer();
+  readonly dancer: Dancer;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(LENS, 1, 0.1, 130);
@@ -58,7 +66,7 @@ export class Stage implements Effects {
   private bloom: UnrealBloomPass | null = null;
   private readonly beams: Beam[] = [];
   private readonly ring: THREE.Mesh;
-  /** The dance stage behind the menus, and the street of the fight. */
+  /** The dance stage, also behind the menus, and the street of the fight. */
   private readonly hall = new THREE.Group();
   private readonly street = new Street();
   private road: Road | null = null;
@@ -108,7 +116,10 @@ export class Stage implements Effects {
   private flash = 0;
   private rainbow = 0;
   private fever = false;
+  private camYaw = 0;
   private camPitch = 0.05;
+  private wantYaw = 0;
+  private wantPitch = 0.05;
   private camX = 0;
   private shot: Shot = 'title';
   private readonly view = { dist: 5, y: 0.7 };
@@ -119,7 +130,9 @@ export class Stage implements Effects {
   /** How far down the screen the targets begin, from 0 to 1. */
   split = 0.4;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, dancer: DancerFile, hair: DancerFile, clothes: Clothes, outfit: Outfit) {
+    this.dancer = new Dancer(dancer, hair, hairOf(outfit).style);
+    this.dancer.wear(outfit, clothes);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#05040f');
     this.spar = new Spar(this.dancer);
@@ -166,7 +179,7 @@ export class Stage implements Effects {
     this.ring.position.set(0, 2.5, -0.9);
     this.ring.rotation.x = Math.PI / 2 - 0.12;
 
-    // Spotlights: four from the ceiling, four from the floor behind the fighter.
+    // Spotlights: four from the ceiling, four from the floor behind the dancer.
     const cone = new THREE.CylinderGeometry(0.035, 0.52, 4.2, 28, 1, true).translate(0, -2.1, 0);
     const flareGeo = new THREE.PlaneGeometry(0.75, 0.75);
     const spots: [number, number, number, number, number, number][] = [
@@ -212,17 +225,17 @@ export class Stage implements Effects {
   setShot(shot: Shot) {
     if (shot === this.shot) return;
     this.glide = shot.startsWith('style') && this.shot.startsWith('style');
-    const sharpness = (shot === 'play') !== (this.shot === 'play');
+    const sharpness = (shot === 'fight') !== (this.shot === 'fight');
     this.shot = shot;
     if (sharpness) this.rebuild();
   }
 
   private rebuild() {
-    // The fight fills the screen and has to stay smooth, so it is drawn a little less sharp than the menus.
-    const dpr = Math.min(devicePixelRatio || 1, (this.shot === 'play' ? { high: 1.6, medium: 1.2, low: 1 } : { high: 2, medium: 1.4, low: 1 })[this.level]);
+    // The fight fills the screen and has to stay smooth, so it is drawn a little less sharp than the rest.
+    const dpr = Math.min(devicePixelRatio || 1, (this.shot === 'fight' ? { high: 1.6, medium: 1.2, low: 1 } : { high: 2, medium: 1.4, low: 1 })[this.level]);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
-    this.measure(Math.tan(((this.shot !== 'play' ? LENS : FOV) * Math.PI) / 360));
+    this.measure(Math.tan(((this.shot !== 'fight' ? LENS : FOV) * Math.PI) / 360));
     this.composer?.dispose();
     this.bloom?.dispose();
     this.composer = null;
@@ -269,11 +282,13 @@ export class Stage implements Effects {
     this.target.energy = energy;
     if (kind !== this.kind) {
       this.kind = kind;
+      this.wantYaw = { intro: 0, verse: -0.16, build: 0.14, drop: 0, bridge: 0.22, finale: -0.08 }[kind];
+      this.wantPitch = { intro: 0.05, verse: 0.06, build: 0.0, drop: -0.02, bridge: 0.12, finale: -0.02 }[kind];
       if ((kind === 'drop' || kind === 'finale') && !this.duel) {
         this.confetti(70);
-        this.sparks.fire(this.shot === 'play' ? 0.5 : 1.6);
+        this.sparks.fire(this.shot === 'fight' ? 0.5 : 1.6);
         this.punch = 1;
-        this.flash = this.calm ? 0.1 : 0.25;
+        this.flash = this.calm ? 0.1 : this.shot === 'fight' ? 0.25 : 0.5;
       }
     }
   }
@@ -399,14 +414,21 @@ export class Stage implements Effects {
   setFever(on: boolean) {
     this.fever = on;
     if (on) {
-      this.sparks.fire(0.6);
+      const fight = this.shot === 'fight';
+      this.sparks.fire(fight ? 0.6 : 1.8);
       this.confetti(80);
-      this.flash = this.calm ? 0.1 : 0.3;
+      this.flash = this.calm ? 0.1 : fight ? 0.3 : 0.55;
     }
   }
 
-  warm() {
+  /** Gets everything ready that a dance or a fight will draw. */
+  warm(fight: boolean) {
     this.confettiFx.warm();
+    if (fight) this.warmFight();
+    void this.compile();
+  }
+
+  private warmFight() {
     this.impacts.burst(0, 1, 0, 1, HIT[0]);
     this.trails.warm();
     this.foes = Shadows.sample();
@@ -415,7 +437,21 @@ export class Stage implements Effects {
     const still: Actor = { x: 0.5, y: 0, z: 0, yaw: 0, tilt: 0, pose: 'loom', acts: 0, start: 0, blend: 0.1, snap: 0, swing: null, flash: 0, heat: 1, solid: 1, hurt: 0.5, air: false };
     giant.update(still, 0.5, 0, 0, 1, 1 / 60);
     this.heavens.group.visible = true;
-    this.renderer.compile(this.scene, this.camera);
+  }
+
+  /** Gets clothes from a file ready while she still wears others. Otherwise their first picture would take a few hundred milliseconds. */
+  async take(file: DancerFile) {
+    this.dancer.model.take(file);
+    await this.compile();
+  }
+
+  /** The graphics card does this beside its other work, unless something has to be drawn that is not ready. */
+  private compile() {
+    // Shaders depend on what they draw to: the screen, or the picture that the glow is added to.
+    this.renderer.setRenderTarget(this.composer?.readBuffer ?? null);
+    const done = this.renderer.compileAsync(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    return done;
   }
 
   /** Everything has been drawn once: the stage is empty again. */
@@ -427,15 +463,15 @@ export class Stage implements Effects {
   }
 
   confetti(n: number, rain = false) {
-    // During play a lot of it would hide the targets.
-    this.confettiFx.burst(this.shot === 'play' ? Math.round(n * 0.25) : n, rain);
+    // In a fight a lot of it would hide the targets.
+    this.confettiFx.burst(this.shot === 'fight' ? Math.round(n * 0.25) : n, rain);
   }
 
   fireworks(seconds: number) {
     this.sparks.fire(seconds);
   }
 
-  /** The chest of the fighter, or of the boss, in CSS pixels relative to the stage canvas. */
+  /** The chest of the dancer, or of the boss, in CSS pixels relative to the stage canvas. */
   heartOnScreen(boss = false): [number, number] {
     if (boss && this.duel) v.copy(this.spar.giant.joints[J.waist]).lerp(this.spar.giant.joints[J.neck], 0.5).project(this.camera);
     else v.copy(this.dancer.heart).project(this.camera);
@@ -480,9 +516,9 @@ export class Stage implements Effects {
 
     // Character lighting follows the stage.
     this.dancer.setLook(cA, cB, this.rainbow);
-    look.uKey.value.set('#ffffff').lerp(cL, 0.16);
-    look.uAmbient.value.copy(cL).lerp(cG, 0.25).multiplyScalar(0.72).addScalar(0.16);
-    const play = this.shot === 'play';
+    look.uKey.value.set('#ffffff').lerp(cL, 0.06);
+    this.dancer.viewer.copy(this.camera.position);
+    const play = this.shot === 'fight';
     // Whatever doesn't run along with her falls behind.
     const { moved } = this;
     moved.x = moved.y = 0;
@@ -577,27 +613,27 @@ export class Stage implements Effects {
 
   private frame(dt: number, beat: number) {
     this.punch *= Math.exp(-dt * 7);
-    const play = this.shot === 'play';
-    this.hall.visible = !play;
-    if (!this.duel || !play) this.street.group.visible = play;
-    lights.uMid.value = play ? 0.9 : -0.2;
-    lights.uQuiet.value = play ? 1 : 0;
-    if (play) return this.follow(dt);
+    const { shot } = this, fight = shot === 'fight';
+    this.hall.visible = !fight;
+    if (!this.duel || !fight) this.street.group.visible = fight;
+    lights.uMid.value = fight ? 0.9 : -0.2;
+    lights.uQuiet.value = fight ? 1 : 0;
+    if (shot === 'fight') return this.follow(dt);
     const slow = 1 - Math.exp(-dt * 1.6);
-    this.camPitch += (0.03 - this.camPitch) * slow;
+    const free = shot !== 'dance', F = FRAMES[shot];
+    this.camYaw += ((free ? 0 : this.wantYaw) - this.camYaw) * slow;
+    this.camPitch += ((free ? F.pitch ?? 0.03 : this.wantPitch) - this.camPitch) * slow;
     const cam = this.camera;
     const aspect = this.width / this.height;
-    // Metres that must stay visible, and where the fighter sits in the frame (0 = bottom, 1 = top).
-    const F = { title: { w: 1.75, h: 2.3, y: 0.72 }, select: { w: 2.1, h: 2.2, y: 0.02 }, results: { w: 1.85, h: 2.2, y: 0.1 }, style: { w: 1.35, h: 3.1, y: 0.4 }, styleHead: { w: 0.62, h: 1.16, y: 1.2 } }[this.shot as Exclude<Shot, 'play'>];
     const tan = Math.tan((LENS * Math.PI) / 360);
     const move = this.glide ? 1 - Math.exp(-dt * 7) : 1;
     this.view.dist += (Math.max(F.h / 2 / tan, F.w / 2 / (tan * aspect)) - this.view.dist) * move;
     this.view.y += (F.y - this.view.y) * move;
     const { y } = this.view;
     const dist = this.view.dist * (1 - this.punch * (this.calm ? 0.015 : 0.045));
-    const yaw = Math.sin(beat * 0.098) * 0.07;
+    const yaw = this.camYaw + Math.sin(beat * 0.098) * 0.07;
     const pitch = this.camPitch + Math.sin(beat * 0.061) * 0.02;
-    // Follow the fighter sideways so lunges stay in frame.
+    // Follow the dancer sideways so slides and lunges stay in frame.
     this.camX += (this.dancer.heart.x * 0.55 - this.camX) * (1 - Math.exp(-dt * 5));
     cam.fov = LENS;
     cam.aspect = aspect;

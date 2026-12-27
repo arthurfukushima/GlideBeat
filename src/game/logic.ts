@@ -90,11 +90,11 @@ export class GameLogic {
   private assistUntil = -Infinity;
   private skipped = 0;
 
-  constructor(chart: Chart, layout: Layout, emit: (e: GameEvent) => void, o: { noFail?: boolean; difficulty?: Difficulty } = {}) {
+  constructor(chart: Chart, layout: Layout, emit: (e: GameEvent) => void, o: { noFail?: boolean; difficulty?: Difficulty; fight?: boolean } = {}) {
     this.layout = layout;
     this.emit = emit;
     this.noFail = !!o.noFail || chart.difficulty === 'easy';
-    this.board = new ScoreBoard(chart.difficulty);
+    this.board = new ScoreBoard(chart.difficulty, o.fight);
     this.tickLen = 30 / chart.bpm;
     this.duo = chart.hands === 2;
     this.notes = chart.notes.map((n, index) => ({

@@ -63,6 +63,16 @@ export function mergeCues(cues: Cue[]): Cue[] {
   return [...by.values()].sort((a, b) => a.beat - b.beat);
 }
 
+/** Where a beat sits on the straight grid: in triplet songs the last third is the 8th note, the middle one a 16th. */
+const straight = (song: SongDef, beat: number) => {
+  if (!song.triplet) return beat;
+  const third = Math.round(beat * 3);
+  return Math.floor(third / 3) + (third % 3) / 4;
+};
+
+/** Slider lengths are whole multiples of this many beats. */
+export const slideSnap = (song: SongDef, difficulty: Difficulty) => (song.triplet ? 1 / 3 : difficulty === 'hard' ? 0.25 : 0.5);
+
 /** Pick which moments become notes, bar by bar, strongest first. */
 export function selectRhythm(song: SongDef, cues: Cue[], st: Style, rules: Rules, spb: number): Plan[] {
   const chosen: Cue[] = [];
@@ -73,11 +83,14 @@ export function selectRhythm(song: SongDef, cues: Cue[], st: Style, rules: Rules
     const cap = Math.max(1, Math.round((st.density[0] + (st.density[1] - st.density[0]) * sec.energy) * 4 * spb));
     const local = cues.filter((c) => Math.floor(c.beat / 4 + 1e-6) === bar);
     const score = (c: Cue) => {
-      const p = Math.round((c.beat % 4) * 4);
+      const p = Math.round((straight(song, c.beat) % 4) * 4);
       const m = p === 0 ? 1 : p === 8 ? 0.92 : p % 4 === 0 ? 0.85 : p % 2 === 0 ? 0.6 : 0.42;
       return c.weight * (1 - st.metric + st.metric * m) + m * 0.15;
     };
-    const ranked = local.filter((c) => Math.abs(c.beat / st.grid - Math.round(c.beat / st.grid)) < 0.13 / st.grid).sort((a, b) => score(b) - score(a));
+    const ranked = local.filter((c) => {
+      const u = straight(song, c.beat) / st.grid;
+      return Math.abs(u - Math.round(u)) < 0.13 / st.grid;
+    }).sort((a, b) => score(b) - score(a));
     let n = 0;
     for (const c of ranked) {
       if (n >= cap) break;
@@ -229,7 +242,7 @@ function buildChart(song: SongDef, songCues: Cue[], difficulty: Difficulty, seed
     // A slider either holds a long note, or glides through the next few notes and ends on one of them.
     const calm = sec.kind === 'bridge';
     const lastCue = c.tail.length ? c.tail[c.tail.length - 1] : c.beat + c.dur;
-    const snap = (difficulty === 'hard' ? 0.25 : 0.5) * spb;
+    const snap = slideSnap(song, difficulty) * spb;
     const holdEnd = Math.min(Math.max(lastCue, c.beat + Math.min(c.dur, 4)) * spb, startOf(i + 1) - rules.minGap);
     let slideDur = Math.floor((holdEnd - t) / snap + 1e-3) * snap;
     let absorb = 0;

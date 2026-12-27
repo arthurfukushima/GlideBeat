@@ -111,7 +111,7 @@ class AudioEngine {
     this.source = null;
   }
 
-  /** Tape-stop effect for running out of HP. The song clock freezes at once. */
+  /** Tape-stop effect for running out of energy or HP. The song clock freezes at once. */
   windDown(seconds = 0.9) {
     this.frozen = this.songTime();
     this.playing = false;

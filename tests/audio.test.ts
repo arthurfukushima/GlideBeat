@@ -59,5 +59,6 @@ describe.skipIf(!hasFfmpeg).concurrent.each(ALL_SONGS.map((s) => [s.id, s] as co
     console.log(`${id}: peak ${peak.toFixed(2)}, kick offset ms (min/median/max) ${errors[0].toFixed(1)} / ${errors[errors.length >> 1].toFixed(1)} / ${errors.at(-1)!.toFixed(1)}`);
     expect(errors.length).toBeGreaterThan(5);
     expect(Math.abs(errors[errors.length >> 1])).toBeLessThan(4);
-  });
+    // All songs share one clock here, so the limit covers the whole list.
+  }, 60_000);
 });

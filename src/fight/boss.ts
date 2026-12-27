@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BONES, J, JOINTS, type Lead, solve } from '../dancer/dancer.ts';
+import { BONES, J, JOINTS, type Lead, solve } from '../dancer/joints.ts';
 import { look } from '../dancer/materials.ts';
 import { HIM } from './contact.ts';
 import type { Actor } from './duel.ts';

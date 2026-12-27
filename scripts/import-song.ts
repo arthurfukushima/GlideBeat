@@ -56,7 +56,7 @@ for (const name of ['vocals', 'drums'] as const) {
 
 const grid = findGrid(tracks.drums ?? tracks.mix, tracks.mix, number('bpm'), number('downbeat') ?? 0);
 const bar = 240 / grid.bpm;
-console.log(`${grid.bpm} BPM   first bar at ${grid.start.toFixed(3)} s   drift ${grid.drift.toFixed(1)} ms   on the grid ${(grid.fit * 100).toFixed(0)}%   swing ${grid.swing.toFixed(2)}`);
+console.log(`${grid.bpm} BPM   first bar at ${grid.start.toFixed(3)} s   drift ${grid.drift.toFixed(1)} ms   on the grid ${(grid.fit * 100).toFixed(0)}%   swing ${grid.swing.toFixed(2)}${grid.triplet ? '   triplets' : ''}`);
 if (grid.downbeat[0] - grid.downbeat[1] < 0.6) console.log('Not sure which beat starts the bar. Listen, and use --downbeat 1, 2 or 3 if it is wrong.');
 if ((grid.drift > MAX_DRIFT_MS || grid.fit < MIN_FIT) && !o.force) {
   stop('The tempo is not steady enough, so notes would slip off the beat. Try another take, a different --bpm, or --force.');
@@ -68,13 +68,13 @@ const available = Math.floor((tracks.mix.length / SR - start) / bar + 0.02);
 const bars = number('bars') ?? Math.min(available, Math.floor(DEFAULT_SECONDS / bar)) - (Math.min(available, Math.floor(DEFAULT_SECONDS / bar)) % 4);
 if (!Number.isInteger(bars) || bars < 4 || bars > available) stop(`Pick between 4 and ${available} bars`);
 
-const range = { bpm: grid.bpm, start, bars, swing: grid.swing };
+const range = { bpm: grid.bpm, start, bars, swing: grid.swing, triplet: grid.triplet };
 const cues = findCues(tracks, range);
-const analysis: Analysis = { bpm: grid.bpm, bars, start: Math.round(start * 1e5) / 1e5, mix: mixFile, cues };
+const analysis: Analysis = { bpm: grid.bpm, bars, start: Math.round(start * 1e5) / 1e5, mix: mixFile, ...(grid.triplet && { triplet: true }), cues };
 writeFileSync(`${dir}analysis.json`, JSON.stringify(analysis));
 
 console.log(`${bars} bars, ${(bars * bar).toFixed(1)} s, ${cues.length} playable moments. Saved ${dir}analysis.json`);
-console.log(`\nFor src/songs/ (check the sections against the song):\n\n  recorded: true,\n  bpm: ${grid.bpm},\n  bars: ${bars},\n  sections: [`);
+console.log(`\nFor src/songs/ (check the sections against the song):\n\n  recorded: true,\n  bpm: ${grid.bpm},\n  bars: ${bars},\n${grid.triplet ? '  triplet: true,\n' : ''}  sections: [`);
 for (const s of draftSections(tracks, range)) {
   console.log(`    { kind: '${s.kind}', bar: ${s.bar}, bars: ${s.bars}, energy: ${s.energy}, palette: ${s.palette} }, // from ${(start + s.bar * bar).toFixed(1)} s in the recording`);
 }

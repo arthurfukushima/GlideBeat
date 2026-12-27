@@ -25,7 +25,7 @@ const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** A fight without a screen. The hero moves the way the real one does. */
 function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Road | null, calm = false } = {}) {
-  const layout = makeLayout(360, 640, mirror, 0, hands);
+  const layout = makeLayout(360, 640, mirror, 0, hands, 'street');
   const events: GameEvent[] = [];
   const at: Spot = { x: 0, z: 0 };
   const place: Spot = { x: 0, z: 0 };
@@ -57,7 +57,7 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Ro
   const g: GameLogic = new GameLogic(c, layout, (e) => {
     events.push(e);
     brawl.on(e, { t: g.time, spb: 60 / c.bpm, tier: 0 });
-  });
+  }, { fight: true });
   const floor = new Floor(g, road, calm);
   const impact = (x: number, _y: number, z: number) => {
     seen.impacts++;
@@ -106,7 +106,7 @@ function play(c: Chart, mode: BotMode, hands: Hands, road: Road | null = null) {
 
 describe('HP', () => {
   it('starts full, and only a miss takes some', () => {
-    const b = new ScoreBoard('normal');
+    const b = new ScoreBoard('normal', true);
     expect(b.hp).toBe(1);
     b.add('miss', 0);
     expect(b.hp).toBeCloseTo(0.89);
@@ -114,7 +114,7 @@ describe('HP', () => {
     expect(b.hp).toBeCloseTo(0.89);
   });
   it('comes back with Perfect and Great, up to full', () => {
-    const b = new ScoreBoard('hard');
+    const b = new ScoreBoard('hard', true);
     b.add('miss', 0);
     b.add('perfect', 0);
     expect(b.hp).toBeCloseTo(0.91);
@@ -125,7 +125,7 @@ describe('HP', () => {
   });
   it('runs out on Normal and Hard but never on Easy', () => {
     const after = (d: Chart['difficulty'], misses: number) => {
-      const b = new ScoreBoard(d);
+      const b = new ScoreBoard(d, true);
       for (let i = 0; i < misses; i++) b.add('miss', 0);
       return b.hp;
     };
@@ -232,7 +232,7 @@ describe.each(SCREENS)('seen over her shoulder at %i x %i', (w, h) => {
   });
   it.each([1, 2] as const)('has the body of every enemy right behind its note, on open street (%i hands)', (hands) => {
     for (const mirror of [false, true]) {
-      const l = makeLayout(w, h, mirror, 0, hands);
+      const l = makeLayout(w, h, mirror, 0, hands, 'street');
       for (const [x, y] of [[0, 0], [1, 0], [0.5, 0.5], [0, 1], [1, 1]]) {
         const [px, py] = toPx(l, x, y);
         const at = view.spot(px, py);

@@ -1,3 +1,4 @@
+import type { Mode } from '../core/store.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
 import { ICON } from './icons.ts';
 
@@ -15,7 +16,8 @@ export class Hud {
       <div class="hud-top">
         <div class="hud-left">
           <div class="hp" data-k="hpBox" role="img" aria-label="Health">${ICON.heart}<div><i class="lost" data-k="hpLost"></i><i data-k="hp"></i></div></div>
-          <div class="hud-score"><b data-k="score">0</b><span><em data-k="acc">100.0%</em><em class="kos" aria-label="Enemies beaten">${ICON.fist}<i data-k="kos">0</i></em></span></div>
+          <div class="hud-score"><b data-k="score">0</b><span><em data-k="acc">100.0%</em><em class="kos" aria-label="Enemies beaten">${ICON.fist}<i data-k="kos">0</i></em></span>
+            <div class="energy" data-k="energyBox">${ICON.heart}<div><i data-k="energy"></i></div></div></div>
         </div>
         <button class="icon-btn" data-act="pause" aria-label="Pause">${ICON.pause}</button>
       </div>
@@ -29,10 +31,11 @@ export class Hud {
     for (const n of el.querySelectorAll<HTMLElement>('[data-k]')) this.q.set(n.dataset.k!, n);
   }
 
-  show(on: boolean, tutorial = false, boss = false) {
+  show(on: boolean, tutorial = false, mode: Mode = 'dance') {
     this.el.hidden = !on;
     this.el.classList.toggle('tutorial', tutorial);
-    this.el.classList.toggle('boss', boss);
+    this.el.classList.toggle('fight', mode !== 'dance');
+    this.el.classList.toggle('boss', mode === 'boss');
     this.el.classList.remove('done');
     this.shown = 0;
     this.last.clear();
@@ -47,16 +50,17 @@ export class Hud {
 
   /** Runs every overlay animation once, hidden by the loading screen, to avoid a stall mid-song. */
   warm(frame: number) {
-    if (frame === 0) this.show(true, false, true);
+    if (frame === 0) this.show(true, false, 'boss');
+    this.el.classList.toggle('fight', frame % 3 > 0);
     const box = this.q.get('comboBox')!;
     box.classList.toggle('on', frame % 12 < 9);
     box.classList.toggle('hot', frame % 8 > 3);
-    this.q.get('hpBox')!.classList.toggle('low', frame % 10 > 4);
+    for (const k of ['hpBox', 'energyBox']) this.q.get(k)!.classList.toggle('low', frame % 10 > 4);
     this.q.get('feverBox')!.classList.toggle('on', frame % 6 > 2);
     this.q.get('score')!.textContent = (7 ** (frame % 8)).toLocaleString('en-US');
     this.q.get('acc')!.textContent = `${(100 - frame * 1.7).toFixed(1)}%`;
     this.q.get('combo')!.textContent = `${frame * 7}x`;
-    for (const k of ['progress', 'hp', 'hpLost', 'boss', 'bossLost', 'fever']) this.q.get(k)!.style.transform = `scaleX(${Math.min(1, frame / 36).toFixed(3)})`;
+    for (const k of ['progress', 'energy', 'hp', 'hpLost', 'boss', 'bossLost', 'fever']) this.q.get(k)!.style.transform = `scaleX(${Math.min(1, frame / 36).toFixed(3)})`;
     if (frame % 5 === 0) this.replay('combo', 'bump');
     if (frame === 2) this.banner('READY?');
     if (frame === 6) this.hurt(false);
@@ -65,7 +69,7 @@ export class Hud {
     if (frame === 32) this.count('3');
     if (frame === 44) {
       box.className = 'hud-combo';
-      this.q.get('hpBox')!.classList.remove('low');
+      for (const k of ['hpBox', 'energyBox']) this.q.get(k)!.classList.remove('low');
       this.q.get('feverBox')!.classList.remove('on');
       this.show(false);
     }
@@ -112,7 +116,8 @@ export class Hud {
     this.bar('hp', b.hp);
     // The same length, but it follows late: the difference is the damage just taken.
     this.bar('hpLost', b.hp);
-    this.flag('hpBox', 'low', b.hp < 0.3);
+    this.bar('energy', b.hp);
+    for (const k of ['hpBox', 'energyBox']) this.flag(k, 'low', b.hp < 0.3);
     this.text('kos', String(b.kos));
     if (bossHp !== undefined) {
       this.bar('boss', bossHp);
