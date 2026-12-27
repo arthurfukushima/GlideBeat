@@ -40,6 +40,10 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 #field { width: 100%; height: 100%; touch-action: none; pointer-events: none; }
 #field.live { pointer-events: auto; }
 #field.gone { opacity: 0; transition: opacity 0.3s 0.25s; }
+/* In a boss battle the camera goes everywhere. The targets stay on the same dark ground below it. */
+#veil { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.4s; background: linear-gradient(#080a2000 calc(var(--split) - 6%), #080a2099 calc(var(--split) - 1.5%), #080a20ee calc(var(--split) + 2%), #080a20 calc(var(--split) + 6%), #060717 100%); }
+#veil::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; top: calc(var(--split) + 1%); background: radial-gradient(ellipse 120% 26% at 50% 26%, #2a2f7a55, #0a0c2600), radial-gradient(ellipse 120% 40% at 50% 112%, #1c1f5a88, #0a0c2600); }
+#veil.on { opacity: 1; transition: none; }
 #shade { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.35s; background: linear-gradient(#070926b0 0, #05040f00 17%, #05040f00 34%, #070926d9 56%, #070926f2 72%); }
 #shade.on { opacity: 1; }
 #screens { position: absolute; inset: 0; pointer-events: none; }

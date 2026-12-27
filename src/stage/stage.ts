@@ -7,17 +7,21 @@ import type { Quality } from '../core/store.ts';
 import { Dancer, J } from '../dancer/dancer.ts';
 import { look } from '../dancer/materials.ts';
 import type { Effects, Foe, Spot } from '../fight/brawl.ts';
+import { Director } from '../fight/director.ts';
 import type { Actor, Duel, Hit } from '../fight/duel.ts';
-import * as ringside from '../fight/ringside.ts';
 import type { Road } from '../fight/road.ts';
 import { Shadows } from '../fight/shadows.ts';
 import { BACK, FOV, HIGH, PITCH } from '../fight/shoulder.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
+import { Fx } from './fx.ts';
+import { Heavens } from './heavens.ts';
+import { Lens } from './lens.ts';
 import { Confetti, Impacts, Sparks } from './particles.ts';
 import { Spar } from './spar.ts';
+import { Spectacle } from './spectacle.ts';
 import { BACKDROP, BEAM, FLARE, FLOOR, glow, lights, PANEL, TUBE } from './shaders.ts';
-import { Street } from './street.ts';
+import { noiseTexture, Street } from './street.ts';
 import { Trails } from './trail.ts';
 
 type Level = 'high' | 'medium' | 'low';
@@ -32,6 +36,8 @@ const cA = new THREE.Color(), cB = new THREE.Color(), cL = new THREE.Color(), cG
 const cF = new THREE.Color(), cT = new THREE.Color();
 const v = new THREE.Vector3();
 const HIT = ['#4fe6ff', '#ff5fc4', '#ffc44d'];
+/** High above the street, the scene stays this many metres above zero: below that, everything is a reflection. */
+const RIDE = 5;
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 
 /** What the camera has to know about the fight. */
@@ -61,7 +67,7 @@ export class Stage implements Effects {
   private wide = 0;
   private over = false;
   /** Metres the scene ran ahead of whatever isn't moving along with it, in the last frame. */
-  private readonly moved = { x: 0, z: 0 };
+  private readonly moved = { x: 0, y: 0, z: 0 };
   private aside = 0;
   /** Metres down the street, what to add to the road's own count, and the speed. */
   private travel = 0;
@@ -72,11 +78,21 @@ export class Stage implements Effects {
   private readonly sparks = new Sparks();
   private readonly impacts = new Impacts();
   private readonly shadows = new Shadows();
-  /** The boss battle, and the camera at its side. */
+  /** The boss battle: both fighters, their camera, what their powers look like and what is around them. */
   private readonly spar: Spar;
-  private readonly eye = new ringside.Ringside();
+  private readonly director = new Director();
+  private readonly fx: Fx;
+  private readonly lens = new Lens();
+  private readonly heavens: Heavens;
+  private readonly spectacle: Spectacle;
+  private readonly wake = new Trails();
+  private readonly wakeOf: THREE.Vector3[];
   private duel: Duel | null = null;
-  private readonly focus = { x: 0, z: 0 };
+  /** What the scene is centred on, in metres of the fight, and how far the street is below it. */
+  private readonly focus = { x: 0, y: 0, z: 0 };
+  private down = 0;
+  /** Keeps the targets on dark ground, whatever the camera does. */
+  private readonly veil = document.getElementById('veil');
   private readonly trails = new Trails();
   /** Enemies to draw. */
   foes: readonly (Foe | null)[] = [];
@@ -107,8 +123,15 @@ export class Stage implements Effects {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor('#05040f');
     this.spar = new Spar(this.dancer);
+    const noise = noiseTexture();
+    this.fx = new Fx(noise);
+    this.heavens = new Heavens(noise);
+    this.spectacle = new Spectacle(this.fx, this.lens, this.spar, this.director, this.impacts);
+    this.wakeOf = [J.waist, J.wrist, J.wrist + 1, J.ankle, J.ankle + 1].map((i) => this.spar.giant.joints[i]);
     const { scene, hall } = this;
-    scene.add(hall, this.spar.giant.group, this.street.group);
+    scene.add(hall, this.spar.giant.group, this.street.group, this.heavens.group, this.fx.mesh, this.wake.mesh);
+    this.wake.mesh.visible = this.fx.mesh.visible = false;
+    this.wake.mesh.renderOrder = 6;
     const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, order = 0) => {
       const m = new THREE.Mesh(geo, mat);
       m.renderOrder = order;
@@ -182,7 +205,7 @@ export class Stage implements Effects {
   resize(width: number, height: number) {
     this.width = Math.max(1, Math.round(width));
     this.height = Math.max(1, Math.round(height));
-    this.eye.resize(this.width, this.height, this.split);
+    this.director.resize(this.width, this.height, this.split);
     this.rebuild();
   }
 
@@ -199,14 +222,12 @@ export class Stage implements Effects {
     const dpr = Math.min(devicePixelRatio || 1, (this.shot === 'play' ? { high: 1.6, medium: 1.2, low: 1 } : { high: 2, medium: 1.4, low: 1 })[this.level]);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
-    // Pixels for one metre, a metre away.
-    const metre = (this.height * dpr) / 2 / Math.tan(((this.shot !== 'play' ? LENS : this.duel ? ringside.FOV : FOV) * Math.PI) / 360);
-    this.sparks.scale.value = metre * 0.86;
-    this.impacts.scale.value = metre;
+    this.measure(Math.tan(((this.shot !== 'play' ? LENS : FOV) * Math.PI) / 360));
     this.composer?.dispose();
     this.bloom?.dispose();
     this.composer = null;
     this.bloom = null;
+    this.fx.plain = this.level === 'low';
     if (this.level === 'low') return;
     const rt = new THREE.WebGLRenderTarget(this.width * dpr, this.height * dpr, { type: THREE.HalfFloatType, samples: this.level === 'high' ? 4 : 0 });
     this.composer = new EffectComposer(this.renderer, rt);
@@ -215,7 +236,29 @@ export class Stage implements Effects {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(this.width / 2, this.height / 2), 0.42, 0.55, 0.92);
     this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
+    this.composer.addPass(this.duel ? this.lens.pass : new OutputPass());
+  }
+
+  /** Sizes of points on the screen, for a lens with this tangent of half its angle. */
+  private measure(tan: number) {
+    // Pixels for one metre, a metre away.
+    const metre = (this.height * this.renderer.getPixelRatio()) / 2 / tan;
+    this.sparks.scale.value = metre * 0.86;
+    this.impacts.scale.value = metre;
+  }
+
+  /** Draws only the part of the picture that can be seen: from the top down to a share of the height. */
+  private crop(shown: number) {
+    const { renderer, composer, width, height } = this;
+    const low = Math.floor(height * (1 - Math.min(1, shown)));
+    renderer.setScissorTest(low > 0);
+    renderer.setScissor(0, low, width, height - low);
+    if (!composer) return;
+    const dpr = renderer.getPixelRatio();
+    for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+      rt.scissorTest = low > 0;
+      rt.scissor.set(0, Math.floor(low * dpr), rt.width, rt.height);
+    }
   }
 
   setPalette(p: Palette, kind: SectionKind, energy: number) {
@@ -226,7 +269,7 @@ export class Stage implements Effects {
     this.target.energy = energy;
     if (kind !== this.kind) {
       this.kind = kind;
-      if (kind === 'drop' || kind === 'finale') {
+      if ((kind === 'drop' || kind === 'finale') && !this.duel) {
         this.confetti(70);
         this.sparks.fire(this.shot === 'play' ? 0.5 : 1.6);
         this.punch = 1;
@@ -265,18 +308,42 @@ export class Stage implements Effects {
     this.duel = duel;
     this.street.suit(duel ? 'boss' : 'play');
     this.rebuild();
+    this.veil?.classList.toggle('on', !!duel);
+    this.heavens.group.visible = !!duel;
     if (!duel) {
+      this.crop(1);
       this.spar.stop();
+      this.air(false);
+      this.fx.mesh.visible = this.wake.mesh.visible = false;
+      this.dancer.group.visible = true;
+      this.camera.clearViewOffset();
+      this.street.group.visible = true;
       this.street.look(HIGH, BACK, PITCH, FOV, 0.45);
       return;
     }
     this.over = false;
     this.street.crossings = [];
-    this.eye.resize(this.width, this.height, this.split);
-    this.eye.reset();
+    // Colours everywhere: down here there are no targets.
+    this.street.look(HIGH, BACK, PITCH, FOV, 9);
+    this.director.resize(this.width, this.height, this.split);
+    this.director.calm = this.lens.calm = this.fx.calm = this.spectacle.calm = this.calm;
+    this.director.reset();
     this.spar.start();
-    this.focus.x = this.focus.z = 0;
+    this.spectacle.start();
+    this.heavens.warming = 4;
+    this.wake.warm();
+    Object.assign(this.focus, { x: 0, y: 0, z: 0 });
+    this.down = 0;
+    this.lastHeight = duel.voyage.height;
   }
+
+  /** Off the ground nobody has a shadow or a reflection. */
+  private air(on: boolean) {
+    this.spar.giant.air = on;
+    this.dancer.reflection.visible = !on;
+    for (const m of this.dancer.shadowMeshes) m.visible = !on;
+  }
+  private lastHeight = 0;
 
   /** What was measured whenever a blow of the boss battle landed, for tests and tuning. */
   get touches() {
@@ -298,6 +365,7 @@ export class Stage implements Effects {
   /** The last note is over, or she is down: the camera steps back. */
   release() {
     this.over = true;
+    this.veil?.classList.remove('on');
   }
 
   /** Moves the camera, the hero and the fight down the street. Returns the metres of this frame. */
@@ -344,8 +412,9 @@ export class Stage implements Effects {
     this.foes = Shadows.sample();
     const { giant } = this.spar;
     giant.group.visible = true;
-    const still: Actor = { x: 0.5, y: 0, z: 0, yaw: 0, tilt: 0, pose: 'loom', acts: 0, start: 0, blend: 0.1, snap: 0, swing: null, flash: 0, heat: 1, solid: 1, hurt: 0.5 };
-    giant.update(still, 0.5, 0, 1, 1 / 60);
+    const still: Actor = { x: 0.5, y: 0, z: 0, yaw: 0, tilt: 0, pose: 'loom', acts: 0, start: 0, blend: 0.1, snap: 0, swing: null, flash: 0, heat: 1, solid: 1, hurt: 0.5, air: false };
+    giant.update(still, 0.5, 0, 0, 1, 1 / 60);
+    this.heavens.group.visible = true;
     this.renderer.compile(this.scene, this.camera);
   }
 
@@ -353,6 +422,7 @@ export class Stage implements Effects {
   warmed() {
     this.foes = [];
     this.spar.giant.group.visible = false;
+    this.heavens.group.visible = false;
     this.spar.giant.reset();
   }
 
@@ -415,63 +485,101 @@ export class Stage implements Effects {
     const play = this.shot === 'play';
     // Whatever doesn't run along with her falls behind.
     const { moved } = this;
-    moved.x = 0;
+    moved.x = moved.y = 0;
     const duel = play ? this.duel : null;
     moved.z = play && !duel ? this.advance(t, dt) : 0;
-    if (duel) this.settleOn(duel, dt);
     this.dancer.walking = play && this.road ? Math.max(0, this.pace - (this.chase?.falling ?? 0)) : 0;
     look.uShaded.value += ((play && !this.over ? this.chase?.shaded ?? 0 : 0) - look.uShaded.value) * (1 - Math.exp(-dt * 14));
-    if (duel) this.spar.draw(duel, this.focus.x, this.focus.z, beat, dt, energy, this.contact);
+    if (duel) this.battle(duel, beat, dt, energy);
     else this.dancer.update(t, beat, dt, energy);
-    if (play) this.trails.update(dt, lights.uTime.value, this.dancer.body, cT.copy(cL).lerp(cA, 0.5), this.rainbow, moved);
+    if (play) this.trails.update(dt, lights.uTime.value, this.dancer.body, cT.copy(cL).lerp(cA, 0.5), this.rainbow, moved, duel ? 0.9 : this.rainbow);
     else this.trails.mesh.visible = false;
     this.shadows.draw(this.foes, dt);
-    this.impacts.update(dt, moved);
+    if (!duel) this.impacts.update(dt, moved);
     this.confettiFx.update(dt, moved);
     this.sparks.color.value.copy(cL).lerp(cB, 0.3);
     this.sparks.update(dt, lights.uTime.value, moved);
     this.frame(dt, beat);
 
     this.flash *= Math.exp(-dt * 5);
-    if (this.bloom) this.bloom.strength = 0.36 + energy * 0.16 + this.flash * 0.9 + this.punch * 0.12;
+    if (this.bloom) this.bloom.strength = duel ? 0.2 + energy * 0.08 + this.punch * 0.06 : 0.36 + energy * 0.16 + this.flash * 0.9 + this.punch * 0.12;
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     this.watch(dt);
   }
 
-  /** The camera stays in the middle of the scene, so the street and everything in the air move the other way. */
-  private settleOn(duel: Duel, dt: number) {
-    const { eye, focus, moved, spar } = this;
+  /** One frame of a boss battle. The fight stays in the middle of the scene, so everything else moves the other way. */
+  private battle(duel: Duel, beat: number, dt: number, energy: number) {
+    const { director, focus, moved, spar, spectacle, fx, lens, heavens, street } = this;
+    const { voyage } = duel;
+    const news = duel.news.splice(0);
+    for (const n of news) director.hear(n);
     // With the last target gone, the fight has the whole screen.
-    eye.open = this.over ? 1 : 0;
-    const { x, z } = eye.update(duel.her, duel.him, dt);
-    moved.x = focus.x - x;
-    moved.z = focus.z - z;
-    focus.x = x;
-    focus.z = z;
-    spar.giant.shift(v.set(moved.x, 0, moved.z));
-    this.street.update(-z, -x);
+    director.open = this.over ? 1 : 0;
+    const eye = director.update(duel, dt);
+
+    const ride = Math.min(RIDE, voyage.height);
+    const { x, z } = director.focus;
+    const rose = -ride - focus.y;
+    this.down = voyage.height - ride;
+    Object.assign(moved, { x: focus.x - x, y: -rose - (voyage.height - this.lastHeight), z: focus.z - z });
+    this.lastHeight = voyage.height;
+    Object.assign(focus, { x, y: -ride, z });
+    // He is carried along, and the air pulls at his coat.
+    spar.giant.shift(v.set(moved.x, -rose, moved.z), Math.max(-0.05, Math.min(0.05, -voyage.speed * dt * 0.07)));
+    this.air(voyage.height > 0.02);
+    spectacle.tier = this.tier;
+    spectacle.move(duel, focus, -this.down, moved);
+    fx.move(moved);
+    this.impacts.update(dt, moved);
+
+    this.point(eye);
+    const yaw = Math.sin(eye.yaw), deep = Math.cos(eye.yaw);
+    const grounded = voyage.shown === 'street';
+    street.group.visible = grounded;
+    street.clear = { x: yaw, z: deep };
+    if (grounded) street.update(-z, duel.home.x - x, this.down);
+    heavens.update(voyage, this.camera, eye.yaw, director.back, focus, this.down, dt, energy, this.calm);
+
+    spar.draw(duel, focus, beat, dt, energy, this.contact);
+    for (const n of news) spectacle.hear(n, duel);
+    fx.begin(dt, lights.uTime.value, beat);
+    spectacle.draw(duel, dt, energy, moved);
+    fx.end();
+    this.wake.update(dt, lights.uTime.value, this.wakeOf, cF.set('#a04dff'), 0, moved, duel.him.solid > 0.5 ? 0.9 : 0);
+
+    const [hx, hy] = director.see((duel.her.x + duel.him.x) / 2, (duel.her.y + duel.him.y) / 2 + 1 + voyage.height, (duel.her.z + duel.him.z) / 2);
+    lens.update(dt, lights.uTime.value, this.width / this.height, hx, 1 - hy);
+    this.crop(director.line > this.split + 0.005 || this.over ? 1 : this.split + 0.1);
+  }
+  /** How well she is doing: 0 to 3, where 3 is Fever. */
+  tier = 0;
+
+  /** The camera of a boss battle, where the director wants it. */
+  private point(eye: Director['eye']) {
+    const { camera: cam, focus, width: w, height: h } = this;
+    cam.aspect = w / h;
+    cam.fov = (2 * Math.atan(eye.tan) * 180) / Math.PI;
+    // The middle of the picture is above the targets, not in the middle of the screen.
+    cam.setViewOffset(w, h, 0, (0.5 - eye.cy) * h, w, h);
+    cam.position.set(eye.x - focus.x, eye.y - this.down, eye.z - focus.z);
+    cam.rotation.order = 'YXZ';
+    cam.rotation.set(-eye.pitch, eye.yaw, eye.roll);
+    cam.updateMatrixWorld();
+    this.measure(eye.tan);
   }
 
   /** A blow of the boss battle meets a body, or an arm that stops it. */
   private readonly contact = (hit: Hit, hers: boolean, at: THREE.Vector3) => {
-    const { x, y, z } = at;
-    const { impacts, calm } = this;
-    if (hit.kind === 'dodge') return;
-    if (hit.kind === 'hurt') this.hurt(x, y, z);
-    else if (hit.kind === 'hit') this.impact(x, y, z, 0.5 + hit.power * 0.8, 0);
-    else {
-      impacts.burst(x, y, z, 0.35 + 0.35 * hit.power, hers ? '#ff9ad8' : '#bff3ff', calm, 0.8);
-      if (!calm) impacts.ring(x, y, z, 0.5 + 0.5 * hit.power, hers ? '#ff9ad8' : '#8fe9ff');
-    }
-    if (hit.power >= 0.75) this.punch = Math.max(this.punch, 1);
+    this.spectacle.contact(hit, hers, at);
+    if (hit.power >= 0.75 && hit.kind !== 'dodge') this.punch = Math.max(this.punch, 1);
   };
 
   private frame(dt: number, beat: number) {
     this.punch *= Math.exp(-dt * 7);
     const play = this.shot === 'play';
     this.hall.visible = !play;
-    this.street.group.visible = play;
+    if (!this.duel || !play) this.street.group.visible = play;
     lights.uMid.value = play ? 0.9 : -0.2;
     lights.uQuiet.value = play ? 1 : 0;
     if (play) return this.follow(dt);
@@ -504,7 +612,7 @@ export class Stage implements Effects {
   /** Over her shoulder. All of its movement is in the street and in her, so an enemy stays exactly where it is touched. */
   private follow(dt: number) {
     const cam = this.camera;
-    if (this.duel) return this.watchDuel();
+    if (this.duel) return;
     if (this.over) this.wide += (1 - this.wide) * (1 - Math.exp(-dt * 3.2));
     const k = this.wide;
     const { x, z } = this.dancer.position;
@@ -514,21 +622,6 @@ export class Stage implements Effects {
     cam.rotation.set(-mix(PITCH, 0.12, k), 0, 0);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
-  }
-
-  private watchDuel() {
-    const { camera: cam, eye } = this;
-    const { back, pitch } = eye.shot;
-    cam.fov = ringside.FOV;
-    cam.aspect = this.width / this.height;
-    // Heavy blows jolt the camera a little. Never the targets, which are not part of the scene.
-    const jolt = this.calm ? 0 : this.punch * 0.022;
-    const time = lights.uTime.value;
-    cam.position.set(Math.sin(time * 71) * jolt, ringside.HIGH + Math.sin(time * 93 + 1) * jolt, back);
-    cam.rotation.set(-pitch, 0, 0);
-    cam.updateProjectionMatrix();
-    cam.updateMatrixWorld();
-    this.street.look(ringside.HIGH, back, pitch, ringside.FOV, eye.line - 0.01);
   }
 
   /** In automatic quality, step down when frames stay slow. */

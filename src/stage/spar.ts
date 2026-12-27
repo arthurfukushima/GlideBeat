@@ -2,10 +2,10 @@
 // or heel of whoever strikes to the exact spot where it meets the other one.
 
 import * as THREE from 'three';
-import type { Dancer, Lead } from '../dancer/dancer.ts';
+import { type Dancer, J, type Lead } from '../dancer/dancer.ts';
 import { Giant } from '../fight/boss.ts';
-import { ballAt, ballPast, ballRadius, type Build, clearance, HER, HIM, type Limb, limbJoints, meet, type Part, sideways } from '../fight/contact.ts';
-import type { Actor, Duel, Grip, Hit } from '../fight/duel.ts';
+import { ballAt, ballPast, ballRadius, type Build, clearance, HER, HIM, type Limb, limbJoints, meet, type Part, sideOf, sideways } from '../fight/contact.ts';
+import type { Actor, Duel, Grip, Hit, Missile } from '../fight/duel.ts';
 
 const v = () => new THREE.Vector3();
 const WHOLE: Part[] = ['head', 'chest', 'belly', 'arm0', 'arm1', 'shin0', 'shin1'];
@@ -74,10 +74,29 @@ class Steer implements Lead {
     return best;
   }
 }
-const tmp = v();
+const tmp = v(), tmp2 = v();
 
 /** What was measured when a blow landed. */
 export interface Touch extends Hit { hers: boolean; gap: number }
+
+/** The way of a spell, in metres of the fight: it leaves the hands at `from` and is due at `to`. */
+export interface Flight { from: THREE.Vector3; to: THREE.Vector3; at: THREE.Vector3; dir: THREE.Vector3; loose: boolean; aimed: boolean; hers: boolean }
+/** Half the width of a blade, and how thick each of them is. */
+const EDGE = 0.45;
+const THICK: Partial<Record<Missile['spell'], number>> = { scythe: 0.03, lance: 0.05, quake: 0.12 };
+
+/** The middle of what a spell is aimed at. */
+export function aim(parts: readonly Part[], b: Build, j: readonly THREE.Vector3[], out: THREE.Vector3) {
+  out.set(0, 0, 0);
+  for (const p of parts) {
+    if (p === 'head') tmp.copy(j[J.head]);
+    else if (p === 'arm0' || p === 'arm1') tmp.lerpVectors(j[J.elbow + sideOf(b, p === 'arm0' ? 0 : 1)], j[J.wrist + sideOf(b, p === 'arm0' ? 0 : 1)], 0.6);
+    else if (p === 'shin0' || p === 'shin1') tmp.lerpVectors(j[J.knee + sideOf(b, p === 'shin0' ? 0 : 1)], j[J.ankle + sideOf(b, p === 'shin0' ? 0 : 1)], 0.5);
+    else tmp.lerpVectors(j[J.waist], j[J.neck], p === 'chest' ? 0.55 : 0.1);
+    out.addScaledVector(tmp, 1 / parts.length);
+  }
+  return out;
+}
 
 export class Spar {
   readonly giant = new Giant();
@@ -90,6 +109,10 @@ export class Spar {
   private readonly where = v();
   private closest = Infinity;
   private last: Grip | null = null;
+  /** Every spell in the air, by its number. */
+  readonly flights = new Map<number, Flight>();
+  /** What the scene is centred on. */
+  private readonly centre = v();
 
   constructor(dancer: Dancer) {
     this.dancer = dancer;
@@ -98,6 +121,7 @@ export class Spar {
   start() {
     this.acts = -1;
     this.touches.length = 0;
+    this.flights.clear();
     this.dancer.rail = this.rail;
     this.giant.reset();
     this.giant.group.visible = true;
@@ -112,12 +136,15 @@ export class Spar {
   }
 
   /**
-   * Draws both. The scene is centred on (cx, cz). `land` is told where a blow meets the body, in the scene.
+   * Draws both. The scene is centred on `c`. `land` is told where a blow meets the body, in the scene.
    */
-  draw(duel: Duel, cx: number, cz: number, beat: number, dt: number, energy: number, land: (hit: Hit, hers: boolean, at: THREE.Vector3) => void) {
+  draw(duel: Duel, c: { x: number; y: number; z: number }, beat: number, dt: number, energy: number, land: (hit: Hit, hers: boolean, at: THREE.Vector3) => void) {
     const { steer, giant, dancer } = this;
     const { grip, her, him, now } = duel;
-    steer.grip = grip;
+    this.centre.copy(c);
+    const { x: cx, z: cz } = c;
+    // Nobody has to be led anywhere to throw something.
+    steer.grip = grip?.spell ? null : grip;
     const hers = grip?.hers ?? true;
     // Whoever is struck comes first: the other one aims at where they really are.
     if (hers) {
@@ -133,12 +160,13 @@ export class Spar {
       giant.lead = steer;
       this.him(him, cx, cz, now, dt);
     }
+    this.fly(duel);
     if (!grip) return;
-    const gap = steer.measure(hers ? dancer.joints : giant.joints, this.where);
+    const gap = grip.spell ? this.pass(grip) : steer.measure(hers ? dancer.joints : giant.joints, this.where);
     // A blow that is dodged must not touch her on its whole way.
     if (grip !== this.last) this.closest = Infinity;
     this.last = grip;
-    if (grip.dodged && grip.k > 0.5) this.closest = Math.min(this.closest, gap);
+    if (grip.dodged && grip.k > (grip.spell ? 0 : 0.5)) this.closest = Math.min(this.closest, gap);
     const { hit } = grip;
     if (!hit) {
       const touch = this.touches[this.touches.length - 1];
@@ -151,6 +179,57 @@ export class Spar {
     land(hit, hers, this.where);
   }
 
+  /** Moves every spell along. It is aimed at her until she jumps out of the way. */
+  private fly(duel: Duel) {
+    const { flights, centre } = this;
+    for (const id of flights.keys()) if (!duel.missiles.some((m) => m.id === id)) flights.delete(id);
+    for (const m of duel.missiles) {
+      let f = flights.get(m.id);
+      if (!f) flights.set(m.id, (f = { from: v(), to: v(), at: v(), dir: v(), loose: false, aimed: false, hers: m.hers }));
+      const [me, mine] = m.hers ? [HER, this.dancer.joints] : [HIM, this.giant.joints];
+      const [you, theirs, foe] = m.hers ? [HIM, this.giant.joints, duel.him] : [HER, this.dancer.joints, duel.her];
+      if (!f.loose) {
+        f.from.set(0, 0, 0);
+        for (const l of m.limbs) f.from.addScaledVector(ballAt(mine, me, l, tmp2), 1 / m.limbs.length);
+        f.from.add(centre);
+        f.loose = m.u !== null;
+      }
+      if (!m.dodged || !f.aimed) {
+        f.aimed = true;
+        aim(m.parts, you, theirs, f.to).add(centre);
+        // Blades keep to their own height.
+        if (THICK[m.spell]) f.to.set(foe.x, foe.y + m.high, foe.z);
+        f.dir.subVectors(f.to, f.from).normalize();
+        f.to.addScaledVector(f.dir, -0.12 * you.size);
+      }
+      if (m.spell === 'quake') f.from.y = f.to.y;
+      f.at.lerpVectors(f.from, f.to, m.u ?? 0);
+    }
+  }
+
+  /** Metres between a blade and whoever it passes, and where that is. */
+  private pass(grip: Grip) {
+    const { where, centre } = this;
+    const [you, theirs] = grip.hers ? [HIM, this.giant.joints] : [HER, this.dancer.joints];
+    const m = grip.missile;
+    const f = m && this.flights.get(m.id);
+    if (!m || !f || !grip.dodged) {
+      aim(grip.parts, you, theirs, where);
+      if (f) where.addScaledVector(f.dir, -0.12);
+      return 0;
+    }
+    where.subVectors(f.at, centre);
+    const wide = m.spell === 'lance' ? 0 : EDGE;
+    let best = Infinity;
+    for (const s of [-1, -0.5, 0, 0.5, 1]) {
+      tmp2.copy(where);
+      tmp2.x -= f.dir.z * s * wide;
+      tmp2.z += f.dir.x * s * wide;
+      best = Math.min(best, clearance(tmp2, THICK[m.spell] ?? 0.1, theirs, you, WHOLE));
+    }
+    return best;
+  }
+
   private her(a: Actor, cx: number, cz: number, now: number, beat: number, dt: number, energy: number) {
     const { dancer, rail } = this;
     if (a.acts !== this.acts) {
@@ -158,7 +237,7 @@ export class Spar {
       dancer.freeze(a.pose, a.start, a.blend, a.snap);
     }
     rail.x = a.x - cx;
-    rail.y = a.y;
+    rail.y = a.y - this.centre.y;
     rail.z = a.z - cz;
     rail.yaw = a.yaw;
     rail.flip = -a.tilt;
@@ -167,6 +246,6 @@ export class Spar {
   }
 
   private him(a: Actor, cx: number, cz: number, now: number, dt: number) {
-    this.giant.update(a, a.x - cx, a.z - cz, now, dt);
+    this.giant.update(a, a.x - cx, a.y - this.centre.y, a.z - cz, now, dt);
   }
 }

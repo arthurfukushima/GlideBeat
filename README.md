@@ -42,7 +42,8 @@ The fight is in the upper half of the screen and the targets are below it. The c
 | Ribbon, blue or pink | Press it, then drag it along the ribbon | A flurry of her blows, or she keeps her guard up against his | The flurry breaks off |
 
 - His health bar runs out on the last note, which knocks him out, if your accuracy is 60% or more. With less he is still standing: he wins, and the result isn't saved as a best score. This also goes for Easy.
-- Turns are about four notes long. He winds up before each of his blows.
+- Turns are about four notes long. He winds up before each of his blows. In some turns they step apart and throw spells instead. The targets work the same way.
+- The battle follows the song. It starts on the street, rises above the clouds at the first drop, crashes back down when the song calms, and for the finale the sky itself breaks.
 - With two hands, colours mean attack and defence as well, not left and right. Linked targets are double blows and double blocks.
 
 ### Street
@@ -119,7 +120,12 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 - Whose turn it is, and which move answers which note: `src/fight/bout.ts`.
 - Timing of wind-ups, contacts and pushes, how far apart they stand, and the ending: `src/fight/duel.ts`.
 - Accuracy it takes to beat him: `BEATS_BOSS` in `src/game/scoring.ts`.
-- The camera, which keeps both in the picture above the targets: `src/fight/ringside.ts`. Where the targets begin: `src/game/layout.ts`.
+- Where the battle goes: `src/fight/saga.ts`. It starts on the street, takes off with the first `drop` of a song, comes back down when the song calms, and breaks through the sky for its `finale`.
+- The camera: `src/fight/director.ts`. `SHOTS` has the angles and `PICKS` says which of them suit which moment. It cuts on the beat, and always keeps both whole in the picture above the targets. Where the targets begin: `src/game/layout.ts`.
+- Spells: the entries with a `spell` in `src/fight/exchanges.ts`. How often they fly: `planSpells` in `src/fight/bout.ts`.
+- How spells, auras, wings and explosions look: `src/stage/spectacle.ts` decides what appears and when, `src/stage/fx.ts` draws it all in one go. Sky, clouds, floating rocks and the black hole: `src/stage/heavens.ts`.
+- Shock waves, speed lines and the frames in two colours when a heavy blow lands: `src/stage/lens.ts`. **Reduced flashing** turns those frames off and calms the camera. Low graphics quality goes without all three.
+- Sounds: `src/music/sfx.ts`.
 - How he looks: `src/fight/boss.ts`.
 - Open `/dev-duets.html` while the dev server runs to see every pair of moves frame by frame, with the measured distance between the two at contact. `?only=her.jab,his,dodge.up` picks some of them, `&judge=good` shows a sloppy tap and `&judge=miss` a miss.
 

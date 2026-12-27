@@ -12,7 +12,7 @@ const style = cleanStyle(Object.fromEntries((q.get('style') ?? '').split(',').ma
 const each = q.get('each') as Slot | null;
 const cells = each
   ? WARDROBE[each].map((x) => ({ label: x.name, pose: only?.[0] ?? 'hipPop', style: { ...style, [each]: x.id } }))
-  : (only ?? Object.keys(POSES).filter((n) => !n.endsWith('R'))).map((pose) => ({ label: pose, pose, style }));
+  : (only ?? Object.keys(POSES).filter((n) => !/[R~]$/.test(n))).map((pose) => ({ label: pose, pose, style }));
 const cols = Number(q.get('cols') ?? (only || each ? Math.min(4, cells.length) : 9));
 const rows = Math.ceil(cells.length / cols);
 const W = innerWidth;

@@ -18,11 +18,16 @@ const SIDE = 2.3;
 /** The stretch of road in view: from behind the camera to where it is lost in the haze. */
 const LENGTH = 92;
 /** Metres of road behind the middle of the scene: as far as the camera ever is, and a bit. */
-const BEHIND = { play: 4, boss: 14 };
+const BEHIND = { play: 4, boss: 24 };
+/** How much bigger the street of a boss battle is. */
+const SIZE = { play: 1, boss: 1.35 };
 
 const f = (x: number) => x.toFixed(4);
 
 const COMMON = /* glsl */ `
+  /** Where a pixel is, in metres of the street: a boss battle is fought on a wider one, and high above it. */
+  uniform float uSize, uDown;
+  #define at ((vW + vec3(0.0, uDown, 0.0)) / uSize)
   uniform float uTravel, uAside;
   /** The camera: height, distance, sine and cosine of the way it looks down. Then its lens, and where the targets begin. */
   uniform vec4 uEye;
@@ -38,7 +43,7 @@ const COMMON = /* glsl */ `
   float edge(float a, float v) { float w = fwidth(v) * 0.7 + 0.0005; return smoothstep(a - w, a + w, v); }
   /** Colour comes alive above the highest target. Below that line the targets have it to themselves. */
   float far() {
-    float dy = vW.y - uEye.x, dz = vW.z - uEye.y;
+    float dy = at.y - uEye.x, dz = at.z - uEye.y;
     float up = (dy * uEye.w - dz * uEye.z) / max(0.1, -dy * uEye.z - dz * uEye.w);
     return smoothstep(uLens.y, uLens.y - 0.08, 0.5 - up / uLens.x);
   }
@@ -53,10 +58,13 @@ const COMMON = /* glsl */ `
     vec3 c = r < 0.4 ? uA : r < 0.8 ? uB : uLight;
     return neon(c, r) * (hash(vec2(n + 3.0, side)) < 0.22 ? 0.12 : 1.0);
   }
+  /** Metres from the camera, down the street or in any direction. */
+  uniform float uRound;
+  float away() { return uRound > 0.5 ? distance(cameraPosition, vW) / uSize : uEye.y - at.z; }
   /** Night air, lit by the city. */
   vec3 haze(vec3 c, float reach) {
-    float d = uEye.y - vW.z;
-    vec3 air = uBg * 0.75 + mix(uA, uB, 0.5 + 0.5 * sin(vW.x * 0.2)) * 0.05 + uLight * 0.07;
+    float d = away();
+    vec3 air = uBg * 0.75 + mix(uA, uB, 0.5 + 0.5 * sin(at.x * 0.2)) * 0.05 + uLight * 0.07;
     return mix(c, air, (1.0 - exp(-max(0.0, d - 9.0) / reach)) * 0.92);
   }
   float box(vec2 p, vec2 lo, vec2 hi) {
@@ -74,11 +82,11 @@ const COMMON = /* glsl */ `
 const ROAD = /* glsl */ `
   ${COMMON}
   void main() {
-    float z = vW.z - uTravel;
-    float x = vW.x - uAside;
+    float z = at.z - uTravel;
+    float x = at.x - uAside;
     float ax = abs(x);
     float side = sign(x);
-    float d = uEye.y - vW.z;
+    float d = away();
     float close = smoothstep(26.0, 8.0, d);
     float open = crossing(z);
     float walk = edge(${f(KERB)}, ax) * (1.0 - open);
@@ -139,19 +147,19 @@ const ROAD = /* glsl */ `
 const FACADE = /* glsl */ `
   ${COMMON}
   void main() {
-    float z = vW.z - uTravel;
+    float z = at.z - uTravel;
     if (crossing(z) > 0.5) discard;
-    float side = sign(vW.x - uAside);
+    float side = sign(at.x - uAside);
     float n = floor(z / ${f(SHOP)});
-    vec2 p = vec2(fract(z / ${f(SHOP)}) * ${f(SHOP)}, vW.y);
+    vec2 p = vec2(fract(z / ${f(SHOP)}) * ${f(SHOP)}, at.y);
     float r = hash(vec2(n, side * 3.0 + 1.0));
     vec3 tint = shop(side, n);
     float isOpen = step(0.3, max(tint.r, max(tint.g, tint.b)));
     // Houses of two shops each, in different heights.
     float top = 7.0 + 9.0 * hash(vec2(floor(n / 2.0), side + 5.0));
-    if (vW.y > top) discard;
+    if (at.y > top) discard;
     // Bricks, a shop window with goods in it, a door, and a sign over both.
-    vec2 brick = vec2(z / 0.3 + 0.5 * mod(floor(vW.y / 0.12), 2.0), vW.y / 0.12);
+    vec2 brick = vec2(z / 0.3 + 0.5 * mod(floor(at.y / 0.12), 2.0), at.y / 0.12);
     vec3 col = (uBg * 0.36 + vec3(0.02, 0.016, 0.03)) * (0.75 + 0.35 * hash(floor(brick))) * (0.8 + 0.4 * hash(vec2(floor(n / 2.0), side)));
     float glass = box(p, vec2(0.25, 0.42), vec2(2.1, 1.62));
     float goods = step(0.42, hash(vec2(floor(p.x / 0.23), n))) * step(p.y, 0.55 + 0.7 * hash(vec2(floor(p.x / 0.23), n + 4.0)));
@@ -167,13 +175,13 @@ const FACADE = /* glsl */ `
     col = mix(col, uBg * 0.18, board);
     col += tint * letters * (0.75 + 0.35 * uEnergy) * flick;
     // Flats above, some with the light on, and neon tubes along some of the roofs and corners.
-    vec2 w = flats(vec2(z, vW.y), side);
+    vec2 w = flats(vec2(z, at.y), side);
     col = mix(col, mix(uBg * 0.2, mix(uLight, vec3(1.0, 0.75, 0.45), 0.5) * 0.42, w.x), w.y);
     float edgeAt = fract(z / ${f(2 * SHOP)}) * ${f(2 * SHOP)};
-    float tube = step(0.5, hash(vec2(floor(n / 2.0), side + 9.0))) * max(1.0 - edge(0.05, abs(vW.y - top + 0.25)), (1.0 - edge(0.05, abs(edgeAt - 0.2))) * step(2.6, vW.y));
+    float tube = step(0.5, hash(vec2(floor(n / 2.0), side + 9.0))) * max(1.0 - edge(0.05, abs(at.y - top + 0.25)), (1.0 - edge(0.05, abs(edgeAt - 0.2))) * step(2.6, at.y));
     col += neon(r < 0.5 ? uB : uA, r) * tube * (0.7 + 0.5 * uBands.x) * (0.8 + 0.2 * uEnergy);
     // Light of the shop on the wall above it.
-    col += tint * isOpen * 0.1 * exp(-max(0.0, vW.y - 2.2) * 1.1) * step(2.24, vW.y);
+    col += tint * isOpen * 0.1 * exp(-max(0.0, at.y - 2.2) * 1.1) * step(2.24, at.y);
     col *= 1.0 - 0.6 * smoothstep(0.12, 0.0, p.y);
     col = haze(col, 34.0);
     gl_FragColor = vec4(quiet(col, 0.4 + 0.6 * far(), 0.3 + 0.7 * far()), 1.0);
@@ -183,14 +191,14 @@ const FACADE = /* glsl */ `
 const CORNER = /* glsl */ `
   ${COMMON}
   void main() {
-    float x = abs(vW.x - uAside) - ${f(FRONT)};
-    float side = sign(vW.x - uAside);
-    vec2 w = flats(vec2(x + vId * 7.0, vW.y), side + 2.0);
-    vec3 col = (uBg * 0.3 + vec3(0.016, 0.012, 0.024)) * (0.8 + 0.3 * hash(floor(vec2(x / 0.3, vW.y / 0.12))));
+    float x = abs(at.x - uAside) - ${f(FRONT)};
+    float side = sign(at.x - uAside);
+    vec2 w = flats(vec2(x + vId * 7.0, at.y), side + 2.0);
+    vec3 col = (uBg * 0.3 + vec3(0.016, 0.012, 0.024)) * (0.8 + 0.3 * hash(floor(vec2(x / 0.3, at.y / 0.12))));
     col = mix(col, mix(uBg * 0.2, mix(uLight, vec3(1.0, 0.75, 0.45), 0.5) * 0.36, w.x), w.y);
     // A big poster in the colours of the new part of the song.
-    float poster = box(vec2(x, vW.y), vec2(0.35, 2.7), vec2(2.4, 5.4));
-    vec2 q = vec2(x - 1.37, vW.y - 4.05);
+    float poster = box(vec2(x, at.y), vec2(0.35, 2.7), vec2(2.4, 5.4));
+    vec2 q = vec2(x - 1.37, at.y - 4.05);
     float art = smoothstep(0.02, -0.02, abs(length(q) - 0.62) - 0.12) + smoothstep(0.02, -0.02, abs(q.y + q.x * 0.6) - 0.07);
     col = mix(col, uBg * 0.25 + neon(side > 0.0 ? uA : uB, 0.3) * (0.12 + 0.85 * min(1.0, art)), poster);
     gl_FragColor = vec4(quiet(haze(col, 34.0), 0.4 + 0.6 * far(), 0.3 + 0.7 * far()), 1.0);
@@ -210,7 +218,7 @@ const SIGN = /* glsl */ `
     float on = mix(0.72 + 0.28 * step(fract(uBeat * 0.5 + vId * 0.5), 0.5), 0.9, uCalm);
     vec3 col = uBg * 0.16 + tint * (frame * 0.9 + glyph) * on * (0.8 + 0.4 * uEnergy);
     // Dimmer when it comes by close to the camera, behind the score.
-    float near = smoothstep(17.0, 8.5, uEye.y - vW.z);
+    float near = smoothstep(17.0, 8.5, away()) * (1.0 - uRound);
     gl_FragColor = vec4(quiet(haze(col, 40.0), (0.5 + 0.5 * far()) * (1.0 - 0.72 * near), 1.0 - 0.45 * near), 1.0);
   }`;
 
@@ -225,31 +233,35 @@ const HALO = /* glsl */ `
 const SKY = /* glsl */ `
   ${COMMON}
   void main() {
-    float y = vW.y;
+    float y = at.y;
     float glowAt = exp(-max(0.0, y) / 13.0);
-    vec3 col = uBg * 0.3 + (uBg * 0.6 + mix(uA, uB, 0.5 + 0.5 * sin(vW.x * 0.09)) * (0.1 + 0.12 * uEnergy) + uLight * 0.08) * glowAt;
-    col += step(0.9965, hash(floor(vW.xy * 2.2))) * smoothstep(14.0, 40.0, y) * 0.4;
-    float moon = length(vec2(vW.x - 1.6, y - 20.5));
-    col = mix(col, mix(uLight, vec3(1.0), 0.35) * (0.5 + 0.2 * noise(vW.xy * 0.9)), 1.0 - edge(3.3, moon));
+    float solid = 0.0;
+    vec3 col = uBg * 0.3 + (uBg * 0.6 + mix(uA, uB, 0.5 + 0.5 * sin(at.x * 0.09)) * (0.1 + 0.12 * uEnergy) + uLight * 0.08) * glowAt;
+    col += step(0.9965, hash(floor(at.xy * 2.2))) * smoothstep(14.0, 40.0, y) * 0.4;
+    float moon = length(vec2(at.x - 1.6, y - 20.5));
+    col = mix(col, mix(uLight, vec3(1.0), 0.35) * (0.5 + 0.2 * noise(at.xy * 0.9)), 1.0 - edge(3.3, moon));
     col += uLight * 0.16 * exp(-max(0.0, moon - 3.3) / 3.0);
     for (int i = 0; i < 2; i++) {
       float s = float(i);
       float wide = 3.4 - s * 0.9;
-      float n = floor(vW.x / wide + s * 0.37);
+      float n = floor(at.x / wide + s * 0.37);
       float band = mix(uBands.x, uBands.z, hash(vec2(n, s)));
       float top = 7.0 + 15.0 * hash(vec2(n, 3.0 + s)) * (1.0 - 0.35 * s);
       float body = 1.0 - edge(top, y);
-      vec2 cell = vec2(fract(vW.x / wide + s * 0.37) * 6.0, y / 0.9);
+      vec2 cell = vec2(fract(at.x / wide + s * 0.37) * 6.0, y / 0.9);
       float win = box(fract(cell), vec2(0.22, 0.25), vec2(0.78, 0.7)) * step(0.55, hash(floor(cell) + n * 7.0 + s));
       vec3 wall = uBg * (0.5 - 0.2 * s);
       vec3 lit = neon(hash(vec2(n, 6.0)) < 0.5 ? uA : uB, hash(vec2(n, 2.0))) * (0.18 + 0.5 * step(y, top * (0.25 + 0.75 * band)));
       col = mix(col, wall + lit * win, body);
+      solid = max(solid, body);
     }
+    // A boss battle has a sky of its own behind the towers.
+    if (uRound > 0.5 && solid < 0.5) discard;
     gl_FragColor = vec4(quiet(col, 0.85, 0.9), 1.0);
   }`;
 
 /** Reading random numbers from a picture is much cheaper than working them out for every pixel. */
-function noiseTexture() {
+export function noiseTexture() {
   const data = new Uint8Array(64 * 64);
   let seed = 7;
   for (let i = 0; i < data.length; i++) data[i] = (seed = (seed * 16807) % 2147483647) % 256;
@@ -267,7 +279,7 @@ export class Street {
   readonly group = new THREE.Group();
   private readonly u = {
     uTravel: { value: 0 }, uAside: { value: 0 }, uEye: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector2() },
-    uCross: { value: new THREE.Vector2(1e4, 1e4) }, uNoise: { value: noiseTexture() },
+    uCross: { value: new THREE.Vector2(1e4, 1e4) }, uNoise: { value: noiseTexture() }, uSize: { value: 1 }, uDown: { value: 0 }, uRound: { value: 0 },
   };
   private readonly posts: THREE.InstancedMesh;
   private readonly halos: THREE.InstancedMesh;
@@ -280,6 +292,8 @@ export class Street {
   private readonly m = new THREE.Matrix4();
   /** Metres along the road where other streets cross. */
   crossings: readonly number[] = [];
+  /** The way to the camera from above, for a camera that goes round the fight: nothing may stand in between. */
+  clear: { x: number; z: number } | null = null;
 
   constructor() {
     const add = <T extends THREE.Object3D>(o: T, order = 0) => {
@@ -318,6 +332,10 @@ export class Street {
   /** Lays the road out for the camera of a mode. */
   suit(mode: keyof typeof BEHIND) {
     this.near = BEHIND[mode];
+    this.u.uSize.value = SIZE[mode];
+    this.u.uRound.value = mode === 'boss' ? 1 : 0;
+    this.group.scale.setScalar(SIZE[mode]);
+    this.clear = null;
     this.sky.position.z = this.near - LENGTH;
     for (const o of this.long) o.position.z = this.near - LENGTH / 2;
   }
@@ -328,11 +346,21 @@ export class Street {
     this.u.uLens.value.set(2 * Math.tan((fov * Math.PI) / 360), line);
   }
 
-  /** How far down the street the camera is, in metres, and how far the street has moved to the right of it. */
-  update(travel: number, aside: number) {
+  /** Size of something at this place: 0 if it is closer to the camera than the fight. */
+  private free(x: number, z: number) {
+    const { clear } = this;
+    return clear ? Math.min(1, Math.max(0, -0.5 - (x * clear.x + z * clear.z))) : 1;
+  }
+
+  /** How far down the street the camera is, in metres, and how far the street has moved to the right of it and down. */
+  update(travel: number, aside: number, down = 0) {
+    const size = this.u.uSize.value;
+    this.u.uDown.value = down;
+    this.group.position.set(aside, -down, 0);
+    travel /= size;
+    aside /= size;
     this.u.uTravel.value = travel;
     this.u.uAside.value = aside;
-    this.group.position.x = aside;
     this.sky.position.x = -aside * 0.9;
     const near = this.crossings.filter((c) => travel - c < this.near + SIDE && c - travel < LENGTH);
     this.u.uCross.value.set(-(near[0] ?? 1e4), -(near[1] ?? near[0] ?? 1e4));
@@ -348,7 +376,7 @@ export class Street {
       const k = last - i;
       const z = k * LAMP;
       const s = mod(k, 2) < 0.5 ? -1 : 1;
-      const size = open(z) ? 0 : 1;
+      const size = open(z) ? 0 : this.free(s * KERB + aside, z + travel);
       this.posts.setMatrixAt(i, m.makeScale(size, size, size).setPosition(s * (KERB + 0.1), 0, z + travel));
       this.halos.setMatrixAt(i, m.makeScale(size, size, size).setPosition(s * (KERB + 0.02), 3.3, z + travel + 0.05));
     }
@@ -357,7 +385,7 @@ export class Street {
       const s = i % 2 ? 1 : -1;
       const n = first - (i >> 1);
       const z = (n + 0.93) * SHOP;
-      const size = open(z) || mod(n * 7 + s, 3) === 0 ? 0 : 1 + 0.35 * mod(n * 5 + s, 3);
+      const size = open(z) || mod(n * 7 + s, 3) === 0 ? 0 : (1 + 0.35 * mod(n * 5 + s, 3)) * this.free(s * FRONT + aside, z + travel);
       // Never lower than the horizon, where the targets begin.
       this.signs.setMatrixAt(i, m.makeScale(size, size, size).setPosition(s * (FRONT - 0.23 * size), 2.6 + 0.9 * mod(n * 3 + s, 4) + 0.4 * size, z + travel));
       this.signId.setX(i, mod(n * 2 + (s > 0 ? 1 : 0), 97));

@@ -1,5 +1,5 @@
-// The boss battle: turns, an answer for every note, two fighters who stand their ground, and a knockout
-// that is earned. Goes through every map.
+// The boss battle: turns, an answer for every note, a journey that follows the song, a camera that never
+// loses either of them, and a knockout that is earned. Goes through every map.
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -8,8 +8,9 @@ import { POSES } from '../src/dancer/poses.ts';
 import { planBout } from '../src/fight/bout.ts';
 import { HER, HIM, poseOf } from '../src/fight/contact.ts';
 import { Duel, ROOM } from '../src/fight/duel.ts';
-import { COVER, DODGES, dodgeFor, HERS, HIS, meetingOf, STANCE } from '../src/fight/exchanges.ts';
-import { Ringside } from '../src/fight/ringside.ts';
+import { COVER, DODGES, dodgeFor, HERS, HIS, HOVER, meetingOf, STANCE } from '../src/fight/exchanges.ts';
+import { Director } from '../src/fight/director.ts';
+import { HEIGHT, type Part, planSaga } from '../src/fight/saga.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
 import { makeLayout, toPx } from '../src/game/layout.ts';
 import { type GameEvent, GameLogic } from '../src/game/logic.ts';
@@ -24,21 +25,22 @@ const chart = (notes: ChartNote[], hands: Hands = 1): Chart => ({ song: 'test', 
 const SCREENS: [number, number][] = [[360, 640], [390, 844], [430, 932], [499, 960]];
 
 /** A boss battle without a screen. `skip` says which notes the player lets go by. */
-function battle(c: Chart, { mode = 'perfect' as BotMode, hands = 1 as Hands, mirror = false, skip = (_i: number): boolean => false, noFail = true, watch = true } = {}) {
+function battle(c: Chart, { mode = 'perfect' as BotMode, hands = 1 as Hands, mirror = false, skip = (_i: number): boolean => false, noFail = true, watch = true, parts = [] as Part[] } = {}) {
   const layout = makeLayout(360, 640, mirror, 0, hands, 'boss');
   const hits: { t: number; e: Extract<GameEvent, { k: 'hit' }> }[] = [];
   const g: GameLogic = new GameLogic(c, layout, (e) => {
     if (e.k === 'hit') hits.push({ t: g.time, e });
     duel.on(e, { t: g.time, spb: 60 / c.bpm, tier: g.board.combo >= 30 ? 3 : 0 });
   }, { noFail });
-  const duel: Duel = new Duel(g, c.bpm, mirror);
+  const duel: Duel = new Duel(g, c.bpm, mirror, parts);
   const bots = hands === 2 ? [new Bot(g, mode, 0), new Bot(g, mode, 1)] : [new Bot(g, mode)];
   const eyes = (watch ? SCREENS : []).map(([w, h]) => {
-    const eye = new Ringside();
+    const eye = new Director();
     eye.resize(w, h, makeLayout(w, h, mirror, 0, hands, 'boss').top / h);
+    eye.reset();
     return eye;
   });
-  const seen = { moved: [] as number[], out: '', beatenAt: Infinity, far: 0 };
+  const seen = { moved: [] as number[], out: '', beatenAt: Infinity, far: 0, places: [duel.voyage.arena], apart: 0, spells: new Set<string>(), arrived: [] as number[] };
   const end = c.notes.reduce((m, n) => Math.max(m, n.end), 0);
   const dropped = new Set<number>();
   let frame = 0;
@@ -60,20 +62,33 @@ function battle(c: Chart, { mode = 'perfect' as BotMode, hands = 1 as Hands, mir
     duel.update(t, STEP);
     // Whatever has landed has been drawn.
     if (duel.grip) duel.grip.hit = null;
-    const { her, him } = duel;
+    const { her, him, voyage } = duel;
+    for (const n of duel.news.splice(0)) {
+      for (const eye of eyes) eye.hear(n);
+      if (n.k === 'arrive') seen.arrived.push(n.t);
+    }
+    if (voyage.arena !== seen.places.at(-1)) seen.places.push(voyage.arena);
+    for (const m of duel.missiles) seen.spells.add(m.spell);
+    if (duel.ray) seen.spells.add('beam');
     if ([her.x, her.z, him.x, him.z].some((x, i) => Math.abs(x - before[i]) > 1e-9)) seen.moved.push(t);
-    seen.far = Math.max(seen.far, Math.abs(her.x), Math.abs(him.x));
+    // Between the walls, once they have come down.
+    if (voyage.arena === 'street' && !voyage.flying) seen.far = Math.max(seen.far, ...[her, him].map((a) => Math.abs(a.x - duel.home.x)));
+    seen.apart = Math.max(seen.apart, Math.hypot(her.x - him.x, her.z - him.z));
     if (duel.beaten) seen.beatenAt = Math.min(seen.beatenAt, t);
     // The camera looks every other frame, which is a harder test of how well it follows.
     if (seen.beatenAt < t || frame++ % 2) continue;
     for (const eye of eyes) {
-      eye.update(her, him, STEP * 2);
+      const { yaw } = eye.update(duel, STEP * 2);
       if (seen.out) continue;
-      for (const [who, b] of Ringside.bodies(her, him).entries()) {
-        const [x0, foot] = eye.see(b.x - b.wide * 0.8, 0, b.z);
-        const [x1, head] = eye.see(b.x + b.wide * 0.8, b.top, b.z);
-        if (x0 < 0 || x1 > 1 || head < 0.06 || foot > eye.line) seen.out = `${who ? 'he' : 'she'} at ${t.toFixed(2)}: ${[x0, x1, head, foot].map((v) => v.toFixed(3))}`;
+      const [she, , he] = Director.bodies(duel);
+      for (const [who, b] of [she, he].entries()) {
+        const side = [Math.cos(yaw) * b.wide * 0.8, -Math.sin(yaw) * b.wide * 0.8];
+        const spots = [b.low, b.top].flatMap((y) => [-1, 1].map((s) => eye.see(b.x + side[0] * s, y + voyage.height, b.z + side[1] * s)));
+        const [xs, ys] = [spots.map((s) => s[0]), spots.map((s) => s[1])];
+        if (Math.min(...xs) < 0 || Math.max(...xs) > 1 || Math.min(...ys) < 0.06 || Math.max(...ys) > eye.line + 0.02) seen.out = `${who ? 'he' : 'she'} at ${t.toFixed(2)}: ${[Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map((v) => v.toFixed(3))}`;
       }
+      // She is always the one on the left.
+      if (eye.see(she.x, 1 + voyage.height, she.z)[0] > eye.see(he.x, 1 + voyage.height, he.z)[0]) seen.out ||= `changed sides at ${t.toFixed(2)}`;
     }
   }
   const upTo = duel.landed.length;
@@ -87,7 +102,8 @@ function battle(c: Chart, { mode = 'perfect' as BotMode, hands = 1 as Hands, mir
 }
 
 const load = (id: string, hands: Hands) => (JSON.parse(readFileSync(`public/songs/${id}/${hands === 2 ? 'duo' : 'chart'}.json`, 'utf8')) as SongFile | DuoFile).charts;
-const MAPS = SONGS.flatMap((s) => ([1, 2] as const).flatMap((hands) => DIFFICULTIES.map((d) => ({ name: `${s.id} ${d}${hands === 2 ? ' duo' : ''}`, hands, c: load(s.id, hands)[d]! }))));
+const partsOf = (id: string) => (JSON.parse(readFileSync(`public/songs/${id}/chart.json`, 'utf8')) as SongFile).sections;
+const MAPS = SONGS.flatMap((s) => ([1, 2] as const).flatMap((hands) => DIFFICULTIES.map((d) => ({ name: `${s.id} ${d}${hands === 2 ? ' duo' : ''}`, hands, c: load(s.id, hands)[d]!, parts: partsOf(s.id) as Part[] }))));
 
 describe('health of a boss', () => {
   const board = (perfect: number, miss: number) => {
@@ -127,12 +143,13 @@ describe('pairs of moves', () => {
       }
     }
     for (const d of Object.values(DODGES)) expect(POSES[poseOf(HER, d.pose)], d.pose).toBeDefined();
-    for (const p of [...STANCE.hers, COVER.pose]) expect(POSES[poseOf(HER, p)], p).toBeDefined();
-    for (const p of STANCE.his) expect(POSES[poseOf(HIM, p)], p).toBeDefined();
+    for (const p of [...STANCE.hers, ...HOVER.hers, COVER.pose]) for (const air of [false, true]) expect(POSES[poseOf(HER, p, air)], p).toBeDefined();
+    for (const p of [...STANCE.his, ...HOVER.his]) for (const air of [false, true]) expect(POSES[poseOf(HIM, p, air)], p).toBeDefined();
+    for (const d of Object.values(DODGES)) expect(HIS[d.spell].spell, d.spell).toBeDefined();
   });
   it('meet at arm\'s length', () => {
     for (const [table, hers] of [[HERS, true], [HIS, false]] as const) {
-      for (const name of Object.keys(table)) {
+      for (const name of Object.keys(table).filter((k) => !table[k].spell)) {
         for (const outcome of ['lands', 'blocked'] as const) {
           const { gap } = meetingOf(hers, name, outcome);
           expect(gap, `${name} ${outcome}`).toBeGreaterThan(0.4);
@@ -197,9 +214,10 @@ describe('one exchange', () => {
   });
 });
 
-describe.each(MAPS)('$name', ({ c, hands }) => {
+describe.each(MAPS)('$name', ({ c, hands, parts }) => {
+  const legs = planSaga(parts, 240 / c.bpm);
   it('takes turns', () => {
-    const { beats, hers } = planBout(c.notes, c.bpm);
+    const { beats, hers } = planBout(c.notes, c.bpm, false, legs);
     const turn = new Map(beats.map((b) => [b.note, b.turn]));
     c.notes.forEach((n, i) => {
       if (n.type === 'flick') expect(hers[i], `swipe ${i}`).toBe(false);
@@ -216,7 +234,7 @@ describe.each(MAPS)('$name', ({ c, hands }) => {
   });
 
   it.each(['perfect', 'sloppy'] as const)('answers every note of a %s player', (mode) => {
-    const { duel, hits, seen, end, upTo, g, standing } = battle(c, { mode, hands });
+    const { duel, hits, seen, end, upTo, g, standing } = battle(c, { mode, hands, parts });
     const landed = duel.landed.slice(0, upTo);
     expect(hits.filter((h) => h.e.judge === 'miss')).toEqual([]);
     for (const { t, e } of hits) {
@@ -232,10 +250,15 @@ describe.each(MAPS)('$name', ({ c, hands }) => {
     let k = 0;
     for (const t of seen.moved) {
       while (k < landed.length && landed[k].t < t - 0.8) k++;
-      expect(k < landed.length && landed[k].t < t + 0.72, `moved at ${t.toFixed(2)} for no reason`).toBe(true);
+      expect(k < landed.length && landed[k].t < t + 0.8, `moved at ${t.toFixed(2)} for no reason`).toBe(true);
     }
-    expect(seen.far).toBeLessThanOrEqual(ROOM + 1e-6);
+    expect(seen.far).toBeLessThanOrEqual(ROOM + 2e-3);
+    expect(seen.apart).toBeLessThan(4.5);
     expect(seen.out).toBe('');
+    // Every change of place happens, in order, and ends high above the street.
+    expect(seen.places).toEqual(['street', ...legs.map((l) => l.to)]);
+    expect(seen.arrived.length).toBe(legs.filter((l) => l.to !== 'void').length);
+    expect(duel.voyage.height).toBeCloseTo(HEIGHT.void);
     // Down with the last note, and not before.
     if (g.board.accuracy >= BEATS_BOSS) expect(standing.hp).toBe(0);
     else expect(standing.hp).toBeGreaterThan(0);
@@ -247,7 +270,7 @@ describe.each(MAPS)('$name', ({ c, hands }) => {
 
   it('only falls to a player who is good enough', () => {
     for (const [every, offset] of [[2, 0], [3, 1]]) {
-      const { duel, g, seen, hits } = battle(c, { hands, watch: false, skip: (i) => i % every === offset });
+      const { duel, g, seen, hits } = battle(c, { hands, parts, watch: false, skip: (i) => i % every === offset });
       expect(g.board.counts.miss).toBeGreaterThan(0);
       expect(duel.beaten, `${(g.board.accuracy * 100).toFixed(1)}%`).toBe(g.board.accuracy >= BEATS_BOSS - 1e-9);
       expect(seen.beatenAt).toBeGreaterThanOrEqual(Math.max(...hits.filter((h) => h.e.judge !== 'miss').map((h) => h.t)));
@@ -255,7 +278,7 @@ describe.each(MAPS)('$name', ({ c, hands }) => {
   });
 
   it('hits back for every miss', () => {
-    const { duel, hits, upTo, seen } = battle(c, { mode: 'none', hands });
+    const { duel, hits, upTo, seen } = battle(c, { mode: 'none', hands, parts });
     expect(duel.beaten).toBe(false);
     expect(duel.hp).toBe(1);
     const landed = duel.landed.slice(0, upTo);

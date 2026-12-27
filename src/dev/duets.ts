@@ -1,13 +1,12 @@
 // Development page: the moves of the boss battle in pairs, frame by frame around the moment they meet.
 // Open /dev-duets.html while running `npm run dev`.
 //   ?only=her.jab,his.cross,dodge.up  pick pairs    ?judge=perfect|good|miss    ?at=-0.2,0,0.1  seconds from the contact
-//   ?cam=ring|side|top|front    ?early=0.1  tap this much before the beat (or after, if negative)
+//   ?cam=screen|side|top|front    ?early=0.1  tap this much before the beat (or after, if negative)
 import * as THREE from 'three';
 import type { Chart, ChartNote } from '../charts/types.ts';
 import { Dancer } from '../dancer/dancer.ts';
 import { Duel } from '../fight/duel.ts';
 import { DODGES, HERS, HIS } from '../fight/exchanges.ts';
-import { FOV, HIGH, Ringside } from '../fight/ringside.ts';
 import { toPx, makeLayout } from '../game/layout.ts';
 import { GameLogic } from '../game/logic.ts';
 import { Spar } from '../stage/spar.ts';
@@ -16,7 +15,7 @@ const q = new URLSearchParams(location.search);
 const judge = q.get('judge') ?? 'perfect';
 const early = Number(q.get('early') ?? (judge === 'good' ? 0.12 : 0));
 const moments = (q.get('at') ?? '-0.25,-0.05,0,0.05,0.14,0.3').split(',').map(Number);
-const view = q.get('cam') ?? 'ring';
+const view = q.get('cam') ?? 'screen';
 const ways = Object.entries(DODGES).flatMap(([k, d]) => d.against.map((b) => `dodge.${k}.${b}`));
 const all = [...Object.keys(HERS).map((k) => `her.${k}`), ...Object.keys(HIS).map((k) => `his.${k}`), ...ways];
 const only = q.get('only')?.split(',');
@@ -37,7 +36,7 @@ const spar = new Spar(dancer);
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(6, 6, 1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2c2766', transparent: true, opacity: 0.75 }));
 floor.position.y = -0.002;
 scene.add(dancer.group, dancer.reflection, ...dancer.shadowMeshes, spar.giant.group, floor);
-const cam = new THREE.PerspectiveCamera(FOV, cw / ch, 0.1, 60);
+const cam = new THREE.PerspectiveCamera(46, cw / ch, 0.1, 60);
 
 const layout = makeLayout(390, 844, false);
 const rows: string[] = [];
@@ -57,8 +56,6 @@ pairs.forEach((key, row) => {
   // Once to find out when it lands, then again to draw it.
   let t = -0.5;
   const dt = 1 / 120;
-  const ring = new Ringside();
-  ring.resize(cw, ch, 0.95);
   const [nx, ny] = toPx(layout, 0.5, 0.5);
   let pressed = false;
   const guess = 1 - early + (judge === 'miss' ? 0.2 : who === 'her' ? HERS[name].time : who === 'dodge' ? 0.09 : HIS[name].time) + (judge === 'miss' && who === 'her' ? 0.05 : 0) + (judge === 'miss' ? early : 0);
@@ -72,16 +69,15 @@ pairs.forEach((key, row) => {
     }
     logic.update(t);
     duel.update(t, dt);
-    const s = ring.update(duel.her, duel.him, dt);
-    spar.draw(duel, 0, 0, t * 2, dt, 0.3, (hit) => {
+    spar.draw(duel, { x: 0, y: 0, z: 0 }, t * 2, dt, 0.3, (hit) => {
       contact = hit.t;
     });
     if (t < guess + moments[next]) continue;
     gap = spar.touches[0]?.gap ?? NaN;
-    if (view === 'ring') {
-      cam.position.set(s.x, HIGH, s.z + s.back * 0.62);
+    const s = { x: (duel.her.x + duel.him.x) / 2, z: (duel.her.z + duel.him.z) / 2 };
+    if (view === 'screen') {
+      cam.position.set(s.x, 1.15, s.z + 4.2);
       cam.rotation.set(-0.02, 0, 0);
-      cam.position.y = 1.15;
     } else if (view === 'top') {
       cam.position.set(s.x, 5, s.z + 0.01);
       cam.lookAt(s.x, 0, s.z);
@@ -105,7 +101,7 @@ pairs.forEach((key, row) => {
     t += dt;
     logic.update(t);
     duel.update(t, dt);
-    spar.draw(duel, 0, 0, t * 2, dt, 0.3, () => {});
+    spar.draw(duel, { x: 0, y: 0, z: 0 }, t * 2, dt, 0.3, () => {});
   }
   gap = spar.touches[0]?.gap ?? NaN;
   rows.push(`${key.padEnd(26)} ${judge} contact ${contact.toFixed(3)} (guess ${guess.toFixed(3)}) gap ${(gap * 100).toFixed(1)} cm, then ${Math.hypot(duel.him.x - duel.her.x, duel.him.z - duel.her.z).toFixed(2)} m apart`);

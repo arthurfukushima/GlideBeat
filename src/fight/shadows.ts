@@ -78,6 +78,8 @@ export class Batch {
   readonly mesh: THREE.InstancedMesh;
   private readonly fx: THREE.InstancedBufferAttribute;
   private n = 0;
+  /** There is a wet floor below to shine back. */
+  mirrored = true;
   constructor(geo: THREE.BufferGeometry, mat: THREE.Material, perBody: number, bodies = BODIES) {
     // Twice: once for the body and once for its reflection.
     const max = perBody * bodies * 2;
@@ -94,7 +96,7 @@ export class Batch {
     this.n = 0;
   }
   add(m: THREE.Matrix4, f: Lit) {
-    for (const mirrored of [false, true]) {
+    for (const mirrored of this.mirrored ? [false, true] : [false]) {
       this.mesh.setMatrixAt(this.n, mirrored ? flat.multiplyMatrices(MIRROR, m) : m);
       this.mesh.setColorAt(this.n, TINTS[f.tint]);
       this.fx.setXYZ(this.n, f.solid, Math.min(1, f.flash), f.heat);

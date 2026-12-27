@@ -16,7 +16,7 @@ export interface Build { size: number; bulk: number; mirrored: boolean }
 export const HER: Build = { size: 1, bulk: 1, mirrored: true };
 export const HIM: Build = { size: 1.2, bulk: 1.28, mirrored: false };
 
-export const poseOf = (b: Build, name: string) => (b.mirrored ? `${name}R` : name);
+export const poseOf = (b: Build, name: string, air = false) => `${name}${b.mirrored ? 'R' : ''}${air ? '~' : ''}`;
 /** The joint of a pair that is on the leading (0) or the other side (1). */
 export const sideOf = (b: Build, side: 0 | 1): 0 | 1 => (b.mirrored ? (1 - side) as 0 | 1 : side);
 

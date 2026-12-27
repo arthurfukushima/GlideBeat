@@ -72,6 +72,8 @@ class Coat {
   private readonly at: THREE.BufferAttribute;
   private fresh = true;
   private left = 0;
+  /** No floor to drag over. */
+  air = false;
   constructor() {
     this.now = Array.from({ length: STRIPS + 1 }, () => Array.from({ length: ROWS }, v));
     this.old = this.now.map((s) => s.map(v));
@@ -121,6 +123,10 @@ class Coat {
   shift(by: THREE.Vector3) {
     for (const set of [this.now, this.old]) for (const s of set) for (const p of s) p.add(by);
   }
+  /** Air that rushes past pulls at the cloth: metres of this frame. */
+  blow(by: number) {
+    for (const s of this.old) for (let r = 1; r < ROWS; r++) s[r].y -= by * (r / ROWS);
+  }
 
   reset() {
     this.fresh = true;
@@ -160,7 +166,7 @@ class Coat {
           Q.subVectors(strand[r], strand[r - 1]);
           strand[r].copy(strand[r - 1]).add(Q.setLength(long * S));
           this.keepOut(strand[r], j);
-          if (strand[r].y < 0.02) strand[r].y = 0.02;
+          if (strand[r].y < 0.02 && !this.air) strand[r].y = 0.02;
         }
       }
     });
@@ -240,13 +246,21 @@ export class Giant {
     this.coat.reset();
   }
 
-  /** The scene moved under him by this much. */
-  shift(by: THREE.Vector3) {
+  /** The scene moved under him by this much, and the air by `wind` metres upwards. */
+  shift(by: THREE.Vector3, wind = 0) {
     this.coat.shift(by);
+    if (wind) this.coat.blow(-wind);
+  }
+
+  /** Off the ground there is neither a shadow nor a reflection. */
+  set air(on: boolean) {
+    for (const b of this.batches) b.mirrored = !on;
+    this.coat.twin.visible = this.shadow.visible = !on;
+    this.coat.air = on;
   }
 
   /** Puts the body where the fight wants it. `now` is the clock of the fight. */
-  update(a: Actor, x: number, z: number, now: number, dt: number) {
+  update(a: Actor, x: number, y: number, z: number, now: number, dt: number) {
     const goal = figure(a.pose);
     if (this.acts < 0) this.now.forEach((p, i) => p.copy(goal[i]));
     if (a.acts !== this.acts) {
@@ -268,7 +282,7 @@ export class Giant {
       }
       q.applyAxisAngle(UP, a.yaw);
       q.x += x;
-      q.y += a.y;
+      q.y += y;
       q.z += z;
     });
     if (this.lead) this.follow(this.lead, a.yaw);

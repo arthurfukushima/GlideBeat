@@ -73,9 +73,9 @@ export class Trails {
 
   /**
    * `body` holds the chest, hands and feet in the scene. `fever` from 0 to 1 makes the trails longer and
-   * colourful.
+   * colourful. `limbs` is how much of them hands and feet leave behind.
    */
-  update(dt: number, time: number, body: readonly THREE.Vector3[], color: THREE.Color, fever: number, moved: Moved) {
+  update(dt: number, time: number, body: readonly THREE.Vector3[], color: THREE.Color, fever: number, moved: Moved, limbs = fever) {
     this.u.uColor.value.copy(color);
     this.u.uRainbow.value = fever;
     this.u.uTime.value = time;
@@ -87,6 +87,7 @@ export class Trails {
       const power = this.power[r];
       for (const q of at) {
         q.x += moved.x;
+        q.y += moved.y ?? 0;
         q.z += moved.z;
       }
       const last = at.pop()!;
@@ -97,7 +98,7 @@ export class Trails {
       age[0] = 0;
       for (let i = 1; i < PLACES; i++) age[i] = Math.min(1, age[i] + dt / life);
       // Only fast moves leave light behind. Hands and feet do so during Fever.
-      power[0] = r === 0 ? Math.min(1, Math.max(0, (speed - 4) / 8)) * (0.4 + 0.15 * fever) : Math.min(1, Math.max(0, (speed - 2.5) / 6)) * fever * 0.55;
+      power[0] = r === 0 ? Math.min(1, Math.max(0, (speed - 4) / 8)) * (0.4 + 0.15 * fever) : Math.min(1, Math.max(0, (speed - 2.5) / 6)) * limbs * 0.55;
       if (!power.some((w, i) => w > 0 && age[i] < 1)) {
         for (let i = 0; i < POINTS * 2; i++) this.look[(r * POINTS * 2 + i) * 4 + 2] = 0;
         return;

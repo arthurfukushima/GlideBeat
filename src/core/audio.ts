@@ -1,36 +1,8 @@
 // Audio playback and the song clock. Every moving part of the game reads time from here.
 
-import { drum, fm, makeBus, SR, type Stereo, synth } from '../music/dsp.ts';
+import { makeBus, SR } from '../music/dsp.ts';
+import { POWERS, SECONDS, SFX, type Sfx } from '../music/sfx.ts';
 import { save } from './store.ts';
-
-export type Sfx = 'tap' | 'punch' | 'light' | 'heavy' | 'block' | 'dodge' | 'hurt' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick';
-
-const SFX: Record<Sfx, (b: Stereo) => void> = {
-  tap: (b) => { drum(b, 'clap', 0, 0.55); drum(b, 'rim', 0, 0.8); },
-  // Blows keep the sharp click of a tap, so the rhythm stays easy to hear, with some weight under it.
-  punch: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'rim', 0, 0.75); drum(b, 'kick', 0, 0.4); },
-  light: (b) => { drum(b, 'rim', 0, 0.55); drum(b, 'clap', 0, 0.25); },
-  heavy: (b) => { drum(b, 'clap', 0, 0.6); drum(b, 'open', 0, 0.8); drum(b, 'kick', 0, 0.75); },
-  // Forearm against fist: duller than a punch that lands. A dodge is mostly air. Both keep the click.
-  block: (b) => { drum(b, 'rim', 0, 0.85); drum(b, 'tom', 0, 0.5, 45); fm(b, 0, 0.02, 50, 0.7, 0, { ratio: 2.7, index: 1.6, decay: 0.07, gain: 0.3 }); },
-  dodge: (b) => { drum(b, 'rim', 0, 1); drum(b, 'clap', 0, 0.4); drum(b, 'shaker', 0, 1); drum(b, 'open', 0.012, 0.8); },
-  hurt: (b) => { drum(b, 'snare', 0, 0.5); synth(b, 0, 0.12, 38, 0.9, 0, { wave: 'square', a: 0.002, d: 0.1, s: 0.2, r: 0.08, cutoff: 480, gain: 0.4 }); },
-  ui: (b) => fm(b, 0, 0.02, 81, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.07, gain: 0.3 }),
-  back: (b) => fm(b, 0, 0.02, 72, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.08, gain: 0.3 }),
-  count: (b) => fm(b, 0, 0.05, 76, 0.9, 0, { ratio: 1, index: 0.8, decay: 0.12, gain: 0.35 }),
-  go: (b) => [76, 83, 88].forEach((m) => fm(b, 0, 0.1, m, 0.7, 0, { ratio: 2, index: 0.8, decay: 0.25, gain: 0.22 })),
-  star: (b) => [84, 91].forEach((m, i) => fm(b, i * 0.06, 0.05, m, 0.8, 0, { ratio: 3.5, index: 1, decay: 0.3, gain: 0.25 })),
-  tick: (b) => fm(b, 0, 0.01, 96, 0.9, 0, { ratio: 1, index: 0.3, decay: 0.03, gain: 0.5 }),
-  fever: (b) => {
-    [72, 76, 79, 84, 88, 91].forEach((m, i) => fm(b, i * 0.045, 0.1, m, 0.7, (i % 2) - 0.5, { ratio: 2, index: 1.4, decay: 0.3, gain: 0.2 }));
-    drum(b, 'crash', 0.24, 0.8);
-  },
-  cheer: (b) => {
-    // Crowd-like wash made from many short noisy claps.
-    for (let i = 0; i < 150; i++) drum(b, 'clap', 0.03 + Math.random() * 1.7, 0.08 + 0.12 * Math.random());
-    drum(b, 'crash', 0, 0.9);
-  },
-};
 
 class AudioEngine {
   ctx: AudioContext | null = null;
@@ -62,16 +34,23 @@ class AudioEngine {
       this.musicBus.connect(ctx.destination);
       this.sfxBus.connect(ctx.destination);
       this.applyVolume();
-      for (const name of Object.keys(SFX) as Sfx[]) {
-        const bus = makeBus(name === 'cheer' ? 2.2 : name === 'fever' ? 1.4 : 0.5);
-        SFX[name](bus);
-        const buf = ctx.createBuffer(2, bus.L.length, SR);
-        buf.copyToChannel(bus.L as Float32Array<ArrayBuffer>, 0);
-        buf.copyToChannel(bus.R as Float32Array<ArrayBuffer>, 1);
-        this.sounds.set(name, buf);
-      }
+      for (const name of Object.keys(SFX) as Sfx[]) if (!POWERS.includes(name)) this.make(name);
     }
     if (this.ctx.state !== 'running') await this.ctx.resume();
+  }
+
+  /** Gets the sounds of a boss battle ready. Call it while the song loads. */
+  armPowers() {
+    for (const name of POWERS) if (!this.sounds.has(name)) this.make(name);
+  }
+
+  private make(name: Sfx) {
+    const bus = makeBus(SECONDS[name] ?? 0.5);
+    SFX[name](bus);
+    const buf = this.ctx!.createBuffer(2, bus.L.length, SR);
+    buf.copyToChannel(bus.L as Float32Array<ArrayBuffer>, 0);
+    buf.copyToChannel(bus.R as Float32Array<ArrayBuffer>, 1);
+    this.sounds.set(name, buf);
   }
 
   applyVolume() {

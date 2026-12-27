@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** How far the scene ran ahead of whatever doesn't move along with it, in metres. */
-export interface Moved { x: number; z: number }
+export interface Moved { x: number; z: number; y?: number }
 const STILL: Moved = { x: 0, z: 0 };
 
 const COLORS = ['#ff5fa8', '#5ff0ff', '#ffd45e', '#9d7bff', '#7dff9b', '#ff9a5e'];
@@ -68,7 +68,7 @@ export class Confetti {
       v[k + 1] = v[k + 1] * drag - 1.9 * dt;
       v[k + 2] *= drag;
       p[k] += (v[k] + Math.sin(r[i * 2] * 0.7 + i) * 0.22) * dt + moved.x;
-      p[k + 1] += v[k + 1] * dt;
+      p[k + 1] += v[k + 1] * dt + (moved.y ?? 0);
       p[k + 2] += v[k + 2] * dt + moved.z;
       r[i * 2] += r[i * 2 + 1] * dt;
       o.position.set(p[k], p[k + 1], p[k + 2]);
@@ -138,6 +138,7 @@ export class Sparks {
       this.vel[k + 1] -= 4.4 * dt;
       for (let a = 0; a < 3; a++) this.pos[k + a] += this.vel[k + a] * dt;
       this.pos[k] += moved.x;
+      this.pos[k + 1] += moved.y ?? 0;
       this.pos[k + 2] += moved.z;
     }
     for (let i = live; i < this.n; i++) {
@@ -242,6 +243,7 @@ export class Impacts {
       if (this.look[l] >= 1) continue;
       this.look[l] = Math.min(1, this.look[l] + dt * this.speed[i]);
       this.pos[i * 3] += moved.x;
+      this.pos[i * 3 + 1] += moved.y ?? 0;
       this.pos[i * 3 + 2] += moved.z;
       if (this.look[l - 1] > 0) continue;
       const k = i * 3;

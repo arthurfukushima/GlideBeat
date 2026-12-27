@@ -104,7 +104,7 @@ export class Session {
     const { sections } = o.file;
     const end = o.chart.notes[o.chart.notes.length - 1].end;
     if (o.mode === 'boss') {
-      this.fight = this.duel = new Duel(this.logic, o.song.bpm, o.field.layout.mirror);
+      this.fight = this.duel = new Duel(this.logic, o.song.bpm, o.field.layout.mirror, sections);
       if (!save.bossMet) this.planTips();
     } else {
       // Less movement for players who asked for less flashing.
@@ -112,7 +112,10 @@ export class Session {
       this.fight = this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic, this.road, save.settings.reducedFlash));
     }
     this.from = o.from ?? 0;
-    if (this.from) this.logic.skipTo(this.from + 0.5);
+    if (this.from) {
+      this.logic.skipTo(this.from + 0.5);
+      this.duel?.skipTo(this.from);
+    }
     const { bot } = o;
     this.bots = !bot ? [] : this.duo ? [new Bot(this.logic, bot, 0), new Bot(this.logic, bot, 1)] : [new Bot(this.logic, bot)];
     this.lastEnd = end;
@@ -270,7 +273,8 @@ export class Session {
     const { stage, field } = this;
     const t = this.logic.time;
     const pan = 'x' in e ? (e.x / field.layout.width - 0.5) * 0.7 : 0;
-    this.fight.on(e, { t, spb: this.spb, tier: this.tier() });
+    stage.tier = this.tier();
+    this.fight.on(e, { t, spb: this.spb, tier: stage.tier });
     switch (e.k) {
       case 'arm':
         audio.sfx('tap', { gain: 0.6, pan });
@@ -302,7 +306,7 @@ export class Session {
         if (e.part !== 'tail') this.errors.push((t - n.t) * 1000);
         const gain = e.judge === 'perfect' ? 1 : e.judge === 'great' ? 0.85 : 0.6;
         const heavy = e.part === 'flick' || e.part === 'tail';
-        audio.sfx(this.duel ? this.soundOf(e.note, e.judge === 'good', e.part) : heavy ? 'heavy' : 'punch', { gain, pan });
+        audio.sfx(this.duel ? this.soundOf(this.duel, e.note, e.judge === 'good', e.part) : heavy ? 'heavy' : 'punch', { gain, pan });
         stage.hit(heavy ? 0.9 : n.accent ? 0.6 : 0.28);
         const c = this.logic.board.combo;
         const step = c >= 100 ? 50 : 25;
@@ -351,6 +355,7 @@ export class Session {
       logic.update(t);
       this.follow(t);
       this.fight.update(t, dt);
+      if (this.duel) this.hear(this.duel);
       if (this.duel?.beaten && !this.knocked) this.knockOut();
       if (this.state === 'play' && logic.finished && t > this.lastEnd + 0.45) this.finish();
     } else if (this.state === 'resuming') {
@@ -373,6 +378,7 @@ export class Session {
       const before = this.wait;
       this.wait -= dt;
       this.fight.update(this.lastT, dt);
+      if (this.duel) this.hear(this.duel);
       if (this.duel?.beaten && !this.knocked) this.knockOut();
       if (this.brawl && this.state === 'failing' && before >= 1.2 && this.wait < 1.2) stage.dancer.freeze('down', this.lastT + 0.3, 0.4);
       if (this.wait <= 0) {
@@ -419,10 +425,12 @@ export class Session {
 
   // ---------------------------------------------------------------- boss battle
 
-  private soundOf(l: LiveNote, good: boolean, part: 'tap' | 'head' | 'tail' | 'flick') {
+  private soundOf(duel: Duel, l: LiveNote, good: boolean, part: 'tap' | 'head' | 'tail' | 'flick') {
     if (part === 'flick' && !good) return 'dodge';
+    const spell = duel.spellOf(l.index);
     // A sloppy blow is one he stops.
-    if (l.hue === 1 || part === 'flick' || good) return 'block';
+    if (l.hue === 1 || part === 'flick' || good) return spell ? 'shield' : 'block';
+    if (spell && part !== 'tail') return spell === 'bolt' ? 'zap' : spell === 'beam' ? 'beam' : 'burst';
     return part === 'tail' ? 'heavy' : 'punch';
   }
 
@@ -446,14 +454,26 @@ export class Session {
     persist();
   }
 
+  /** What the powers of the two do besides the blows themselves. */
+  private hear(duel: Duel) {
+    for (const n of duel.news) {
+      if (n.k === 'leg') audio.sfx(n.to === 'sky' ? 'launch' : n.to === 'street' ? 'dive' : 'shatter', { gain: 0.7 });
+      else if (n.k === 'arrive' && n.to === 'street') audio.sfx('crash', { gain: 0.9 });
+      else if (n.k === 'rise') audio.sfx('rise', { gain: 0.8 });
+      else if (n.k === 'blast') {
+        audio.sfx('beam', { gain: 1.1, rate: 0.7 });
+        audio.sfx('crash', { gain: 0.7 });
+      } else if (n.k === 'gone') audio.sfx('gone', { gain: 0.9 });
+    }
+  }
+
   private knockOut() {
     this.knocked = true;
     this.hud.close();
     this.hud.banner('K.O.!', 'fever ko');
     audio.sfx('heavy', { gain: 1.2 });
+    audio.sfx('burst', { gain: 0.9 });
     audio.sfx('cheer', { gain: 0.9 });
-    this.stage.confetti(130);
-    this.stage.fireworks(1.6);
     this.field.celebrate();
   }
 
@@ -466,7 +486,8 @@ export class Session {
     this.fight.over = true;
     this.stage.release();
     if (this.duel) {
-      this.wait = 2.7;
+      // Her last beam takes its time.
+      this.wait = this.won ? 4.1 : 2.7;
       this.hud.close();
       this.duel.finish(this.won);
       if (!this.won) this.hud.banner('BOSS WINS');

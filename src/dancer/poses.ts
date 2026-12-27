@@ -541,11 +541,75 @@ const BASE = {
     hl: h('sh', [-0.75, 0.2, 0.5], [-1, -0.4, 0]), hr: h('sh', [0.75, 0.05, 0.45], [1, -0.4, 0]),
     fl: f(-0.12, 0.26, -4, 0.14, -26), fr: f(0.17, -0.26, 34, 0, 20),
   }),
-  // Knocked out: flat on the back.
-  flat: p({
-    hip: [0, 0, 0], hipR: [-6, 0, 0], chest: [-4, 0, 0], head: [-10, 24, 0], mood: 'sad',
-    hl: h('sh', [-0.85, 0.35, -0.1], [-1, 0, -0.3]), hr: h('sh', [0.8, -0.35, -0.1], [1, 0, -0.3]),
-    fl: f(-0.2, 0.02, -34, 0, 30), fr: f(0.16, 0.14, 24, 0.12, 40),
+  // Spells. A palm thrust forward throws something; both of them hold a beam.
+  cast: p({
+    hip: [0.01, -0.14, 0.08], hipR: [6, -26, 0], chest: [6, -30, 0], head: [-8, 36, 0], mood: 'cool',
+    hl: h('hip', [-0.17, 0.12, -0.04], [-0.8, 0.1, -1], 'fist'), hr: h('sh', [-0.12, 0.04, 0.97], [0.8, -0.7, 0]),
+    fl: f(-0.15, 0.26, -8), fr: f(0.17, -0.22, 22, 0, 22),
+  }),
+  castLead: p({
+    hip: [-0.01, -0.13, 0.08], hipR: [6, 34, 0], chest: [6, 26, 0], head: [-6, -36, 0], mood: 'cool',
+    hl: h('sh', [0.1, 0.05, 0.97], [-0.8, -0.7, 0]), hr: h('hip', [0.17, 0.12, -0.04], [0.8, 0.1, -1], 'fist'),
+    fl: f(-0.12, 0.27, 2), fr: f(0.16, -0.22, 38, 0, 24),
+  }),
+  castLoad: p({
+    hip: [0.03, -0.14, -0.08], hipR: [0, -34, 0], chest: [0, -36, 0], head: [-4, 54, 0], mood: 'cool',
+    hl: h('sh', [-0.3, 0.1, 0.75], [-1, -0.6, 0]), hr: h('sh', [0.6, 0.34, -0.45], [0.8, -0.2, -0.6]),
+    fl: f(-0.14, 0.2, -4), fr: f(0.2, -0.24, 46),
+  }),
+  castLeadLoad: p({
+    hip: [-0.02, -0.15, -0.07], hipR: [2, 40, 0], chest: [2, 34, 0], head: [-4, -56, 0], mood: 'cool',
+    hl: h('sh', [-0.66, 0.3, -0.36], [-0.8, -0.3, -0.6]), hr: h('sh', [0.24, 0.0, 0.7], [1, -0.6, 0]),
+    fl: f(-0.14, 0.18, 0), fr: f(0.18, -0.22, 42),
+  }),
+  // Light gathers between two cupped hands at the hip, and bursts out of both palms.
+  beamLoad: p({
+    hip: [0, -0.24, -0.02], hipR: [10, -30, 0], chest: [10, -34, 0], head: [-14, 50, 0], mood: 'cool',
+    hl: h('hip', [0.14, 0.13, 0.08], [-0.6, -0.6, 0.6]), hr: h('hip', [0.24, 0.1, -0.06], [0.8, 0.2, -0.8]),
+    fl: f(-0.2, 0.2, -10), fr: f(0.22, -0.2, 40),
+  }),
+  beamFire: p({
+    hip: [0, -0.2, 0.06], hipR: [12, -6, 0], chest: [10, -4, 0], head: [-16, 8, 0], mood: 'wow',
+    hl: h('sh', [0.2, 0.0, 0.92], [-1, -0.5, 0]), hr: h('sh', [-0.2, 0.0, 0.92], [1, -0.5, 0]),
+    fl: f(-0.2, 0.28, -14), fr: f(0.22, -0.26, 30, 0, 20),
+  }),
+  // Something heavy held up over the head, and the hands that stop a beam.
+  overhead: p({
+    hip: [0, -0.03, -0.04], hipR: [-8, 0, 0], chest: [-12, 0, 0], head: [-10, 0, 0], mood: 'wow',
+    hl: h('head', [-0.2, 0.36, 0.04], [-1, 0.1, 0.1]), hr: h('head', [0.2, 0.36, 0.04], [1, 0.1, 0.1]),
+    fl: f(-0.2, 0.14, -16), fr: f(0.22, -0.18, 34),
+  }),
+  barrier: p({
+    hip: [0, -0.2, -0.06], hipR: [8, 14, 0], chest: [8, 4, 0], head: [-4, -12, 0], mood: 'cool',
+    hl: h('sh', [-0.1, 0.16, 0.8], [-1, -0.5, 0]), hr: h('sh', [0.1, 0.16, 0.76], [1, -0.5, 0]),
+    fl: f(-0.14, 0.2, -4), fr: f(0.2, -0.3, 34, 0, 24),
+  }),
+  // Full of power: arms low and open, chest up.
+  ascend: p({
+    hip: [0, 0.0, 0.02], hipR: [-8, 10, 0], chest: [-16, 4, 0], head: [-20, -6, 0], mood: 'cool',
+    hl: h('sh', [-0.66, -0.6, 0.1], [-1, 0, -0.5]), hr: h('sh', [0.66, -0.6, 0.06], [1, 0, -0.5]),
+    fl: f(-0.12, 0.1, -10), fr: f(0.15, -0.12, 26, 0, 20),
+  }),
+  // Afloat between blows: one knee up, the other leg trailing.
+  hover: p({
+    hip: [0, 0.0, -0.02], hipR: [10, 22, 0], chest: [6, 8, 0], head: [-10, -16, 0], mood: 'cool',
+    hl: h('chest', [-0.1, 0.1, 0.31], [-0.7, -1, 0.1], 'fist'), hr: h('chest', [0.15, 0.06, 0.18], [0.9, -0.8, 0], 'fist'),
+    fl: f(-0.08, 0.1, 0, 0.34, 40), fr: f(0.1, -0.26, 20, 0.05, 74),
+  }),
+  hoverLow: p({
+    hip: [0.01, -0.02, -0.02], hipR: [14, 24, 0], chest: [8, 6, 2], head: [-14, -16, -2], mood: 'cool',
+    hl: h('chest', [-0.12, 0.07, 0.3], [-0.7, -1, 0.1], 'fist'), hr: h('chest', [0.17, 0.02, 0.16], [0.9, -0.8, 0], 'fist'),
+    fl: f(-0.09, 0.02, 0, 0.24, 52), fr: f(0.11, -0.32, 20, 0.12, 80),
+  }),
+  hoverLoom: p({
+    hip: [0, 0.0, 0], hipR: [6, 20, 0], chest: [10, 8, 0], head: [-10, -20, 0], mood: 'cool',
+    hl: h('sh', [-0.6, -0.36, 0.5], [-1, -0.2, -0.3]), hr: h('sh', [0.74, -0.42, 0.26], [1, -0.2, -0.4]),
+    fl: f(-0.15, 0.06, -10, 0.16, 50), fr: f(0.17, -0.2, 24, 0.06, 66),
+  }),
+  hoverLoomLow: p({
+    hip: [0.01, -0.03, 0], hipR: [10, 22, 0], chest: [14, 8, 2], head: [-14, -22, -2], mood: 'cool',
+    hl: h('sh', [-0.66, -0.44, 0.44], [-1, -0.2, -0.3]), hr: h('sh', [0.8, -0.5, 0.2], [1, -0.2, -0.4]),
+    fl: f(-0.16, 0.02, -10, 0.12, 56), fr: f(0.18, -0.26, 24, 0.1, 72),
   }),
 
   // ------------------------------------------------ reactions
@@ -581,9 +645,18 @@ function mirror(a: Pose): Pose {
   };
 }
 
-/** Every pose, plus an "R" mirror of each: "point" / "pointR". */
+/** The same pose in mid-air: nothing to stand on, so the legs hang and trail behind. */
+function afloat(a: Pose): Pose {
+  const leg = (x: FootPose, rear: boolean): FootPose => (x.up > 0.1 ? x : { ...x, z: x.z * 0.6 - (rear ? 0.12 : 0), up: rear ? 0.07 : 0.2, toe: rear ? 74 : 48 });
+  const back = a.fl.z < a.fr.z;
+  return { ...a, fl: leg(a.fl, back), fr: leg(a.fr, !back) };
+}
+
+/** Every pose, plus an "R" mirror of each: "point" / "pointR". With "~" at the end, the same one in mid-air. */
 export const POSES: Record<string, Pose> = {};
 for (const [name, pose] of Object.entries(BASE)) {
-  POSES[name] = pose;
-  POSES[`${name}R`] = mirror(pose);
+  for (const [key, one] of [[name, pose], [`${name}R`, mirror(pose)]] as const) {
+    POSES[key] = one;
+    POSES[`${key}~`] = afloat(one);
+  }
 }

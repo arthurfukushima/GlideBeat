@@ -892,8 +892,19 @@ export class Dancer {
       this.locate(J.face, tmpC.set(0, 0, 0.2).applyQuaternion(qHead).add(headC));
       this.locate(J.crown, tmpC.set(0, 0.2, 0).applyQuaternion(qHead).add(headC));
       if (this.lead?.body(this.joints, ledTo)) {
-        group.position.add(ledTo);
-        for (const q of this.joints) q.add(ledTo);
+        const shift = lean.copy(ledTo);
+        group.position.add(shift);
+        for (const q of this.joints) q.add(shift);
+        // The body moved for the hand that fell short. The other one had arrived already, so both look again.
+        for (const i of [0, 1] as const) {
+          if (shift.lengthSq() < 1e-6 || !this.lead.limb(J.wrist + i, this.joints, ledTo)) continue;
+          solve(P.sh[i], ledTo.sub(shift).applyMatrix4(inv), UPPER, FORE, cur.elbow[i], P.el[i], P.wr[i]);
+          this.locate(J.elbow + i, P.el[i]);
+          this.locate(J.wrist + i, P.wr[i]);
+          this.joints[J.elbow + i].add(shift);
+          this.joints[J.wrist + i].add(shift);
+          this.placeArm(i, i ? 1 : -1);
+        }
       }
     }
     this.shapeTorso(hip, qh, qc, pivot, neck, headC);
@@ -1045,6 +1056,6 @@ const P = {
 const pts = Array.from({ length: LIMB }, () => vec());
 const tailPts = Array.from({ length: 9 }, () => vec());
 const wristPts = [vec(), vec(), vec()];
-const ledTo = vec();
+const ledTo = vec(), lean = new THREE.Vector3();
 const tmpD2 = vec(), ringP = vec(), rx = vec(), rz = vec();
 const mat = new THREE.Matrix4(), inv = new THREE.Matrix4();

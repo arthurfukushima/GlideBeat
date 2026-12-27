@@ -279,6 +279,7 @@ export class App {
     const shown = performance.now();
     try {
       const [file, { charts }, buffer] = await Promise.all([this.file(song.id), this.maps(song.id), audio.load(song.id)]);
+      if (this.arena === 'boss') audio.armPowers();
       await new Promise((r) => setTimeout(r, Math.max(0, 900 - (performance.now() - shown))));
       while (this.warmFrames > 0 && !document.hidden) await new Promise((r) => setTimeout(r, 30));
       if (job !== this.startJob) return;
