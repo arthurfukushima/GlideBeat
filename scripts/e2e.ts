@@ -737,6 +737,9 @@ async function oldSave(b: Browser) {
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');
   await p.waitForSelector('.select');
+  check((await p.textContent('.kinds .on')) === 'Street', 'old save: does not start with the street');
+  // Its scores are from dances, so they are listed there.
+  await p.tap('[data-m=dance]');
   // The last song used to be saved by its place in a list that has changed since.
   const [on, rank] = [await p.textContent('.song.on b'), await p.textContent('.song.on .rank')];
   check(kept.lastSong === 'last-bell' && on === 'Last Bell' && rank === 'A', `old save: ${kept.lastSong} was picked, the list shows ${on} with rank ${rank}`);
