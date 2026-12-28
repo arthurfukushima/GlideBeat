@@ -121,8 +121,9 @@ export class Dancer {
   readonly heart = vec();
   /** The chest, hands and feet in the scene, for trails of light. */
   readonly body = [this.heart, vec(), vec(), vec(), vec()] as const;
-  /** Every joint in the scene. Only kept up to date while `rail` is set. */
+  /** Every joint in the scene. Only kept up to date while `rail` or `tracked` is set. */
   readonly joints = Array.from({ length: JOINTS }, () => vec());
+  tracked = false;
   /** In a boss battle the fight says exactly where she is: metres, and radians. */
   rail: { x: number; y: number; z: number; yaw: number; flip: number } | null = null;
   lead: Lead | null = null;
@@ -540,7 +541,7 @@ export class Dancer {
     // Root motion: jumps, spins, slides.
     const air = clamp01((t - this.airT) / this.airDur);
     const arc = air > 0 && air < 1 ? 4 * air * (1 - air) * this.airH : 0;
-    const { rail } = this;
+    const { rail } = this, tracked = !!rail || this.tracked;
     const airY = rail ? rail.y : Math.max(arc, this.airRest * (1 - clamp01((t - this.moveT) / 0.16)));
     this.airY = airY;
     if (this.landing && air >= 0.74) {
@@ -571,7 +572,7 @@ export class Dancer {
     const waist = this.model.rest.get('hips')!.y, back = Math.sin(flip) * waist, yaw = group.rotation.y;
     group.rotation.x = flip;
     group.position.set(this.rootX - back * Math.sin(yaw), airY + (1 - Math.cos(flip)) * waist, this.rootZ - back * Math.cos(yaw));
-    if (rail) {
+    if (tracked) {
       group.updateMatrix();
       fromScene.copy(group.matrix).invert();
     }
@@ -639,7 +640,7 @@ export class Dancer {
       const yaw = cur.foot[i].yaw * DEG;
       const front = P.front.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw));
       solve(j, tmpC.copy(ankles[i]), this.thigh, this.shin, front, P.knee, P.ankle);
-      if (rail) {
+      if (tracked) {
         this.locate(J.leg + i, j);
         this.locate(J.knee + i, P.knee);
         this.locate(J.ankle + i, P.ankle);
@@ -680,7 +681,7 @@ export class Dancer {
       solve(sh, tmpC, this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
       // A hand on her hip lies on the skirt or the pouch, not in it.
       if (this.cloth?.outside(tmpA.subVectors(P.wr[i], P.el[i]).setLength(FIST).add(P.wr[i]), hip, qh, tmpB) || this.pouches?.outside(P.el[i], P.wr[i], tmpB)) solve(sh, tmpC.add(tmpB), this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
-      if (rail) {
+      if (tracked) {
         this.locate(J.shoulder + i, sh);
         this.locate(J.elbow + i, P.el[i]);
         this.locate(J.wrist + i, P.wr[i]);
@@ -691,7 +692,7 @@ export class Dancer {
       this.placeArm(i, dt);
     }
 
-    if (rail) {
+    if (tracked) {
       this.locate(J.hip, hip);
       this.locate(J.waist, pivot);
       this.locate(J.neck, neck);

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { look } from '../dancer/materials.ts';
-import { BODIES, type Foe } from './brawl.ts';
+import { BODIES, type Foe, FOE_POSES } from './brawl.ts';
 import { figure, J, JOINTS } from './figure.ts';
 
 export const TINTS = ['#4fe6ff', '#ff5fc4', '#ffc44d'].map((c) => new THREE.Color(c));
@@ -195,9 +195,11 @@ export class Shadows {
 
   /** Enemies to draw behind the loading screen, so the first real one doesn't cost a slow frame. */
   static sample(): Foe[] {
+    // Working out a pose takes a moment too.
+    for (const pose of FOE_POSES) for (const side of ['', 'R']) figure(pose + side);
     return ['guard', 'runA', 'runAR', 'windup', 'windupR', 'cross', 'crossR', 'hurt', 'hurtR', 'flung', 'powerFists'].map((pose, i) => ({
       note: null!, state: 'watching', x: (i - 5) * 0.2, y: 0, z: 0, yaw: 0, tilt: 0, size: 1, tint: 0, pose, blend: 0.1, poses: 0,
-      solid: 1, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null, dash: null, due: 0,
+      solid: 1, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, roll: 0, rolling: 0, whirl: 0, impact: null, dash: null, due: 0, entrance: 'run',
     }));
   }
 
@@ -221,7 +223,7 @@ export class Shadows {
 
   private body(f: Foe, j: THREE.Vector3[]) {
     root.makeRotationY(f.yaw).scale(P.setScalar(f.size)).setPosition(f.x, f.y, f.z);
-    if (f.tilt) root.multiply(part.makeTranslation(0, BELLY, 0)).multiply(spin.makeRotationX(-f.tilt)).multiply(part.makeTranslation(0, -BELLY, 0));
+    if (f.tilt || f.roll) root.multiply(part.makeTranslation(0, BELLY, 0)).multiply(spin.makeRotationX(-f.tilt)).multiply(spin.makeRotationZ(f.roll)).multiply(part.makeTranslation(0, -BELLY, 0));
 
     for (const i of [0, 1]) {
       this.limb(f, j[J.shoulder + i], j[J.elbow + i], 0.054);

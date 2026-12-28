@@ -6,8 +6,8 @@
 import type { TriggerOptions } from '../dancer/dancer.ts';
 import { blowLasts } from '../dancer/moves.ts';
 import type { GameEvent, GameLogic, LiveNote } from '../game/logic.ts';
-import type { Judge } from '../game/scoring.ts';
-import { blowOf, chance, FINISHERS, FLURRIES, planStrikes, strikeFor } from './strikes.ts';
+import { type Judge, milestone } from '../game/scoring.ts';
+import { blowOf, chance, FINALES, FINISHERS, FLURRIES, planStrikes, strikeFor, type Style } from './strikes.ts';
 
 /** Most enemies that can be on stage at once. */
 export const BODIES = 18;
@@ -30,6 +30,33 @@ const CLEAR = 0.72;
 const SIDESTEP = 2.2;
 const ASIDE = 0.8;
 const POSED = 0.07;
+
+/** Seconds an enemy stays where it was struck before it flies, and seconds without a note that a special blow needs. */
+const HOLD = 0.04;
+const SPECIAL = 0.36;
+/** Seconds after a milestone in the combo that it can still get its special blow. */
+const OWED = 1.2;
+
+/** Poses of an enemy in the moment it is struck, one for each side. */
+const STRUCK: Record<Style, [string, string]> = {
+  punch: ['headSnap', 'headSnapB'], thrust: ['gut', 'gutB'], slash: ['reel', 'headSnapB'], launch: ['headSnap', 'reel'], slam: ['buckle', 'gut'], sweep: ['buckle', 'buckleR'],
+};
+/** How it flies then: its pose, how much it tumbles over backwards, how fast it rolls sideways and spins upright (radians per second),
+ *  and what becomes of its speed along the street and upwards. */
+const FLOWN: Record<Style, { pose: string; tilt: number; roll: number; whirl: number; far: number; up: number }> = {
+  punch: { pose: 'flung', tilt: 1, roll: 0, whirl: 0, far: 1, up: 1 },
+  thrust: { pose: 'flung', tilt: 0.3, roll: 0, whirl: 0, far: 1.3, up: 0.8 },
+  slash: { pose: 'flungSpin', tilt: 0.25, roll: 2.5, whirl: 15, far: 1.1, up: 1 },
+  launch: { pose: 'flungArch', tilt: 0.75, roll: 0, whirl: 0, far: 0.6, up: 1.35 },
+  slam: { pose: 'flungFlat', tilt: 0.12, roll: 0, whirl: 3, far: 0.6, up: -1 },
+  sweep: { pose: 'flungFlat', tilt: 0, roll: 9, whirl: 0, far: 0.8, up: 0.85 },
+};
+/** What an enemy does to her when its note is missed: how it winds up, and the blow. The last one is for gold ones. */
+const ATTACKS = [{ wind: 'windup', hit: 'cross' }, { wind: 'loadHook', hit: 'hook' }, { wind: 'loadKick', hit: 'frontKick' }, { wind: 'hammerUp', hit: 'hammer' }];
+/** How an enemy gets to the street: on foot, from above, head over heels along the ground, or in a leap over something. */
+export type Entrance = 'run' | 'drop' | 'roll' | 'vault';
+/** Every pose of an enemy, to have them ready. All of them also exist mirrored. */
+export const FOE_POSES = [...new Set(['guard', 'march', 'runA', 'tuck', 'landing', 'hurt', 'powerFists', ...ATTACKS.flatMap((a) => [a.wind, a.hit]), ...Object.values(STRUCK).flat().map((p) => p.replace(/R$/, '')), ...Object.values(FLOWN).map((f) => f.pose)])];
 
 /** Where something stands, in metres: +x is screen right, +z towards the camera. */
 export interface Spot { x: number; z: number }
@@ -62,7 +89,12 @@ export interface Foe {
   vy: number;
   vz: number;
   spin: number;
-  impact: { height: number; power: number } | null;
+  /** How far it has rolled over sideways, how fast it does, and how fast it spins upright. Radians. */
+  roll: number;
+  rolling: number;
+  whirl: number;
+  impact: { height: number; power: number; blow: Omit<Blow, 'room'> } | null;
+  entrance: Entrance;
   /** Where it started its dash at the hero, after its note was missed. */
   dash: Spot | null;
   /** Song time when the first blow at the enemy of a ribbon, or at a gold one, lands. 0 once it has. */
@@ -80,9 +112,31 @@ export interface Hero {
   pulse(v: number): void;
 }
 
+/** How a blow lands. */
+export interface Blow {
+  style: Style;
+  /** The way it goes, one metre long, and the side of her body that leads: -1 for the left. */
+  way: Spot;
+  side: -1 | 1;
+  /** A special one. */
+  finale: boolean;
+  /** How much space there is around it on the screen: 1 = plenty, less next to targets that are still to come. */
+  room: number;
+}
+/** What else happens in the fight that can be seen. */
+export type Happening =
+  | { k: 'enter'; at: Spot; tint: 0 | 1 | 2; how: Entrance; room: number }
+  /** She leaves for somewhere else, and gets there in so many seconds. */
+  | { k: 'leap'; from: Spot; to: Spot; seconds: number; room: number }
+  /** An enemy comes down on the street. */
+  | { k: 'slam'; at: Spot; power: number; tint: 0 | 1 | 2; room: number }
+  /** A beaten enemy falls apart. */
+  | { k: 'gone'; foe: Foe; room: number };
+
 /** What the stage shows when a blow lands. */
 export interface Effects {
-  impact(x: number, y: number, z: number, power: number, tint: 0 | 1 | 2): void;
+  impact(x: number, y: number, z: number, power: number, tint: 0 | 1 | 2, blow: Blow): void;
+  tell(what: Happening): void;
   hurt(x: number, y: number, z: number): void;
   /** A blow that travels: from the hero to an enemy out of arm's reach, or back. */
   streak(from: Spot, to: Spot, tint: 0 | 1 | 2 | 'hurt'): void;
@@ -115,6 +169,8 @@ export interface Ground {
   clear(spot: Spot): number;
   /** How much of the hero is behind the targets that come next, from 0 to 1. */
   behind(next: readonly LiveNote[], t: number, hero: Spot): number;
+  /** How much space there is around a place on the screen, from 1 down to a third next to targets that are still to come. */
+  room(x: number, y: number, z: number, t: number): number;
   /** Speed of a beaten enemy, in metres per second. */
   fling(l: LiveNote, foe: Spot, hero: Spot): { x: number; y: number; z: number };
 }
@@ -146,6 +202,11 @@ export class Brawl {
   /** Her last blow, and the way she faces. */
   private last = '';
   private facing = 0;
+  private side: -1 | 1 = 1;
+  /** Song time of a milestone in the combo that still has to get its special blow. */
+  private owed = -99;
+  /** Song time now. */
+  private t = 0;
   private stunt: { at: number; move: string; to: Spot; seconds: number; c: BlowContext } | null = null;
   /** The enemy of a ribbon that gets a flurry, once the leap at it is over. */
   private combo: { at: number; foe: Foe; c: BlowContext } | null = null;
@@ -178,11 +239,13 @@ export class Brawl {
 
   on(e: GameEvent, c: BlowContext) {
     this.spb = c.spb;
+    this.t = c.t;
     if (e.k === 'failed') {
       for (const f of this.foes) if (f?.state === 'coming' || f?.state === 'held') this.watch(f);
       return;
     }
     if (e.k !== 'hit' && e.k !== 'tick' && e.k !== 'arm') return;
+    if (e.k === 'hit') this.owed = e.judge === 'miss' ? -99 : milestone(this.logic.board.combo) ? c.t : this.owed;
     const foe = this.foes.find((f) => f?.note === e.note) ?? this.enter(e.note, c.t);
     // A gold enemy is touched first and swiped after: she is on her way from the touch.
     if (e.k === 'arm') foe.due = c.t + this.strike(foe, this.strikes[e.note.index], undefined, c, !!e.note.n.accent);
@@ -197,20 +260,55 @@ export class Brawl {
     const from = { ...this.hero.position };
     const move = part === 'tail' ? FINISHERS[Math.floor(chance(index, 5) * FINISHERS.length)] + (index % 2 ? 'R' : 'L') : this.strikes[index];
     const pair = part !== 'tail' && this.both(foe.note, judge, c);
+    const finale = !pair && this.special(foe, judge, part, c);
+    if (finale) this.owed = -99;
     let seconds: number;
     if (pair) seconds = Math.max(0.03, this.splitLands - c.t);
     else if (n.type === 'flick' && this.target === foe && c.t - this.busyAt < 0.2) seconds = Math.max(0.03, foe.due - c.t);
+    else if (finale && n.type !== 'flick') seconds = this.strike(foe, FINALES[Math.floor(chance(index, 12) * FINALES.length)] + (index % 2 ? 'R' : 'L'), judge, c, true, 0, true);
     else seconds = this.strike(foe, move, judge, c, !!n.accent);
     const fever = c.tier >= 3;
-    const power = (judge === 'perfect' ? 1 : judge === 'great' ? 0.8 : 0.55) * (n.type === 'flick' ? 1.35 : part === 'tail' ? 1.2 : 1) * (fever ? 1.3 : 1);
+    const power = (judge === 'perfect' ? 1 : judge === 'great' ? 0.8 : 0.55) * (n.type === 'flick' ? 1.35 : part === 'tail' ? 1.2 : 1) * (fever ? 1.3 : 1) * (finale ? 1.25 : 1);
     const v = this.ground.fling(foe.note, foe, from);
-    const hard = fever ? 1.45 : 1;
+    const hard = (fever ? 1.45 : 1) * (finale ? 1.2 : 1);
+    const { height, style } = blowOf(pair ? 'split' : this.last);
+    const flight = FLOWN[style];
+    // A swipe says itself where the enemy has to go.
+    const [far, up] = n.type === 'flick' ? [1, 1] : [flight.far, flight.up];
     foe.state = 'flying';
     foe.age = -seconds;
-    foe.impact = { height: blowOf(pair ? 'split' : this.last).height, power };
-    [foe.vx, foe.vy, foe.vz] = [v.x * hard, v.y * (fever ? 1.15 : 1), v.z * hard];
-    foe.spin = (5 + chance(index, 6) * 5) * hard;
-    if (!pair && judge !== 'good') this.plan(foe, c, seconds);
+    foe.impact = { height, power, blow: { style, way: this.wayTo(foe, pair ? from : this.landing), side: this.side, finale } };
+    [foe.vx, foe.vy, foe.vz] = [v.x * hard * far, v.y * (fever ? 1.15 : 1) * up, v.z * hard * far];
+    foe.spin = (5 + chance(index, 6) * 5) * hard * flight.tilt;
+    foe.rolling = flight.roll * -this.side;
+    foe.whirl = flight.whirl * -this.side;
+    if (!pair && !finale && judge !== 'good') this.plan(foe, c, seconds);
+  }
+
+  /** Whether this blow is a special one: the last of the song, the end of a ribbon, or one for a milestone. Only with time to spare. */
+  private special(foe: Foe, judge: Judge, part: string, c: BlowContext) {
+    const { notes } = this.logic;
+    if (judge === 'good' || foe.note.twin) return false;
+    let free = Infinity;
+    for (const l of notes) {
+      if (l === foe.note || l.state === 'done') continue;
+      if (l.state !== 'idle') return false;
+      free = l.n.t - c.t;
+      break;
+    }
+    return free > SPECIAL && (free === Infinity || part === 'tail' || c.t - this.owed < OWED);
+  }
+
+  /** The way from a place to an enemy, one metre long. */
+  private wayTo(foe: Foe, from: Spot): Spot {
+    const d = apart(from, foe);
+    return d > 0.01 ? { x: (foe.x - from.x) / d, z: (foe.z - from.z) / d } : { x: 0, z: -1 };
+  }
+
+  /** A blow within a flurry. */
+  private touch(foe: Foe, height: number, power: number) {
+    const style = blowOf(this.last)?.style ?? 'punch';
+    this.fx.impact(foe.x, height, foe.z, power, foe.tint, { style, way: this.wayTo(foe, this.hero.position), side: foe.poses % 2 ? 1 : -1, finale: false, room: this.ground.room(foe.x, height, foe.z, this.t) });
   }
 
   /** With time to spare before the next enemy, she somersaults over the beaten one, or off its chest. */
@@ -259,16 +357,17 @@ export class Brawl {
   }
 
   /** She leaves for the enemy at once, already in the blow. Returns the seconds until it lands. */
-  private strike(foe: Foe, planned: string, judge: Judge | undefined, c: BlowContext, accent = false, hold = 0) {
+  private strike(foe: Foe, planned: string, judge: Judge | undefined, c: BlowContext, accent = false, hold = 0, exactly = false) {
     const p = this.hero.position;
     const away = apart(p, foe);
     // An enemy right after the last one, on her other side: there is no time to turn round first.
     const behind = away > 0.5 && c.t - this.busyAt < 0.4 && Math.cos(angle(p, foe) - this.facing) < -0.5;
     // Swipes already say how the enemy has to fly.
-    const move = foe.note.n.type === 'flick' ? planned : strikeFor(planned, foe.note.index, this.last, { away, behind, fever: c.tier >= 3 && !hold });
+    const move = foe.note.n.type === 'flick' || exactly ? planned : strikeFor(planned, foe.note.index, this.last, { away, behind, fever: c.tier >= 3 && !hold });
     this.stunt = null;
     this.target = foe;
     this.last = move.slice(0, -1);
+    this.side = move.endsWith('R') ? 1 : -1;
     this.gap = blowOf(move).reach + 0.1;
     const at = this.ground.post(foe.note, foe, this.gap, p, this.coming(c.t, foe), c.t);
     this.turn(angle(at, foe));
@@ -302,8 +401,14 @@ export class Brawl {
     this.send(at, far < 0.25);
     if (far < 0.25) return CONTACT;
     const seconds = Math.min(0.14, 0.07 + 0.03 * far);
+    this.depart(at, seconds);
     this.hero.leap(at.x, at.z, t, seconds);
     return seconds;
+  }
+
+  private depart(to: Spot, seconds: number) {
+    const from = { ...this.hero.position };
+    this.fx.tell({ k: 'leap', from, to: { ...to }, seconds, room: this.ground.room((from.x + to.x) / 2, 0.9, (from.z + to.z) / 2, this.t) });
   }
 
   /** `walk` is false when a leap takes her there. */
@@ -329,7 +434,7 @@ export class Brawl {
     }
     foe.flash = 1;
     this.set(foe, foe.pose === 'hurt' ? 'hurtR' : 'hurt', 0.07);
-    this.fx.impact(foe.x, 1 + chance(foe.poses, 7) * 0.4, foe.z, 0.4, foe.tint);
+    this.touch(foe, 1 + chance(foe.poses, 7) * 0.4, 0.4);
     // Back to this enemy after a blow at another one, or when the ribbon was picked up late.
     const { n, index, twin } = foe.note;
     const mate = twin?.holding ? this.foes.find((f) => f?.note === twin && f.state === 'held') : null;
@@ -356,7 +461,7 @@ export class Brawl {
     const late = part === 'head' && foe.note.n.end - c.t > 0.2;
     foe.state = late ? 'held' : 'leaving';
     foe.age = 0;
-    this.set(foe, foe.note.index % 2 ? 'crossR' : 'cross', 0.06);
+    this.set(foe, this.attack(foe).hit, 0.06);
     const p = this.hero.position;
     this.stunt = null;
     this.turn(angle(p, foe));
@@ -381,6 +486,7 @@ export class Brawl {
   // ---------------------------------------------------------------- every frame
 
   update(t: number, dt: number) {
+    this.t = t;
     const { notes } = this.logic;
     for (; this.next < notes.length && notes[this.next].n.t - t <= LEAD; this.next++) {
       const l = notes[this.next];
@@ -414,6 +520,7 @@ export class Brawl {
     }
     if (stunt && t >= stunt.at) {
       this.stunt = null;
+      this.depart(stunt.to, stunt.seconds);
       this.send(stunt.to, false);
       this.hero.leap(stunt.to.x, stunt.to.z, t, stunt.seconds);
       this.hero.trigger(stunt.move, { ...stunt.c, t, seconds: stunt.seconds });
@@ -480,7 +587,8 @@ export class Brawl {
       note: l, state: 'coming', ...at, y: 0, yaw: 0, tilt: 0,
       size: n.type === 'flick' ? 1.05 : n.type === 'slider' ? 0.96 : 0.87,
       tint: n.type === 'flick' ? 2 : n.color,
-      pose: 'guard', blend: 0.01, poses: 0, solid: 0, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, impact: null, dash: null, due: 0,
+      pose: 'guard', blend: 0.01, poses: 0, solid: 0, flash: 0, heat: 0, age: 0, vx: 0, vy: 0, vz: 0, spin: 0, roll: 0, rolling: 0, whirl: 0, impact: null, dash: null, due: 0,
+      entrance: this.entranceOf(l),
     };
     let i = this.foes.indexOf(null);
     if (i < 0) {
@@ -490,7 +598,22 @@ export class Brawl {
     }
     this.foes[i] = foe;
     this.approach(foe, t);
+    if (n.t - t > this.ground.ready) this.fx.tell({ k: 'enter', at: { x: foe.x, z: foe.z }, tint: foe.tint, how: foe.entrance, room: this.ground.room(foe.x, foe.y, foe.z, t) });
     return foe;
+  }
+
+  /** Gold ones drop from above. Most of the others run. */
+  private entranceOf(l: LiveNote): Entrance {
+    if (l.n.type === 'flick') return 'drop';
+    const r = chance(l.index, 10);
+    return r < 0.16 ? 'roll' : r < 0.34 ? 'vault' : 'run';
+  }
+
+  private attack(f: Foe) {
+    const { index, n } = f.note;
+    const a = ATTACKS[n.type === 'flick' ? 3 : Math.floor(chance(index, 11) * 3)];
+    const side = index % 2 ? 'R' : '';
+    return { wind: a.wind + side, hit: a.hit + side };
   }
 
   private set(f: Foe, pose: string, blend: number) {
@@ -522,18 +645,42 @@ export class Brawl {
     f.solid = clamp01((LEAD - left) / 0.3);
     f.heat = smooth(clamp01(1 - (left - 0.15) / 0.5));
     this.face(f);
+    const above = f.y;
+    f.y = f.tilt = 0;
     if (left > ready + 0.06) {
-      const swift = 0.17;
-      this.stride(f, left, swift);
+      if (!this.arrive(f, run)) this.stride(f, left, 0.17);
+      if (above > 0.05 && f.y <= 0) this.fx.tell({ k: 'slam', at: { x: f.x, z: f.z }, power: 0.5, tint: f.tint, room: this.ground.room(f.x, 0, f.z, t) });
     } else if (left > 0.17) {
       // Backs off in front of her while the fight moves on.
       if (this.ground.speed(t) > 0.3) this.set(f, Math.floor((left + f.note.index * 0.07) / 0.19) % 2 ? 'march' : 'marchR', 0.18);
       else this.set(f, 'guard', 0.12);
     }
     // Its own punch would land when the note runs out: that is the moment the player has to beat.
-    else if (left > -0.04) this.set(f, f.note.index % 2 ? 'windupR' : 'windup', 0.15);
-    else this.set(f, f.note.index % 2 ? 'crossR' : 'cross', 0.12);
+    else if (left > -0.04) this.set(f, this.attack(f).wind, 0.15);
+    else this.set(f, this.attack(f).hit, 0.12);
     if (f.note.state === 'done') this.escape(f);
+  }
+
+  /** Everything but its way along the ground, `run` of which it has covered. False while it simply runs. */
+  private arrive(f: Foe, run: number) {
+    /** Share of a part of the way. */
+    const part = (from: number, to: number) => clamp01((run - from) / (to - from));
+    if (f.entrance === 'drop') {
+      const fall = part(0, 0.38);
+      f.y = 2.6 * (1 - fall * fall);
+      if (run < 0.6) this.set(f, fall < 0.85 ? 'tuck' : 'landing', 0.09);
+      return run < 0.6;
+    }
+    if (f.entrance === 'run') return false;
+    const vault = f.entrance === 'vault';
+    const [from, to] = vault ? [0.28, 0.66] : [0.3, 0.68];
+    if (run < from || run >= to) return false;
+    const u = part(from, to);
+    f.tilt = -Math.PI * 2 * smooth(u);
+    // On the ground it is curled up around its belly, so that has to come down.
+    f.y = vault ? 0.95 * Math.sin(Math.PI * u) : -0.5 * Math.min(1, Math.sin(Math.PI * u) * 1.8);
+    this.set(f, u < 0.86 ? 'tuck' : 'landing', 0.1);
+    return true;
   }
 
   private stride(f: Foe, t: number, swift: number) {
@@ -547,7 +694,7 @@ export class Brawl {
       f.due = 0;
       f.flash = 1;
       this.set(f, 'hurt', 0.07);
-      this.fx.impact(f.x, 1.2, f.z, 0.7, f.tint);
+      this.touch(f, 1.2, 0.7);
     }
     // She keeps up with an enemy that is dragged along.
     if (this.target === f && f.note.holding) {
@@ -581,9 +728,15 @@ export class Brawl {
     f.heat = 0;
     if (before < 0) {
       f.flash = 1;
-      this.set(f, 'flung', 0.09);
-      if (f.impact) this.fx.impact(f.x, f.impact.height, f.z, f.impact.power, f.tint);
+      f.y = f.tilt = 0;
+      if (f.impact) {
+        const { height, power, blow } = f.impact;
+        this.set(f, STRUCK[blow.style][blow.side < 0 ? 0 : 1], 0.04);
+        this.fx.impact(f.x, height, f.z, power, f.tint, { ...blow, room: this.ground.room(f.x, height, f.z, this.t) });
+      }
     }
+    if (f.age < HOLD) return;
+    if (before < HOLD) this.set(f, f.impact ? FLOWN[f.impact.blow.style].pose + (f.impact.blow.side < 0 ? '' : 'R') : 'flung', 0.09);
     f.vy -= GRAVITY * dt;
     f.x += f.vx * dt;
     f.y += f.vy * dt;
@@ -591,9 +744,14 @@ export class Brawl {
     if (f.y < 0) {
       // Slammed down: bounces once.
       f.y = 0;
+      if (f.vy < -1.5) this.fx.tell({ k: 'slam', at: { x: f.x, z: f.z }, power: Math.min(1.3, -f.vy / 5), tint: f.tint, room: this.ground.room(f.x, 0, f.z, this.t) });
       f.vy = Math.abs(f.vy) * 0.62;
     }
     f.tilt += f.spin * dt;
+    f.roll += f.rolling * dt;
+    f.yaw += f.whirl * dt;
+    const fades = FLIGHT * 0.45;
+    if (before < fades && f.age >= fades) this.fx.tell({ k: 'gone', foe: f, room: this.ground.room(f.x, f.y + 0.9, f.z, this.t) });
     f.solid = 1 - clamp01((f.age - FLIGHT * 0.45) / (FLIGHT * 0.55));
   }
 

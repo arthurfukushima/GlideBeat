@@ -329,6 +329,27 @@ const BASE = {
     hl: h('chest', [-0.12, 0.1, 0.18], [-1, -0.8, 0], 'fist'), hr: h('chest', [0.12, 0.1, 0.18], [1, -0.8, 0], 'fist'),
     fl: f(-0.06, -0.1, 130, 0, 14), fr: f(0.02, 0.68, 150, 0.74, 30),
   }),
+  // Special ones: the back of the fist out of a turn, both palms at once, a heel that comes down, and a kick straight up out of a backflip.
+  backfist: p({
+    hip: [-0.02, -0.12, 0.08], hipR: [6, 46, 0], chest: [4, 42, 4], head: [-4, -74, -4], mood: 'cool',
+    hl: h('sh', [-0.06, 0.12, 0.98], [-1, -0.1, 0], 'fist'), hr: h('chest', [0.1, 0.06, 0.2], [0.9, -0.8, -0.1], 'fist'),
+    fl: f(-0.1, 0.28, 20), fr: f(0.16, -0.22, 60, 0, 20),
+  }),
+  doublePalm: p({
+    hip: [0, -0.2, 0.14], hipR: [14, 0, 0], chest: [12, 0, 0], head: [-22, 0, 0], mood: 'wow',
+    hl: h('sh', [0.1, 0.08, 0.96], [-1, -0.6, 0]), hr: h('sh', [-0.1, 0.08, 0.96], [1, -0.6, 0]),
+    fl: f(-0.16, 0.32, -10), fr: f(0.2, -0.3, 24, 0, 40),
+  }),
+  axeKick: p({
+    hip: [-0.02, 0.02, 0.02], hipR: [-20, -8, 0], chest: [22, 4, 0], head: [-8, 6, 0], mood: 'wow',
+    hl: h('sh', [-0.72, 0.3, 0.2], [-1, -0.5, 0], 'fist'), hr: h('sh', [0.72, 0.1, -0.4], [0.8, -0.4, -1], 'fist'),
+    fl: f(-0.1, -0.08, -24, 0.04, 34), fr: f(0.0, 0.6, 0, 0.92, -34),
+  }),
+  flashKick: p({
+    hip: [0, 0.1, 0.02], hipR: [-44, -6, 0], chest: [-16, 0, 0], head: [16, 0, 0], mood: 'wow',
+    hl: h('sh', [-0.62, -0.2, -0.6], [-0.8, 0.2, -1], 'fist'), hr: h('sh', [0.62, -0.2, -0.6], [0.8, 0.2, -1], 'fist'),
+    fl: f(-0.1, 0.1, -10, 0.42, 50), fr: f(0.03, 0.44, 0, 1.26, 10),
+  }),
   // Between them: curled up for a somersault, and the crouch she lands in.
   tuck: p({
     hip: [0, 0.06, 0], hipR: [34, 0, 0], chest: [38, 0, 0], head: [22, 0, 0], mood: 'joy',
@@ -360,6 +381,23 @@ const BASE = {
     hip: [0, 0.02, -0.12], hipR: [-34, 0, 0], chest: [58, 0, 0], head: [10, 0, 0], mood: 'worried',
     hl: h('sh', [-0.42, 0.12, 0.88], [-1, -0.2, 0]), hr: h('sh', [0.42, 0.28, 0.84], [1, -0.2, 0]),
     fl: f(-0.2, 0.52, -14, 0.36, -30), fr: f(0.18, 0.46, 14, 0.52, -30),
+  }),
+
+  // Launched with an arched back, spun round with an arm across, and flat with the legs first.
+  flungArch: p({
+    hip: [0, 0.06, 0.04], hipR: [-14, 0, 0], chest: [-38, 0, 0], head: [-34, 0, 0], mood: 'worried',
+    hl: h('sh', [-0.62, -0.1, 0.62], [-1, -0.3, 0]), hr: h('sh', [0.66, 0.2, 0.5], [1, -0.3, 0]),
+    fl: f(-0.14, -0.14, -12, 0.3, 66), fr: f(0.14, 0.12, 14, 0.36, 40),
+  }),
+  flungSpin: p({
+    hip: [0.02, 0.02, 0], hipR: [6, 16, 10], chest: [6, 40, 16], head: [4, 34, 14], mood: 'worried',
+    hl: h('sh', [-0.86, 0.34, 0.1], [-0.4, -1, 0]), hr: h('chest', [-0.06, 0.02, 0.24], [1, -0.3, 0.2]),
+    fl: f(-0.4, 0.06, -34, 0.26, 24), fr: f(0.16, -0.26, 34, 0.34, 62),
+  }),
+  flungFlat: p({
+    hip: [0, -0.06, -0.2], hipR: [-66, 0, 0], chest: [-6, 0, 0], head: [22, 0, 0], mood: 'worried',
+    hl: h('sh', [-0.8, 0.3, 0.1], [-1, 0, -0.4]), hr: h('sh', [0.74, 0.42, 0.2], [1, 0, -0.4]),
+    fl: f(-0.16, 0.6, -12, 0.7, -16), fr: f(0.2, 0.54, 16, 0.5, -10),
   }),
 
   // ------------------------------------------------ the boss battle
