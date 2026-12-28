@@ -5,6 +5,7 @@
 //   - boss battles: won, lost on Easy, and lost halfway. Every blow has to touch, and every dodge has to clear
 //   - a dance and a fight without input, which have to fail
 //   - the menus, pause/resume, settings, calibration and a genuine touch
+//   - a first start, and one with data from before the street was the default: look, mode and hands
 //   - the style screen: hair, clothes and colours, and that she still wears them after a reload
 //   - a dress: with pants under it, after a reload, and her old clothes when it comes off
 //   - the athletic outfit: piece by piece, tucked in and loose, after a reload, under a dress, and in a song
@@ -35,10 +36,15 @@ const check = (ok: boolean, what: string) => {
   if (!ok) problems.push(what);
 };
 
+/** Somebody who has played before, with her in the clothes of the model sheet: most checks start from there. */
+const SETTLED = { defaults: 1, outfit: { hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers', gloves: 'none' }, under: 'none', colours: {} } };
+/** Data without the mark of the new defaults. */
+const UNMARKED = { defaults: undefined, outfit: undefined };
+
 const open = async (b: Browser, name: string, query: string, size = { width: 360, height: 640 }, saved: object = {}) => {
   const ctx = await b.newContext({ viewport: size, hasTouch: true });
   // Low graphics: this suite checks behaviour, and many pages share one GPU.
-  await ctx.addInitScript((start) => localStorage.setItem('glidebeat.v1', JSON.stringify({ settings: { quality: 'low' }, ...start, ...JSON.parse(localStorage.getItem('glidebeat.v1') ?? '{}') })), saved);
+  await ctx.addInitScript((start) => localStorage.setItem('glidebeat.v1', JSON.stringify({ settings: { quality: 'low' }, ...start, ...JSON.parse(localStorage.getItem('glidebeat.v1') ?? '{}') })), { ...SETTLED, ...saved });
   const p = await ctx.newPage();
   p.on('console', (m) => { if (m.type() === 'error') problems.push(`${name}: console error: ${m.text().slice(0, 200)}`); });
   p.on('pageerror', (e) => problems.push(`${name}: ${e.message.slice(0, 200)}`));
@@ -50,7 +56,7 @@ const open = async (b: Browser, name: string, query: string, size = { width: 360
 /** The style screen in a page of its own, where a failed download is no problem. `blocked`: files that can't be loaded. */
 async function wardrobe(b: Browser, name: string, saved: object = {}, ...blocked: string[]) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
-  await ctx.addInitScript((start) => localStorage.getItem('glidebeat.v1') ?? localStorage.setItem('glidebeat.v1', JSON.stringify(start)), { settings: { quality: 'low' }, tutorialDone: true, ...saved });
+  await ctx.addInitScript((start) => localStorage.getItem('glidebeat.v1') ?? localStorage.setItem('glidebeat.v1', JSON.stringify(start)), { settings: { quality: 'low' }, tutorialDone: true, ...SETTLED, ...saved });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => problems.push(`${name}: ${e.message.slice(0, 200)}`));
   for (const file of blocked) await p.route(file, (r) => r.abort());
@@ -138,8 +144,10 @@ async function modes(b: Browser) {
   const p = await open(b, 'modes', '', { width: 360, height: 640 }, { tutorialDone: true, best: { 'candy-static:easy': { score: 1234, accuracy: 0.9, rank: 'A', fullCombo: false } } });
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');
-  check((await p.textContent('.kinds .on')) === 'Dance', 'modes: a new player does not start with a dance');
+  check((await p.textContent('.kinds .on')) === 'Street', 'modes: does not start with the street');
   const best = () => p.locator('.song .rank').count();
+  check((await best()) === 0, 'modes: the street shows a score of a dance');
+  await p.tap('[data-m=dance]');
   check((await best()) === 1, 'modes: an old score of a dance is gone');
   for (const mode of ['dance', 'street', 'boss', 'dance'] as const) {
     await p.tap(`[data-m=${mode}]`);
@@ -204,17 +212,16 @@ async function bossLost(b: Browser) {
   await q.context().close();
 }
 
-/** Picks two hands in the menu, then plays the first pair of a song with two real fingers at once. */
+/** Plays the first pair of a song for two hands with two real fingers at once. The menu doesn't offer two hands for now, the address does. */
 async function twoFingers(b: Browser) {
-  const p = await open(b, 'two fingers', '', { width: 390, height: 844 });
+  const p = await open(b, 'two fingers', '?hands=2', { width: 390, height: 844 });
   await p.evaluate(() => { window.__gb.save.tutorialDone = true; });
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');
-  await p.tap('[data-h="2"]');
   await p.tap('[data-m=street]');
   check(await p.evaluate(() => window.__gb.save.mode === 'street'), 'two fingers: street was not selected');
   await p.tap('[data-m=boss]');
-  check(await p.evaluate(() => window.__gb.save.hands === 2 && window.__gb.save.mode === 'boss' && window.__gb.app.field.layout.hands === 2), 'two fingers: mode was not selected');
+  check(await p.evaluate(() => window.__gb.save.mode === 'boss' && window.__gb.app.field.layout.hands === 2), 'two fingers: mode was not selected');
   await p.tap('.d-hard');
   await p.tap('[data-act=start]');
   await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 30_000 });
@@ -358,6 +365,44 @@ async function menus(b: Browser) {
   await p.context().close();
 }
 
+/** New players start on the street, with one hand and the new look. Whoever played before is moved there once, and can go back. */
+async function firstStart(b: Browser) {
+  const start = async (p: Page, when: string, mode: string) => {
+    await p.tap('[data-act=enter]');
+    await p.tap('[data-act=play-menu]');
+    await p.waitForSelector('.select, .card');
+    if (await p.locator('[data-act=skip-tutorial]').count()) await p.tap('[data-act=skip-tutorial]');
+    await p.waitForSelector('.select');
+    const at = await p.evaluate(() => ({ mode: document.querySelector('.kinds .on')!.textContent, offers: document.querySelectorAll('[data-act=hands]').length, hands: window.__gb.app.field.layout.hands, fits: [...document.querySelectorAll('.kinds button')].every((x) => x.scrollWidth <= x.clientWidth) }));
+    check(JSON.stringify(at) === JSON.stringify({ mode, offers: 0, hands: 1, fits: true }), `first start, ${when}: ${JSON.stringify(at)}`);
+  };
+  const look = async (p: Page, when: string) => {
+    await expectClothes(p, `first start, ${when}`, 'tee short_pants sneakers gloves tee_tucked', 'tee none shorts sneakers none gloves');
+    const seen = await p.evaluate(() => {
+      const { model } = window.__gb.app.stage.dancer as unknown as { model: { dyes: Map<string, { uMain: { value: { getHexString(): string } } }> } };
+      const { outfit } = window.__gb.save;
+      return [outfit.hair, outfit.hairColour, ...['tee', 'shorts', 'gloves'].map((n) => model.dyes.get(n)!.uMain.value.getHexString())].join(' ');
+    });
+    check(seen === 'bob black f5e08a 5b7eae 45434a', `first start, ${when}: she looks like ${seen}`);
+  };
+  const p = await open(b, 'first start', '', { width: 320, height: 568 }, UNMARKED);
+  await look(p, 'new');
+  await start(p, 'new', 'Street');
+  await p.context().close();
+
+  const best = { 'gold-shoes:easy:duo': { score: 5, rank: 'B', accuracy: 0.8, fullCombo: false } };
+  const q = await open(b, 'first start', '', undefined, { ...SETTLED, defaults: undefined, tutorialDone: true, mode: 'dance', hands: 2, best });
+  await look(q, 'played before');
+  await start(q, 'played before', 'Street');
+  await q.tap('[data-m=dance]');
+  await q.reload();
+  await q.waitForFunction(() => !!window.__gb);
+  await start(q, 'back to dancing', 'Dance');
+  check(await q.evaluate(() => window.__gb.save.best['gold-shoes:easy:duo']?.score === 5), 'first start: a score for two hands is gone');
+  console.log('first start            street, one hand and the new look, once');
+  await q.context().close();
+}
+
 /** Dresses her, and expects to find her like that after a reload. */
 async function style(b: Browser) {
   const p = await open(b, 'style', '', { width: 390, height: 844 });
@@ -409,15 +454,15 @@ async function failedHair(b: Browser) {
   await p.waitForSelector('[data-act=enter]');
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=style]');
-  await p.route('**/bob*.glb', (r) => r.abort());
-  await p.tap('[data-act=piece][data-id=bob]');
+  await p.route('**/ponytail*.glb', (r) => r.abort());
+  await p.tap('[data-act=piece][data-id=ponytail]');
   await p.waitForSelector('#toast.on');
   const chosen = () => p.evaluate(() => [window.__gb.save.outfit.hair, document.querySelector<HTMLElement>('#pieces .on')!.dataset.id].join());
-  check((await chosen()) === 'long,long', `failed hair: ${await chosen()} chosen`);
-  await p.unroute('**/bob*.glb');
-  await p.tap('[data-act=piece][data-id=bob]');
-  await p.waitForFunction(() => window.__gb.save.outfit.hair === 'bob');
-  check((await chosen()) === 'bob,bob', `failed hair, second try: ${await chosen()} chosen`);
+  check((await chosen()) === 'bob,bob', `failed hair: ${await chosen()} chosen`);
+  await p.unroute('**/ponytail*.glb');
+  await p.tap('[data-act=piece][data-id=ponytail]');
+  await p.waitForFunction(() => window.__gb.save.outfit.hair === 'ponytail');
+  check((await chosen()) === 'ponytail,ponytail', `failed hair, second try: ${await chosen()} chosen`);
   console.log('failed hair            she keeps hers, second try works');
   await ctx.close();
 }
@@ -685,7 +730,7 @@ async function failedDress(b: Browser) {
 /** Data from the first dancer: her clothes go, the rest stays. An outfit with things that don't exist is repaired, and one from before there were gloves stays as it is. */
 async function oldSave(b: Browser) {
   const best = { score: 812345, rank: 'A', accuracy: 0.93, fullCombo: true };
-  const p = await open(b, 'old save', '', undefined, { style: { hair: 'bob', topColor: 'cherry' }, outfit: { hair: 'mohawk', worn: { top: 'none', shoes: 7 } }, best: { 'neon-skyline:hard': best }, settings: { quality: 'low', offset: 25 }, lastDifficulty: 'hard', tutorialDone: true });
+  const p = await open(b, 'old save', '', undefined, { ...UNMARKED, style: { hair: 'bob', topColor: 'cherry' }, outfit: { hair: 'mohawk', worn: { top: 'none', shoes: 7 } }, best: { 'neon-skyline:hard': best }, settings: { quality: 'low', offset: 25 }, lastDifficulty: 'hard', tutorialDone: true });
   const kept = await p.evaluate(() => window.__gb.save);
   check(JSON.stringify([kept.outfit.hair, kept.outfit.worn]) === '["long",{"top":"none","dress":"none","bottom":"pants","shoes":"sneakers","gloves":"none"}]', `old save: outfit ${JSON.stringify(kept.outfit)}`);
   check(!('style' in kept) && JSON.stringify(kept.best['neon-skyline:hard']) === JSON.stringify(best) && kept.settings.offset === 25 && kept.lastDifficulty === 'hard', `old save: ${JSON.stringify(kept)}`);
@@ -695,7 +740,7 @@ async function oldSave(b: Browser) {
   await p.context().close();
 
   const before = { hair: 'bob', hairColour: 'pink', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sandals' }, under: 'pants', colours: { tee: 'navy', sandals: 'gold' } };
-  const q = await open(b, 'old save', '', undefined, { outfit: before });
+  const q = await open(b, 'old save', '', undefined, { ...UNMARKED, outfit: before });
   await expectClothes(q, 'old save, before gloves', 'tee pants sandals', 'tee none pants sandals pants');
   const now = await q.evaluate(() => window.__gb.save.outfit);
   check(JSON.stringify(now) === JSON.stringify({ ...before, worn: { ...before.worn, gloves: 'none' } }), `old save, before gloves: outfit ${JSON.stringify(now)}`);
@@ -738,6 +783,7 @@ const song = (id: string) => SONGS.find((s) => s.id === id)!;
 const queue = [
   () => guard('menus', () => menus(next())),
   () => guard('modes', () => modes(next())),
+  () => guard('first start', () => firstStart(next())),
   () => guard('dress fight', () => dressFight(next())),
   () => guard('style', () => style(next())),
   () => guard('dress', () => dress(next())),

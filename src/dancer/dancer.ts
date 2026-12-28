@@ -7,7 +7,7 @@ import { J, JOINTS, type Lead, solve } from './joints.ts';
 import { look } from './materials.ts';
 import { type Clothes, type DancerFile, DancerModel } from './model.ts';
 import { type Hairstyle, type Outfit, shown } from './wardrobe.ts';
-import { MOVES, type Move } from './moves.ts';
+import { blowLasts, MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, SKIRT_POSES, type V3 } from './poses.ts';
 import { Pouches } from './pouches.ts';
 import { SKIRTS } from './skirt.ts';
@@ -180,7 +180,7 @@ export class Dancer {
   holdPose: string | null = null;
   /** What she does between moves: dance on the spot, or keep her fists up. */
   stance: 'groove' | 'guard' = 'groove';
-  /** Metres per second at which the ground slides by: she keeps up with it between moves. */
+  /** Metres per second that she walks between moves. Backwards if it is negative. */
   walking = 0;
   /** Where she turns to, in radians: by hand on the style screen, towards enemies in a fight. */
   private turn = 0;
@@ -344,7 +344,7 @@ export class Dancer {
     this.moveEnd = o.t + (move.loop ? Math.max(o.hold ?? 0, o.spb * 0.5) : (move.poses.length > 1 ? (move.poses.length - 1) * this.moveBeats + 0.9 : 1.6) * o.spb);
     if (move.blow) {
       // A blow has to land the moment the player taps.
-      if (!move.loop) this.moveEnd = o.t + Math.min(0.46, Math.max(0.3, o.spb * 0.85));
+      if (!move.loop) this.moveEnd = o.t + blowLasts(o.spb);
       this.setPose(move.poses[0], o.t, 0.075, 0.8);
     } else this.setPose(move.poses[0], o.t, perfect ? 0.13 : good ? 0.24 : 0.17, perfect ? 1.9 : good ? 0 : 0.9, good ? 0.8 : 1);
     const beats = (move.beats ?? 1) * o.spb;
@@ -483,13 +483,14 @@ export class Dancer {
       this.move = null;
       this.grooveBeat = -1;
     }
-    if (this.stance === 'guard' && this.walking > 0.3) {
-      // Steps on the beat, or twice per beat, whichever comes closest to half a metre.
-      const rate = Math.min(2, Math.max(1, Math.round((this.walking * this.spb) / 0.5)));
-      const step = Math.floor(beat * rate);
-      if (step === this.grooveBeat) return;
+    if (this.stance === 'guard' && Math.abs(this.walking) > 0.3) {
+      // Steps on the beat, or twice per beat, whichever comes closest to half a metre. On her way back they are quick and short.
+      const rate = Math.min(this.walking > 0 ? 2 : 4, Math.max(1, Math.round((Math.abs(this.walking) * this.spb) / 0.5)));
+      const step = Math.floor(beat * rate), since = t - this.blendT;
+      // When the rate changes, the next step waits until this one can be seen.
+      if (step === this.grooveBeat || (since >= 0 && since < 0.1)) return;
       this.grooveBeat = step;
-      const run = Math.cos(this.turn) < -0.6;
+      const run = this.walking > 0 && Math.cos(this.turn) < -0.6;
       this.setPose((run ? 'runA' : 'march') + (step % 2 ? 'R' : ''), t, Math.min(0.32, (this.spb / rate) * 0.95), 0.1);
       return;
     }

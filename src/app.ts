@@ -189,7 +189,8 @@ export class App {
       this.showStyleTab(this.styleTab);
       for (const slot of this.lost()) void this.pickClothes(slot, worn(save.outfit, slot).piece.id, inDress(save.outfit));
     }
-    else this.stage.dancer.faceFront();
+    // Whatever she was boxing at, on the style screen too.
+    this.stage.dancer.faceFront();
     if (name === 'play' || name === 'loading') this.setShot(this.arena === 'dance' ? 'dance' : 'fight');
     // While the theme plays, its sections set the colours.
     if ((name === 'splash' || name === 'title') && !this.menu) this.stage.setPalette(MENU.palettes[0], 'verse', 0.55);

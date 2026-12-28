@@ -5,11 +5,11 @@ import { toPx } from '../game/layout.ts';
 import type { GameLogic, LiveNote } from '../game/logic.ts';
 import type { Ground, Spot } from './brawl.ts';
 import type { Road } from './road.ts';
-import { BACK, shoulder, type View } from './shoulder.ts';
+import { BACK, ROOMY, shoulder, type View } from './shoulder.ts';
 import { chance } from './strikes.ts';
 
 /** Metres from the middle of the street to where the shops leave no more room. */
-const WALL = 1.85;
+export const WALL = 1.85 * ROOMY;
 /** Places where she can wait, in halves of the screen from its middle, and what each one costs. */
 const PLACES = [[-0.5, 0], [0.5, 0], [-0.62, 0.08], [0.62, 0.08], [0, 0.12]] as const;
 /** Half her width while she waits, in metres. */

@@ -8,8 +8,8 @@ import { MOVES } from '../src/dancer/moves.ts';
 import { POSES } from '../src/dancer/poses.ts';
 import { BODIES, Brawl, type Foe, type Hero, type Spot } from '../src/fight/brawl.ts';
 import { figure } from '../src/fight/figure.ts';
-import { Floor } from '../src/fight/floor.ts';
-import { Road } from '../src/fight/road.ts';
+import { Floor, WALL } from '../src/fight/floor.ts';
+import { PACE, Road } from '../src/fight/road.ts';
 import { BACK, FOV, HIGH, HORIZON, PITCH, shoulder } from '../src/fight/shoulder.ts';
 import { blowOf, FINISHERS, planStrikes, strikeFor } from '../src/fight/strikes.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
@@ -242,13 +242,16 @@ describe.each(SCREENS)('seen over her shoulder at %i x %i', (w, h) => {
         expect(at.y).toBeGreaterThan(0.3);
         expect(at.y).toBeLessThan(1.4);
         // On the road, further from the camera than she is, and not too far for a leap.
-        expect(Math.abs(at.x)).toBeLessThan(1.85);
+        expect(Math.abs(at.x)).toBeLessThan(WALL);
         expect(at.z).toBeLessThan(-0.55);
-        expect(at.z).toBeGreaterThan(-5.5);
+        expect(at.z).toBeGreaterThan(-6.5);
         // Big enough to aim at.
-        expect(view.pixel(at.x, 0, at.z)[1] - view.pixel(at.x, 1.45, at.z)[1]).toBeGreaterThan(l.noteR * 2);
+        expect(view.pixel(at.x, 0, at.z)[1] - view.pixel(at.x, 1.45, at.z)[1]).toBeGreaterThan(l.noteR * 3);
       }
     }
+  });
+  it('leaves room around her: she takes less than half the height of the screen', () => {
+    expect(view.pixel(0, 0, 0)[1] - view.pixel(0, 1.7, 0)[1]).toBeLessThan(h * 0.45);
   });
 });
 
@@ -317,19 +320,21 @@ describe('the hero', () => {
       }
     }
   });
-  it('holds her ground after a blow while the camera catches up, round the enemies on the way', () => {
+  it('finishes a blow, then goes back to the camera, round the enemies on the way', () => {
     // A far one first. The next one stands between that place and the camera.
-    const n = [note({ x: 0.5, y: 0 }), note({ t: 4, end: 4, x: 0.5, y: 0.6 })];
+    const n = [note({ x: 0.5, y: 0 }), note({ t: 4.8, end: 4.8, x: 0.5, y: 0.6 })];
     const a = arena(chart(n));
     a.run(0, 2);
     a.g.down(1, 2, ...a.px(n[0]));
     a.run(2, 2.15);
     expect(a.hero.position.z).toBeLessThan(-3);
-    for (let t = 2.15; t < 3.95; t += 1 / 60) {
+    for (let t = 2.15; t < 4.75; t += 1 / 60) {
       const before = a.hero.position.z;
       a.step(t);
+      // Half a beat is 0.25 s: until then she is in the blow, and stays where it took her.
+      if (t < 2.4 && !a.seen.stunts.length) expect(a.brawl.falling).toBe(0);
       if (t > 2.7 && !a.seen.stunts.length) expect(a.hero.position.z).toBeGreaterThan(before - 0.01);
-      if (t > 3) expect(apart(a.hero.position, a.foe(1)!)).toBeGreaterThan(0.55);
+      if (t > 3.8) expect(apart(a.hero.position, a.foe(1)!)).toBeGreaterThan(0.55);
     }
     expect(a.hero.position.z).toBeGreaterThan(-0.5);
   });
@@ -474,6 +479,13 @@ describe('the road', () => {
   it('has a crossing at every new section', () => {
     expect(road.crossings).toEqual([road.at(8), road.at(24), road.at(40)]);
   });
+  it('stands still in the game for now, with one side street in sight', () => {
+    const still = new Road(sections, 0.5, 50, 0);
+    expect(PACE).toBe(0);
+    for (const t of [-1, 0, 10, 32, 60]) expect([still.at(t), still.speed(t)].map(Math.abs)).toEqual([0, 0]);
+    expect(still.crossings).toHaveLength(1);
+    expect(still.crossings[0]).toBeGreaterThan(5);
+  });
   it('leaves beaten enemies behind, and keeps the others under their notes', () => {
     const notes = [note({ x: 0.2, y: 0.5 }), note({ x: 0.8, y: 0.3, t: 3, end: 3 })];
     const run = (r: Road | null) => {
@@ -512,7 +524,7 @@ const maps = ALL_SONGS.filter((s) => !s.loop).flatMap((s) => {
   const [one, two] = [read<SongFile>(s.id, 'chart'), read<DuoFile>(s.id, 'duo')];
   return DIFFICULTIES.flatMap((d) => ([[1, one], [2, two]] as const).flatMap(([hands, f]) => {
     const c = f.charts[d];
-    return c ? [[s.id, d, hands, c, new Road(one.sections, 60 / c.bpm, c.notes.at(-1)!.end)] as const] : [];
+    return c ? [[s.id, d, hands, c, new Road(one.sections, 60 / c.bpm, c.notes.at(-1)!.end, PACE)] as const] : [];
   }));
 });
 
@@ -545,7 +557,7 @@ describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c, road) => {
     }
     // Every leap is quick, and with one thumb every blow connects.
     for (const l of a.leaps) expect(l.seconds).toBeLessThanOrEqual(0.5);
-    if (hands === 1) expect(Math.max(...a.seen.reach)).toBeLessThan(1.05);
+    if (hands === 1) expect(Math.max(...a.seen.reach)).toBeLessThan(1.1);
     // Somersaults are over before the next beat.
     for (const s of a.seen.stunts) {
       const next = c.notes.find((n) => n.t > s.t);

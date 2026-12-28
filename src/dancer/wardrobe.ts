@@ -248,8 +248,14 @@ export const pieces = (slot: Slot): Piece[] => WARDROBE[slot];
  *  the one she wears without, and so is the top, so all of that is back when the dress comes off. */
 export interface Outfit { hair: string; hairColour: string; worn: Record<Slot, string>; under: string; colours: Record<string, string> }
 
-/** T-shirt, pants and sneakers in the sheet's colours. */
+/** The model sheet's look: T-shirt, pants and sneakers in its colours. Broken data falls back to it. New players start in another one, see below. */
 export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers', gloves: 'none' }, under: 'none', colours: {} });
+
+/** What she wears the first time somebody plays. */
+export const starterOutfit = (): Outfit => ({
+  hair: 'bob', hairColour: 'black', worn: { top: 'tee', dress: 'none', bottom: 'shorts', shoes: 'sneakers', gloves: 'gloves' }, under: 'none',
+  colours: { tee: 'lemon', shorts: 'denim', gloves: 'black' },
+});
 
 /** Whether two pieces can be worn together. */
 export const goWith = (a: Piece, b: Piece) => ![[a, b], [b, a]].some(([x, y]) => x.skirt && (y.skirt || y.pouches));

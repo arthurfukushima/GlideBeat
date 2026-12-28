@@ -1,6 +1,6 @@
 // Every sound of the game that isn't music, made from the same instruments.
 
-import { drum, fm, SR, type Stereo, synth } from './dsp.ts';
+import { drum, fm, SR, type Stereo } from './dsp.ts';
 
 export type Sfx =
   | 'tap' | 'flick' | 'slide' | 'end' | 'miss'
@@ -43,11 +43,19 @@ function shards(b: Stereo, t: number, seconds: number, count: number, low: numbe
     fm(b, at, 0.01, low + Math.random() * 22, 0.4 + 0.6 * Math.random(), Math.random() * 1.6 - 0.8, { ratio: 2.76, index: 1.2, decay: 0.06 + 0.16 * Math.random(), gain });
   }
 }
-/** The sharp click that keeps every blow on the beat, whatever else is going on. */
-const click = (b: Stereo, v = 1) => {
-  drum(b, 'rim', 0, 0.85 * v);
-  drum(b, 'clap', 0, 0.35 * v);
-};
+/** A short, dull knock around a pitch in Hz: what every hit is made of. It eases in, so there is no click, and stays out of the treble,
+ *  where the voices and cymbals of a song are. High enough for the speaker of a phone. */
+function knock(b: Stereo, f: number, seconds: number, gain: number) {
+  const n = Math.min(b.L.length, Math.round(seconds * SR));
+  let ph = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / SR, u = t / seconds;
+    ph += (f * (1 + 0.45 * Math.exp(-t * 90))) / SR;
+    const v = Math.sin(ph * Math.PI * 2) * (1 - u) ** 3 * gain * Math.sin(Math.min(1, t / 0.004) * (Math.PI / 2)) ** 2;
+    b.L[i] += v;
+    b.R[i] += v;
+  }
+}
 
 /** Only made for a boss battle: they take a while. */
 export const POWERS: readonly Sfx[] = ['zap', 'burst', 'shield', 'beam', 'launch', 'dive', 'crash', 'shatter', 'rise', 'gone'];
@@ -55,19 +63,20 @@ export const POWERS: readonly Sfx[] = ['zap', 'burst', 'shield', 'beam', 'launch
 export const SECONDS: Partial<Record<Sfx, number>> = { cheer: 2.2, fever: 1.4, burst: 0.9, beam: 0.8, launch: 1.3, dive: 1.2, crash: 1.5, shatter: 1.7, rise: 1.7, gone: 1.6 };
 
 export const SFX: Record<Sfx, (b: Stereo) => void> = {
-  tap: (b) => { drum(b, 'clap', 0, 0.55); drum(b, 'rim', 0, 0.8); },
-  flick: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'open', 0, 1); fm(b, 0, 0.05, 88, 0.5, 0, { ratio: 2, index: 1.2, decay: 0.09, gain: 0.3 }); },
-  slide: (b) => fm(b, 0, 0.02, 91, 0.6, 0, { ratio: 2, index: 0.5, decay: 0.05, gain: 0.2 }),
-  end: (b) => { drum(b, 'rim', 0, 0.7); fm(b, 0, 0.05, 84, 0.6, 0, { ratio: 3.5, index: 0.8, decay: 0.12, gain: 0.25 }); },
-  miss: (b) => synth(b, 0, 0.09, 42, 0.8, 0, { wave: 'square', a: 0.002, d: 0.08, s: 0.2, r: 0.08, cutoff: 420, gain: 0.35 }),
-  // Blows keep the sharp click of a tap, so the rhythm stays easy to hear, with some weight under it.
-  punch: (b) => { drum(b, 'clap', 0, 0.5); drum(b, 'rim', 0, 0.75); drum(b, 'kick', 0, 0.4); },
-  light: (b) => { drum(b, 'rim', 0, 0.55); drum(b, 'clap', 0, 0.25); },
-  heavy: (b) => { drum(b, 'clap', 0, 0.6); drum(b, 'open', 0, 0.8); drum(b, 'kick', 0, 0.75); },
-  // Forearm against fist: duller than a punch that lands. A dodge is mostly air. Both keep the click.
-  block: (b) => { drum(b, 'rim', 0, 0.85); drum(b, 'tom', 0, 0.5, 45); fm(b, 0, 0.02, 50, 0.7, 0, { ratio: 2.7, index: 1.6, decay: 0.07, gain: 0.3 }); },
-  dodge: (b) => { drum(b, 'rim', 0, 1); drum(b, 'clap', 0, 0.4); drum(b, 'shaker', 0, 1); drum(b, 'open', 0.012, 0.8); },
-  hurt: (b) => { drum(b, 'snare', 0, 0.5); synth(b, 0, 0.12, 38, 0.9, 0, { wave: 'square', a: 0.002, d: 0.1, s: 0.2, r: 0.08, cutoff: 480, gain: 0.4 }); },
+  // Hits and misses are for the thumb, not for the ear: the music has the stage. They stay 15 dB and more below it.
+  tap: (b) => knock(b, 520, 0.09, 0.16),
+  flick: (b) => { knock(b, 640, 0.1, 0.13); knock(b, 960, 0.07, 0.04); },
+  slide: (b) => knock(b, 700, 0.05, 0.08),
+  end: (b) => knock(b, 440, 0.12, 0.17),
+  miss: (b) => knock(b, 130, 0.14, 0.2),
+  // Blows have some weight under the knock.
+  punch: (b) => { knock(b, 430, 0.09, 0.14); knock(b, 120, 0.12, 0.1); },
+  light: (b) => knock(b, 560, 0.06, 0.1),
+  heavy: (b) => { knock(b, 340, 0.12, 0.14); knock(b, 95, 0.18, 0.1); },
+  // Forearm against fist: duller than a punch that lands. A dodge is mostly air.
+  block: (b) => { knock(b, 290, 0.09, 0.17); knock(b, 610, 0.05, 0.04); },
+  dodge: (b) => { knock(b, 600, 0.07, 0.09); rush(b, 0, 0.16, 1400, 500, 0.03, 0.2); },
+  hurt: (b) => { knock(b, 150, 0.16, 0.14); knock(b, 85, 0.2, 0.07); },
   ui: (b) => fm(b, 0, 0.02, 81, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.07, gain: 0.3 }),
   back: (b) => fm(b, 0, 0.02, 72, 0.8, 0, { ratio: 2, index: 0.7, decay: 0.08, gain: 0.3 }),
   count: (b) => fm(b, 0, 0.05, 76, 0.9, 0, { ratio: 1, index: 0.8, decay: 0.12, gain: 0.35 }),
@@ -83,15 +92,15 @@ export const SFX: Record<Sfx, (b: Stereo) => void> = {
     for (let i = 0; i < 150; i++) drum(b, 'clap', 0.03 + Math.random() * 1.7, 0.08 + 0.12 * Math.random());
     drum(b, 'crash', 0, 0.9);
   },
-  zap: (b) => { click(b); drop(b, 0, 0.13, 2100, 240, 0.32); rush(b, 0, 0.2, 5200, 900, 0.3, 0.03); },
-  burst: (b) => { click(b, 0.8); drum(b, 'kick', 0, 0.45); drop(b, 0, 0.6, 130, 34, 0.38); rush(b, 0, 0.75, 1500, 110, 0.42, 0.03); },
+  // Spells come on the beat as well, so they are as soft as blows, only longer.
+  zap: (b) => { knock(b, 520, 0.09, 0.1); drop(b, 0, 0.16, 900, 240, 0.07); rush(b, 0, 0.2, 1500, 500, 0.05, 0.1); },
+  burst: (b) => { knock(b, 380, 0.1, 0.1); drop(b, 0, 0.5, 130, 45, 0.1); rush(b, 0, 0.5, 900, 110, 0.09, 0.05); },
   // A forearm would thud. A shield rings.
   shield: (b) => {
-    click(b);
-    drum(b, 'tom', 0, 0.35, 45);
-    for (const [m, g] of [[74, 0.2], [81, 0.14], [88, 0.08]]) fm(b, 0, 0.02, m, 0.8, 0, { ratio: 1.41, index: 1.8, decay: 0.16, gain: g });
+    knock(b, 290, 0.09, 0.12);
+    for (const [m, g] of [[62, 0.05], [69, 0.03]]) fm(b, 0, 0.02, m, 0.8, 0, { ratio: 1.41, index: 0.7, decay: 0.16, gain: g });
   },
-  beam: (b) => { click(b); drop(b, 0, 0.7, 190, 58, 0.42); rush(b, 0, 0.8, 500, 2600, 0.42, 0.12, 0.5); synth(b, 0, 0.6, 33, 0.8, 0, { wave: 'saw', a: 0.02, d: 0.3, s: 0.5, r: 0.15, cutoff: 900, gain: 0.22 }); },
+  beam: (b) => { knock(b, 380, 0.1, 0.08); drop(b, 0, 0.6, 190, 70, 0.09); rush(b, 0, 0.7, 400, 1100, 0.07, 0.15, 0.5); },
   launch: (b) => { drum(b, 'kick', 0, 0.8); drop(b, 0, 0.5, 170, 38, 0.55); rush(b, 0, 1.25, 260, 4200, 0.5, 0.25); },
   dive: (b) => rush(b, 0, 1.15, 4600, 190, 0.55, 0.55),
   crash: (b) => { drum(b, 'impact', 0, 0.5); drum(b, 'kick', 0, 0.55); drop(b, 0, 1, 110, 28, 0.4); rush(b, 0, 1.3, 900, 70, 0.5, 0.02); shards(b, 0.08, 0.9, 16, 52, 0.04); },

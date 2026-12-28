@@ -6,7 +6,7 @@ import { type Mode, persist, save } from '../core/store.ts';
 import { type BlowContext, Brawl } from '../fight/brawl.ts';
 import { Duel } from '../fight/duel.ts';
 import { Floor } from '../fight/floor.ts';
-import { Road } from '../fight/road.ts';
+import { PACE, Road } from '../fight/road.ts';
 import type { SongDef } from '../songs/index.ts';
 import type { Stage } from '../stage/stage.ts';
 import type { Hud } from '../ui/hud.ts';
@@ -125,7 +125,7 @@ export class Session {
       if (!save.bossMet) this.planTips();
     } else if (o.mode === 'street') {
       // Less movement for players who asked for less flashing.
-      this.road = new Road(sections, this.spb, end, save.settings.reducedFlash ? 0.5 : 1);
+      this.road = new Road(sections, this.spb, end, PACE * (save.settings.reducedFlash ? 0.5 : 1));
       this.fight = this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic, this.road, save.settings.reducedFlash));
     }
     this.from = o.from ?? 0;
@@ -316,7 +316,7 @@ export class Session {
         const { n } = e.note;
         if (e.judge === 'miss') {
           if (this.fight) {
-            audio.sfx('hurt', { gain: 1.2 });
+            audio.sfx('hurt');
             this.hud.hurt(field.calm);
           } else {
             audio.sfx('miss', { gain: 0.6 });
@@ -501,8 +501,7 @@ export class Session {
     this.knocked = true;
     this.hud.close();
     this.hud.banner('K.O.!', 'fever ko');
-    audio.sfx('heavy', { gain: 1.2 });
-    audio.sfx('burst', { gain: 0.9 });
+    audio.sfx('crash', { gain: 0.9 });
     audio.sfx('cheer', { gain: 0.9 });
     this.field.celebrate();
   }

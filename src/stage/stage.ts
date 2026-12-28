@@ -61,7 +61,8 @@ export class Stage implements Effects {
   readonly dancer: Dancer;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(LENS, 1, 0.1, 130);
+  /** Sees as far as the sky at the end of the street. */
+  private readonly camera = new THREE.PerspectiveCamera(LENS, 1, 0.1, 160);
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
   private readonly beams: Beam[] = [];
@@ -524,7 +525,7 @@ export class Stage implements Effects {
     moved.x = moved.y = 0;
     const duel = play ? this.duel : null;
     moved.z = play && !duel ? this.advance(t, dt) : 0;
-    this.dancer.walking = play && this.road ? Math.max(0, this.pace - (this.chase?.falling ?? 0)) : 0;
+    this.dancer.walking = play && this.road ? this.pace - (this.chase?.falling ?? 0) : 0;
     look.uShaded.value += ((play && !this.over ? this.chase?.shaded ?? 0 : 0) - look.uShaded.value) * (1 - Math.exp(-dt * 14));
     if (duel) this.battle(duel, beat, dt, energy);
     else this.dancer.update(t, beat, dt, energy);

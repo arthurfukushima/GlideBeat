@@ -1,9 +1,9 @@
 # GlideBeat
 
-A rhythm game for the browser, played with one thumb or two. Every note you hit is a move. There are three ways to play each song:
+A rhythm game for the browser, played with one thumb. Every note you hit is a move. There are three ways to play each song:
 
 - **Dance:** the dancer performs at the top of the screen, you play below, and every note is a dance move.
-- **Street:** every note is a blow. Shadow fighters keep coming, and she leaps at them down a neon street until the song ends.
+- **Street:** every note is a blow. Shadow fighters keep coming, and she leaps at them on a neon street until the song ends. New players start with this one.
 - **Boss:** one opponent for the whole song, a giant shadow. The two trade blows until the last note, and you have to beat him.
 
 **[Play it in your browser](https://arthurfukushima.github.io/GlideBeat/)**, on a phone or a computer.
@@ -76,7 +76,9 @@ The fight is in the upper half of the screen and the targets are below it. The c
 
 ### Two hands
 
-Pick **2 hands** above the difficulty. The screen splits down the middle: the left thumb plays the left half, the right thumb the right half. In a dance and on the street, blue notes are on the left and pink ones on the right.
+Switched off for now: `TWO_HANDS` in `src/core/store.ts` brings the choice back to the menu, above the difficulty. Until then, `?hands=2` in the address plays it.
+
+The screen splits down the middle: the left thumb plays the left half, the right thumb the right half. In a dance and on the street, blue notes are on the left and pink ones on the right.
 
 - A thumb only counts in the half where it touched down. If it strays over the line it lets go of its ribbon until it comes back.
 - Linked notes are a pair: tap both at once.
@@ -122,7 +124,7 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 ## Change the dancer
 
-**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, a sports top, a sundress, pants, shorts with suspenders, sneakers, sandals, boots and fingerless gloves, each in ten colours; every piece of clothing can come off. A dress takes the place of the top, and pants can go under it. The T-shirt hangs loose over pants and is tucked into the shorts. The choice is saved on the device.
+**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, a sports top, a sundress, pants, shorts with suspenders, sneakers, sandals, boots and fingerless gloves, each in ten colours; every piece of clothing can come off. A dress takes the place of the top, and pants can go under it. The T-shirt hangs loose over pants and is tucked into the shorts. The choice is saved on the device. What she wears the first time is `starterOutfit` in `src/dancer/wardrobe.ts`. To give everybody new defaults once, raise `defaults` in `src/core/store.ts`: looks that a player chose stay.
 
 **In the code:** she is a 3D model, built by a script that follows the drawings in `art/dancer`.
 
@@ -155,12 +157,16 @@ While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=po
 - How fast she crosses the stage (`leap`) and when she somersaults (`plan`): `src/fight/brawl.ts`.
 - Where enemies come from, where she lands and how they fly off: `src/fight/floor.ts`.
 - Trails of light behind her: `src/stage/trail.ts`.
-- How fast the fight moves down the street in each part of a song: `SLOW` and `FAST` in `src/fight/road.ts`. **Reduced flashing** halves it, and stops the camera from swaying after her. The camera, the fighters and the targets all move together, so beat maps and touches work as if everything stood still.
-- How the street looks: `src/stage/street.ts`. A side street crosses wherever a new section of the song begins.
-- The camera: `src/fight/shoulder.ts` (`HIGH` and `BACK` in metres, `FOV` in degrees). The stage and the rules share it, so an enemy is always exactly where it is touched. The touched part of the screen is set in `src/game/layout.ts`.
-- Where she waits, and on which side of the next target: `PLACES` and `home` in `src/fight/floor.ts`. How fast the camera catches up with her after a blow: `fallBack` in `src/fight/brawl.ts`. She darkens while a target lies over her (`uShaded` in `src/dancer/materials.ts`).
+- The fight stays in one place. With `PACE` at 1 in `src/fight/road.ts` it moves down the street instead, at `SLOW` to `FAST` metres per second depending on the part of the song. **Reduced flashing** halves that, and stops the camera from swaying after her. The camera, the fighters and the targets would all move together, so beat maps and touches stay the same.
+- How the street looks: `src/stage/street.ts`. `ROOMY` in `src/fight/shoulder.ts` makes it wider, and `HOUSES` the houses lower. One side street crosses it in sight; on a moving street there is one wherever a new section of the song begins.
+- The camera: `src/fight/shoulder.ts` (`HIGH`, `BACK` and `NEAREST` in metres, `FOV` in degrees). Move all three together: further back without going up, the far enemies end up out of reach. The stage and the rules share it, so an enemy is always exactly where it is touched. The touched part of the screen is set in `src/game/layout.ts`.
+- Where she waits, and on which side of the next target: `PLACES` and `home` in `src/fight/floor.ts`. How she steps back there after a blow: `settle` and `fallBack` in `src/fight/brawl.ts`. She darkens while a target lies over her (`uShaded` in `src/dancer/materials.ts`).
 - How enemies look: `src/fight/shadows.ts`. They stay dark until their turn is near (`heat` in `src/fight/brawl.ts`).
 - How targets look: `src/fight/targets.ts`, which changes what a dance draws (`src/game/playfield.ts`). During play the street turns down its light and colour (`quiet` in `src/stage/shaders.ts`), so that only targets are bright.
+
+## Change the sounds
+
+`src/music/sfx.ts` has every sound that isn't music. Hits and misses are short, dull knocks, 15 dB or more below the music and without treble, so that they don't take the attention from it. How loud all of them are: **Effects volume** in Settings.
 
 ## Change the boss battle
 
@@ -173,7 +179,6 @@ While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=po
 - Spells: the entries with a `spell` in `src/fight/exchanges.ts`. How often they fly: `planSpells` in `src/fight/bout.ts`.
 - How spells, auras, wings and explosions look: `src/stage/spectacle.ts` decides what appears and when, `src/stage/fx.ts` draws it all in one go. Sky, clouds, floating rocks and the black hole: `src/stage/heavens.ts`.
 - Shock waves, speed lines and the frames in two colours when a heavy blow lands: `src/stage/lens.ts`. **Reduced flashing** turns those frames off and calms the camera. Low graphics quality goes without all three.
-- Sounds: `src/music/sfx.ts`.
 - How he looks: `src/fight/boss.ts`.
 - Open `/dev-duets.html` while the dev server runs to see every pair of moves frame by frame, with the measured distance between the two at contact. `?only=her.jab,his,dodge.up` picks some of them, `&judge=good` shows a sloppy tap and `&judge=miss` a miss.
 

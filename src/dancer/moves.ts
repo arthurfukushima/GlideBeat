@@ -22,6 +22,9 @@ export interface Move {
   blow?: boolean;
 }
 
+/** Seconds she stays in a blow, unless something else comes first. `spb`: seconds per beat. */
+export const blowLasts = (spb: number) => Math.min(0.46, Math.max(0.3, spb * 0.85));
+
 const MOVES: Record<string, Move> = {
   // Slider moves.
   bodyWave: { poses: ['bodyWaveA', 'bodyWaveB'], step: 0.5, loop: true },

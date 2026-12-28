@@ -101,9 +101,11 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .r-SS, .r-S { color: var(--gold); } .r-A { color: #7dffb0; } .r-B { color: var(--cyan); } .r-C, .r-D { color: #c3a6ff; }
 .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 16px; background: #0d1136d0; }
 .tabs button { min-height: 44px; border: 0; border-radius: 12px; background: none; color: var(--muted); font-weight: 600; font-size: 16px; }
-.modes { display: grid; grid-template-columns: 13fr 10fr; gap: 6px; }
+.modes { display: grid; gap: 6px; }
+.modes.both { grid-template-columns: 13fr 10fr; }
 .tabs.hands { grid-template-columns: 1fr 1fr; gap: 2px; }
-.tabs.kinds { grid-template-columns: repeat(3, auto); }
+.tabs.kinds { grid-template-columns: repeat(3, 1fr); }
+.both .tabs.kinds { grid-template-columns: repeat(3, auto); }
 .tabs.hands button { padding: 0; font-size: min(16px, 4cqw); white-space: nowrap; }
 .tabs.hands button { min-height: 40px; }
 .tabs.hands .on { background: var(--cyan); }

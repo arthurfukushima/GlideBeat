@@ -3,7 +3,7 @@
 // and `update` says how far. Everything painted on it is worked out from the distance along the road.
 
 import * as THREE from 'three';
-import { BACK, FOV, HIGH, PITCH } from '../fight/shoulder.ts';
+import { BACK, FOV, HIGH, PITCH, ROOMY } from '../fight/shoulder.ts';
 import { glow } from './shaders.ts';
 
 /** Metres from the middle of the road to the kerb and to the shop fronts, and how tall the houses are. */
@@ -19,14 +19,16 @@ const SIDE = 2.3;
 const LENGTH = 92;
 /** Metres of road behind the middle of the scene: as far as the camera ever is, and a bit. */
 const BEHIND = { play: 4, boss: 24 };
-/** How much bigger the street of a boss battle is. */
-const SIZE = { play: 1, boss: 1.35 };
+/** How much bigger than built the street is. */
+const SIZE = { play: ROOMY, boss: 1.35 };
+/** How tall the houses are, as a share of the ones around a boss battle: lower ones leave more of the sky. */
+const HOUSES = { play: 0.55, boss: 1 };
 
 const f = (x: number) => x.toFixed(4);
 
 const COMMON = /* glsl */ `
-  /** Where a pixel is, in metres of the street: a boss battle is fought on a wider one, and high above it. */
-  uniform float uSize, uDown;
+  /** Where a pixel is, in metres of the street as built: it is bigger in the game, and a boss battle can be high above it. */
+  uniform float uSize, uDown, uTall;
   #define at ((vW + vec3(0.0, uDown, 0.0)) / uSize)
   uniform float uTravel, uAside;
   /** The camera: height, distance, sine and cosine of the way it looks down. Then its lens, and where the targets begin. */
@@ -156,7 +158,7 @@ const FACADE = /* glsl */ `
     vec3 tint = shop(side, n);
     float isOpen = step(0.3, max(tint.r, max(tint.g, tint.b)));
     // Houses of two shops each, in different heights.
-    float top = 7.0 + 9.0 * hash(vec2(floor(n / 2.0), side + 5.0));
+    float top = (7.0 + 9.0 * hash(vec2(floor(n / 2.0), side + 5.0))) * uTall;
     if (at.y > top) discard;
     // Bricks, a shop window with goods in it, a door, and a sign over both.
     vec2 brick = vec2(z / 0.3 + 0.5 * mod(floor(at.y / 0.12), 2.0), at.y / 0.12);
@@ -279,7 +281,7 @@ export class Street {
   readonly group = new THREE.Group();
   private readonly u = {
     uTravel: { value: 0 }, uAside: { value: 0 }, uEye: { value: new THREE.Vector4() }, uLens: { value: new THREE.Vector2() },
-    uCross: { value: new THREE.Vector2(1e4, 1e4) }, uNoise: { value: noiseTexture() }, uSize: { value: 1 }, uDown: { value: 0 }, uRound: { value: 0 },
+    uCross: { value: new THREE.Vector2(1e4, 1e4) }, uNoise: { value: noiseTexture() }, uSize: { value: 1 }, uDown: { value: 0 }, uTall: { value: 1 }, uRound: { value: 0 },
   };
   private readonly posts: THREE.InstancedMesh;
   private readonly halos: THREE.InstancedMesh;
@@ -333,6 +335,7 @@ export class Street {
   suit(mode: keyof typeof BEHIND) {
     this.near = BEHIND[mode];
     this.u.uSize.value = SIZE[mode];
+    this.u.uTall.value = HOUSES[mode];
     this.u.uRound.value = mode === 'boss' ? 1 : 0;
     this.group.scale.setScalar(SIZE[mode]);
     this.clear = null;
@@ -340,9 +343,10 @@ export class Street {
     for (const o of this.long) o.position.z = this.near - LENGTH / 2;
   }
 
-  /** Tells the paint where the camera is, and how far down the screen (0 to 1) the colour has to end. */
+  /** Tells the paint where the camera is, and how far down the screen (0 to 1) the colour has to end. Comes after `suit`. */
   look(high: number, back: number, pitch: number, fov: number, line: number) {
-    this.u.uEye.value.set(high, back, Math.sin(pitch), Math.cos(pitch));
+    const size = this.u.uSize.value;
+    this.u.uEye.value.set(high / size, back / size, Math.sin(pitch), Math.cos(pitch));
     this.u.uLens.value.set(2 * Math.tan((fov * Math.PI) / 360), line);
   }
 
@@ -362,7 +366,7 @@ export class Street {
     this.u.uTravel.value = travel;
     this.u.uAside.value = aside;
     this.sky.position.x = -aside * 0.9;
-    const near = this.crossings.filter((c) => travel - c < this.near + SIDE && c - travel < LENGTH);
+    const near = this.crossings.map((c) => c / size).filter((c) => travel - c < this.near + SIDE && c - travel < LENGTH);
     this.u.uCross.value.set(-(near[0] ?? 1e4), -(near[1] ?? near[0] ?? 1e4));
     const open = (z: number) => near.some((c) => Math.abs(z + c) < SIDE + 0.4);
     const { m } = this;

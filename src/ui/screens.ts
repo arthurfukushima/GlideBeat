@@ -1,5 +1,5 @@
 import { DIFFICULTIES, type Difficulty, type Hands } from '../charts/types.ts';
-import { bestKey, type Mode, save } from '../core/store.ts';
+import { bestKey, type Mode, save, TWO_HANDS } from '../core/store.ts';
 import { choices, HAIR_COLOURS, HAIRSTYLES, hidden, type Outfit, type Slot, worn } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
 import { SONGS, type SongDef } from '../songs/index.ts';
@@ -92,9 +92,9 @@ export function selectScreen(index: number, diff: Difficulty, hands: Hands, mode
     <header><button class="icon-btn" data-act="home" aria-label="Back">${ICON.back}</button><h2>Pick a track</h2><button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.settings}</button></header>
     <div class="sheet">
       <div class="songs">${rows}</div>
-      <div class="modes">
+      <div class="modes ${TWO_HANDS ? 'both' : ''}">
         <div class="tabs hands kinds" role="group" aria-label="Dance or fight">${kinds}</div>
-        <div class="tabs hands" role="group" aria-label="Hands">${modes}</div>
+        ${TWO_HANDS ? `<div class="tabs hands" role="group" aria-label="Hands">${modes}</div>` : ''}
       </div>
       <div class="tabs" role="group" aria-label="Difficulty">${tabs}</div>
       <button class="btn main" data-act="start">${ICON.play} ${mode === 'dance' ? 'Dance' : 'Fight'}</button>

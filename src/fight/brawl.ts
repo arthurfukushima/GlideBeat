@@ -4,6 +4,7 @@
 // browser. Enemies on their way in are placed by song time, so pausing and rewinding just work.
 
 import type { TriggerOptions } from '../dancer/dancer.ts';
+import { blowLasts } from '../dancer/moves.ts';
 import type { GameEvent, GameLogic, LiveNote } from '../game/logic.ts';
 import type { Judge } from '../game/scoring.ts';
 import { blowOf, chance, FINISHERS, FLURRIES, planStrikes, strikeFor } from './strikes.ts';
@@ -140,6 +141,8 @@ export class Brawl {
   private busyAt = -99;
   private splitAt = -99;
   private splitLands = -99;
+  /** Seconds per beat. */
+  private spb = 0.5;
   /** Her last blow, and the way she faces. */
   private last = '';
   private facing = 0;
@@ -152,7 +155,7 @@ export class Brawl {
   private landing: Spot = { x: 0, z: 0 };
   /** Where she was last told to be. */
   private readonly stand: Spot;
-  /** Metres per second at which the camera is coming up to her, while she holds her ground after a blow. */
+  /** Metres per second at which she gets closer to the camera again after a blow. */
   falling = 0;
   /** Metres the street has moved to the right of the screen, because the camera moved left. And in the last frame. */
   aside = 0;
@@ -174,6 +177,7 @@ export class Brawl {
   // ---------------------------------------------------------------- what happens to the notes
 
   on(e: GameEvent, c: BlowContext) {
+    this.spb = c.spb;
     if (e.k === 'failed') {
       for (const f of this.foes) if (f?.state === 'coming' || f?.state === 'held') this.watch(f);
       return;
@@ -414,7 +418,13 @@ export class Brawl {
       this.hero.leap(stunt.to.x, stunt.to.z, t, stunt.seconds);
       this.hero.trigger(stunt.move, { ...stunt.c, t, seconds: stunt.seconds });
       this.busyAt = t + stunt.seconds - 0.2;
-    } else if (!stunt && t - this.busyAt > 0.18) this.wait(t, dt);
+    } else if (!stunt && t - this.busyAt > this.settle(t)) this.wait(t, dt);
+  }
+
+  /** Seconds after a blow before she minds anything else. On a street that slides by it can carry her off at once. On one that
+   *  stands still she has to walk, so she finishes the blow first. */
+  private settle(t: number) {
+    return this.ground.speed(t) > 0.3 ? 0.18 : blowLasts(this.spb);
   }
 
   /** Between blows she turns to the next enemy in line, while the camera catches up. Only a tap makes her go there. */
@@ -430,7 +440,7 @@ export class Brawl {
     else if (!next || next.note.n.t - t > 1.1) this.turn(this.ground.rest);
   }
 
-  /** She holds her ground and the street carries her back to the camera's side, round any enemy on the way. */
+  /** Back to the camera's side, round any enemy on the way: the street carries her there, or she steps backwards. */
   private fallBack(t: number, dt: number) {
     const { ground, stand } = this;
     const coming = this.coming(t);
