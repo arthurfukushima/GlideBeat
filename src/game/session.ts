@@ -14,6 +14,7 @@ import { Bot, type BotMode } from './bot.ts';
 import { handAt, toPx } from './layout.ts';
 import { type GameEvent, GameLogic, type LiveNote } from './logic.ts';
 import type { Playfield } from './playfield.ts';
+import { milestone } from './scoring.ts';
 
 const LEAD_IN = 2.4;
 const TIPS: [number, number, string, string][] = [
@@ -336,8 +337,7 @@ export class Session {
         } else audio.sfx(this.duel ? this.soundOf(this.duel, e.note, e.judge === 'good', e.part) : heavy ? 'heavy' : 'punch', { gain, pan });
         stage.hit(heavy ? 0.9 : n.accent ? 0.6 : 0.28);
         const c = this.logic.board.combo;
-        const step = c >= 100 ? 50 : 25;
-        if (c > 0 && c % step === 0 && c !== this.lastMilestone && !this.song.tutorial) {
+        if (milestone(c) && c !== this.lastMilestone && !this.song.tutorial) {
           this.lastMilestone = c;
           this.hud.banner(`${c} COMBO!`);
           stage.confetti(36);

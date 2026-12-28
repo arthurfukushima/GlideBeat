@@ -56,6 +56,7 @@ Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the 
 
 - You touch the lower 60% of the screen. The number on an enemy to tap is its turn.
 - She never walks up to an enemy by herself: the touch launches her. Near ones get punches, far ones flying kicks, slides and dives. With time to spare she adds a somersault.
+- The end of a wide track, every 25th hit in a row and the last enemy of a song get a special blow, unless the next note is too close.
 - Swiping a gold enemy the wrong way, or not at all, still counts as Good.
 
 ### Boss
@@ -154,6 +155,8 @@ While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=po
 - Which blow answers which note, by distance (`NEAR` and `LONG`, in metres): `src/fight/strikes.ts`.
 - How fast she crosses the stage (`leap`) and when she somersaults (`plan`): `src/fight/brawl.ts`.
 - Where enemies come from, where she lands and how they fly off: `src/fight/floor.ts`.
+- What a blow does (`style` in `BLOWS`), and the special ones (`FINALES`): `src/fight/strikes.ts`. How an enemy reacts to each style (`STRUCK`, `FLOWN`), how it strikes back (`ATTACKS`) and how it gets to the street (`arrive`): `src/fight/brawl.ts`.
+- Rings, slashes, dust, shards, her aura and the wave when Fever starts: `src/stage/flair.ts`. They get smaller and dimmer next to targets that are still to come (`room` in `src/fight/floor.ts`), so that nothing takes the attention from those. **Reduced flashing** halves them and goes without afterimages and the wave.
 - Trails of light behind her: `src/stage/trail.ts`.
 - The fight stays in one place. With `PACE` at 1 in `src/fight/road.ts` it moves down the street instead, at `SLOW` to `FAST` metres per second depending on the part of the song. **Reduced flashing** halves that, and stops the camera from swaying after her. The camera, the fighters and the targets would all move together, so beat maps and touches stay the same.
 - How the street looks: `src/stage/street.ts`. `ROOMY` in `src/fight/shoulder.ts` makes it wider, and `HOUSES` the houses lower. One side street crosses it in sight; on a moving street there is one wherever a new section of the song begins.
@@ -175,7 +178,7 @@ While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=po
 - Where the battle goes: `src/fight/saga.ts`. It starts on the street, takes off with the first `drop` of a song, comes back down when the song calms, and breaks through the sky for its `finale`.
 - The camera: `src/fight/director.ts`. `SHOTS` has the angles and `PICKS` says which of them suit which moment. It cuts on the beat, and always keeps both whole in the picture above the targets. Where the targets begin: `src/game/layout.ts`.
 - Spells: the entries with a `spell` in `src/fight/exchanges.ts`. How often they fly: `planSpells` in `src/fight/bout.ts`.
-- How spells, auras, wings and explosions look: `src/stage/spectacle.ts` decides what appears and when, `src/stage/fx.ts` draws it all in one go. Sky, clouds, floating rocks and the black hole: `src/stage/heavens.ts`.
+- How spells, auras, wings and explosions look: `src/stage/spectacle.ts` decides what appears and when, `src/stage/fx.ts` draws it all in one go. Afterimages and flames are in `src/stage/body.ts`, shared with the street. Sky, clouds, floating rocks and the black hole: `src/stage/heavens.ts`.
 - Shock waves, speed lines and the frames in two colours when a heavy blow lands: `src/stage/lens.ts`. **Reduced flashing** turns those frames off and calms the camera. Low graphics quality goes without all three.
 - How he looks: `src/fight/boss.ts`.
 - Open `/dev-duets.html` while the dev server runs to see every pair of moves frame by frame, with the measured distance between the two at contact. `?only=her.jab,his,dodge.up` picks some of them, `&judge=good` shows a sloppy tap and `&judge=miss` a miss.
