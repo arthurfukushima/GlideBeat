@@ -3,7 +3,7 @@
 
 import type { ChartNote } from '../charts/types.ts';
 import { handAt, type Layout, toPx } from './layout.ts';
-import type { GameLogic, LiveNote } from './logic.ts';
+import { type GameLogic, type LiveNote, pathAt } from './logic.ts';
 import type { Judge } from './scoring.ts';
 
 export const TAU = Math.PI * 2;
@@ -40,6 +40,7 @@ export class Playfield {
   protected w = 0;
   protected hgt = 0;
   protected bg!: HTMLCanvasElement;
+  /** Circles to tap by hue, and knobs to drag by hue with `-knob` behind it. */
   protected readonly notes = new Map<string, HTMLCanvasElement>();
   protected readonly glows = new Map<string, HTMLCanvasElement>();
   protected readonly words = new Map<Judge, HTMLCanvasElement>();
@@ -152,6 +153,7 @@ export class Playfield {
       g.arc(0, 0, r * 0.66, 0, TAU);
       g.stroke();
       this.notes.set(hue, c);
+      this.notes.set(`${hue}-knob`, this.knob(col, col));
     }
 
     const texts: [Judge, string[], string][] = [
@@ -215,6 +217,32 @@ export class Playfield {
       g.stroke();
     }
     void top;
+  }
+
+  /** The handle of a track: white where a circle to tap is coloured, and a little smaller, so the track shows around it. */
+  protected knob(col: string, around: string) {
+    const { dpr } = this;
+    const r = this.layout.noteR;
+    const s = r * 4;
+    const c = canvas(s * dpr, s * dpr);
+    const g = c.getContext('2d')!;
+    g.scale(dpr, dpr);
+    g.translate(s / 2, s / 2);
+    const soft = g.createRadialGradient(0, 0, r * 0.78, 0, 0, r * 0.9);
+    soft.addColorStop(0, `${around}bb`);
+    soft.addColorStop(1, `${around}00`);
+    g.fillStyle = soft;
+    g.fillRect(-s / 2, -s / 2, s, s);
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.arc(0, 0, r * 0.8, 0, TAU);
+    g.fill();
+    g.strokeStyle = col;
+    g.lineWidth = r * 0.13;
+    g.beginPath();
+    g.arc(0, 0, r * 0.66, 0, TAU);
+    g.stroke();
+    return c;
   }
 
   /** Paints a judgement, with a glow or a shadow around it. */
@@ -378,6 +406,66 @@ export class Playfield {
     return c;
   }
 
+  /** Which way a slider goes between two points of its path, each at progress 0 to 1. */
+  protected heading(n: ChartNote, from: number, to: number) {
+    const [ax, ay] = toPx(this.layout, ...pathAt(n, from));
+    const [bx, by] = toPx(this.layout, ...pathAt(n, to));
+    return Math.atan2(by - ay, bx - ax);
+  }
+
+  /** Arrows that run along a track, from its knob at progress `from` to the socket. */
+  protected flow(n: ChartNote, from: number, alpha: number) {
+    const { g } = this;
+    const { len } = this.pathOf(n);
+    const R = this.layout.noteR;
+    const gap = R * 0.85;
+    const start = from * len + R * 0.95;
+    const end = len - R * 0.75;
+    const w = R * 0.27;
+    g.lineWidth = R * 0.17;
+    for (let d = (this.time * R * 2.4) % gap; d < end; d += gap) {
+      const seen = clamp01(Math.min(d - start, end - d) / (R * 0.25));
+      if (seen <= 0) continue;
+      const u = d / len;
+      const [x, y] = toPx(this.layout, ...pathAt(n, u));
+      const a = this.heading(n, Math.max(0, u - 0.05), Math.min(1, u + 0.05));
+      const c = Math.cos(a) * w;
+      const s = Math.sin(a) * w;
+      g.globalAlpha = alpha * seen;
+      g.beginPath();
+      g.moveTo(x - c * 0.5 + s, y - s * 0.5 - c);
+      g.lineTo(x + c * 0.5, y + s * 0.5);
+      g.lineTo(x - c * 0.5 - s, y - s * 0.5 + c);
+      g.stroke();
+    }
+  }
+
+  /** A knob with an arrow that shows where to drag it. */
+  protected drawKnob(n: ChartNote, u: number, x: number, y: number, hue: Hue, scale: number, alpha: number) {
+    const { g } = this;
+    const R = this.layout.noteR * scale;
+    // It points to where the thumb will be in a moment, so a hook right at the start does not mislead.
+    const ahead = Math.min(0.5, (R * 1.3) / this.pathOf(n).len);
+    const from = Math.min(clamp01(u), 1 - ahead);
+    g.globalAlpha = alpha;
+    g.drawImage(this.notes.get(`${hue}-knob`)!, x - R * 2, y - R * 2, R * 4, R * 4);
+    g.save();
+    g.translate(x, y);
+    g.rotate(this.heading(n, from, from + ahead));
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.strokeStyle = '#0c1036';
+    g.lineWidth = R * 0.17;
+    g.beginPath();
+    g.moveTo(-R * 0.36, 0);
+    g.lineTo(R * 0.36, 0);
+    g.moveTo(R * 0.06, -R * 0.3);
+    g.lineTo(R * 0.36, 0);
+    g.lineTo(R * 0.06, R * 0.3);
+    g.stroke();
+    g.restore();
+  }
+
   draw(game: GameLogic | null, t: number, beat: number, dt: number, approach: number) {
     const { g, layout: L } = this;
     this.time += dt;
@@ -504,12 +592,14 @@ export class Playfield {
     g.globalAlpha = 1;
   }
 
+  /** A track as wide as a note, with a socket at its end. */
   protected drawRibbon(l: LiveNote, t: number, approach: number) {
     const { g } = this;
     const { path, len } = this.pathOf(l.n);
     const since = t - (l.n.t - approach);
     let alpha = clamp01(since / (approach * 0.35));
-    const grow = easeOut(clamp01(since / (approach * 0.55)));
+    // Whole early on: its long shape is what tells it from a circle to tap.
+    const grow = easeOut(clamp01(since / (approach * 0.35)));
     if (l.state === 'done') alpha = 1 - clamp01((t - l.doneAt) / 0.22);
     const missed = l.state === 'active' && !l.touched;
     const R = this.layout.noteR;
@@ -525,57 +615,41 @@ export class Playfield {
     g.lineCap = 'round';
     g.lineJoin = 'round';
     g.setLineDash([Math.max(0.01, len * 1.05 * grow), 9999]);
-    g.strokeStyle = stroke;
-    g.globalAlpha = alpha * 0.2;
-    g.lineWidth = R * 2.05;
-    g.stroke(path);
-    g.globalAlpha = alpha * 0.95;
-    g.lineWidth = R * 1.42;
-    g.stroke(path);
-    g.strokeStyle = '#0c1036';
-    g.globalAlpha = alpha * (l.holding ? 0.45 : 0.72);
-    g.lineWidth = R * 1.2;
-    g.stroke(path);
-    g.strokeStyle = stroke;
-    g.globalAlpha = alpha * (l.holding ? 0.75 : 0.34);
-    g.lineWidth = R * 0.9;
-    g.stroke(path);
-    if (grow >= 1) {
-      g.setLineDash([1, 12]);
-      g.lineDashOffset = -this.time * 40;
-      g.strokeStyle = '#fff';
-      g.globalAlpha = alpha * 0.85;
-      g.lineWidth = 3.4;
+    const line = (col: string | CanvasGradient, width: number, al: number) => {
+      g.strokeStyle = col;
+      g.lineWidth = R * width;
+      g.globalAlpha = alpha * al;
       g.stroke(path);
-      g.lineDashOffset = 0;
-      // End marker.
-      const [ex, ey] = toPx(this.layout, ...l.n.path![l.n.path!.length - 1]);
-      g.setLineDash([]);
-      g.lineWidth = 2.5;
-      g.globalAlpha = alpha * 0.9;
-      g.beginPath();
-      g.arc(ex, ey, R * 0.42, 0, TAU);
-      g.stroke();
-    }
+    };
+    line(stroke, 2.45, 0.2);
+    line(stroke, 2.08, 0.95);
+    line('#fff', 1.88, 0.9);
+    line('#0c1036', 1.76, 1);
+    line(stroke, 1.76, l.holding ? 0.6 : 0.36);
     g.setLineDash([]);
+    if (grow < 1) return;
+    const [ex, ey] = toPx(this.layout, ...l.n.path![l.n.path!.length - 1]);
+    g.beginPath();
+    g.arc(ex, ey, R * 0.55, 0, TAU);
+    g.globalAlpha = alpha * 0.6;
+    g.fillStyle = '#0c1036';
+    g.fill();
+    g.strokeStyle = '#fff';
+    g.lineWidth = R * 0.1;
+    g.globalAlpha = alpha * 0.95;
+    g.stroke();
+    if (l.state !== 'done') this.flow(l.n, clamp01((t - l.n.t) / (l.n.end - l.n.t)), alpha * 0.95);
   }
 
   protected drawBall(game: GameLogic, l: LiveNote, t: number) {
     const { g } = this;
     const [x, y] = game.ball(l, t);
     const R = this.layout.noteR;
-    const hue = l.touched ? this.hueOf(l) : HUES.grey;
+    const hue = l.holding ? this.hueOf(l) : HUES.grey;
     g.globalCompositeOperation = 'lighter';
     this.blob(x, y, R * (l.holding ? 2.5 : 1.5), hue, l.holding ? 0.9 : 0.5);
     g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
-    g.fillStyle = '#fff';
-    g.beginPath();
-    g.arc(x, y, R * 0.5, 0, TAU);
-    g.fill();
-    g.strokeStyle = hue;
-    g.lineWidth = 4;
-    g.stroke();
+    this.drawKnob(l.n, (t - l.n.t) / (l.n.end - l.n.t), x, y, l.holding ? (l.n.color ? 'pink' : 'cyan') : 'grey', 1, 1);
     g.globalAlpha = l.holding ? 0.95 : 0.4;
     g.strokeStyle = l.holding ? '#fff' : hue;
     g.lineWidth = 2.5;
@@ -587,6 +661,8 @@ export class Playfield {
   protected drawHead(l: LiveNote, t: number, beat: number, approach: number) {
     const { g } = this;
     const { n } = l;
+    // Once it is on its way, the knob is drawn where it is by now.
+    if (n.type === 'slider' && l.state !== 'idle') return;
     let [x, y] = toPx(this.layout, n.x, n.y);
     const R = this.layout.noteR;
     const since = t - (n.t - approach);
@@ -611,11 +687,14 @@ export class Playfield {
     // Gentle bounce on the beat right before it should be hit.
     if (l.state === 'idle' && dist < 0.12 && dist > -0.05) scale *= 1.05;
     const s = R * 4 * scale;
-    g.globalAlpha = alpha;
-    g.drawImage(this.notes.get(hue)!, x - s / 2, y - s / 2, s, s);
+    if (n.type === 'slider') this.drawKnob(n, 0, x, y, hue, scale, alpha);
+    else {
+      g.globalAlpha = alpha;
+      g.drawImage(this.notes.get(hue)!, x - s / 2, y - s / 2, s, s);
+    }
     g.fillStyle = '#fff';
     if (n.type === 'flick') this.arrow(x, y, R * scale, alpha, n.dir!, beat);
-    else {
+    else if (n.type === 'tap') {
       g.font = `italic 800 ${Math.round(R * 0.95 * scale)}px Kanit, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';

@@ -30,7 +30,7 @@ Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the 
 | Note | What to do |
 |---|---|
 | Blue or pink circle | Tap it when the ring closes |
-| Ribbon | Press the circle, then keep your thumb on the ball |
+| Wide track with a white knob | Press the knob, then drag it along the arrows to the end |
 | Gold arrow | Press, then swipe the way it points |
 
 - Timing: Perfect within 55 ms, Great within 100 ms, Good within 150 ms.
@@ -51,10 +51,10 @@ Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the 
 | Enemy | What to do | In the fight |
 |---|---|---|
 | Blue or pink | Tap it when its ring closes | One blow sends it flying |
-| With a ribbon | Press it, then drag it along the ribbon | A flurry of blows, then a finisher |
+| With a wide track and a white knob | Press the knob, then drag it along the arrows to the end | A flurry of blows, then a finisher |
 | Gold, with an arrow | Press, then swipe the way it points | A heavy kick throws it that way |
 
-- You touch the lower 60% of the screen. The number on an enemy is its turn.
+- You touch the lower 60% of the screen. The number on an enemy to tap is its turn.
 - She never walks up to an enemy by herself: the touch launches her. Near ones get punches, far ones flying kicks, slides and dives. With time to spare she adds a somersault.
 - Swiping a gold enemy the wrong way, or not at all, still counts as Good.
 
@@ -67,7 +67,7 @@ The fight is in the upper half of the screen and the targets are below it. The c
 | Blue | Tap it when its ring closes | Her blow lands. On a Good, he blocks it | He blocks and hits back |
 | Pink | Tap it when its ring closes | She blocks his blow. On a Good, it pushes her back | His blow lands |
 | Gold, with an arrow | Press, then swipe the way it points | She dodges that way, and hits back if there is time | His blow lands |
-| Ribbon, blue or pink | Press it, then drag it along the ribbon | A flurry of her blows, or she keeps her guard up against his | The flurry breaks off |
+| Wide track with a white knob, blue or pink | Press the knob, then drag it along the arrows to the end | A flurry of her blows, or she keeps her guard up against his | The flurry breaks off |
 
 - His health bar runs out on the last note, which knocks him out, if your accuracy is 60% or more. With less he is still standing: he wins, and the result isn't saved as a best score. This also goes for Easy.
 - Turns are about four notes long. He winds up before each of his blows. In some turns they step apart and throw spells instead. The targets work the same way.

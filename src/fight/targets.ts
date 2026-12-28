@@ -49,6 +49,7 @@ export class Targets extends Playfield {
       g.arc(0, 0, r * 0.94, 0, TAU);
       g.stroke();
       this.notes.set(hue, c);
+      this.notes.set(`${hue}-knob`, this.knob(col, INK));
     }
 
     const texts: [Judge, string[], string][] = [
@@ -161,7 +162,7 @@ export class Targets extends Playfield {
     const { path, len } = this.pathOf(l.n);
     const since = t - (l.n.t - approach);
     let alpha = clamp01(since / (approach * 0.35));
-    const grow = easeOut(clamp01(since / (approach * 0.55)));
+    const grow = easeOut(clamp01(since / (approach * 0.35)));
     if (l.state === 'done') alpha = 1 - clamp01((t - l.doneAt) / 0.22);
     const missed = l.state === 'active' && !l.touched;
     const R = this.layout.noteR;
@@ -178,45 +179,35 @@ export class Targets extends Playfield {
     g.lineCap = 'round';
     g.lineJoin = 'round';
     g.setLineDash([Math.max(0.01, len * 1.05 * grow), 9999]);
-    g.strokeStyle = INK;
-    g.globalAlpha = alpha * 0.75;
-    g.lineWidth = R * 1.25;
-    g.stroke(path);
-    g.strokeStyle = '#fff';
-    g.globalAlpha = alpha * 0.9;
-    g.lineWidth = R * 0.9;
-    g.stroke(path);
-    g.strokeStyle = stroke;
-    g.globalAlpha = alpha;
-    g.lineWidth = R * 0.7;
-    g.stroke(path);
-    if (grow >= 1) {
-      g.setLineDash([1, 12]);
-      g.lineDashOffset = -this.time * 40;
-      g.strokeStyle = INK;
-      g.globalAlpha = alpha * 0.85;
-      g.lineWidth = 3.4;
+    const line = (col: string | CanvasGradient, width: number, al: number) => {
+      g.strokeStyle = col;
+      g.lineWidth = R * width;
+      g.globalAlpha = alpha * al;
       g.stroke(path);
-      g.lineDashOffset = 0;
-      // End marker.
-      const [ex, ey] = toPx(this.layout, ...l.n.path![l.n.path!.length - 1]);
-      g.setLineDash([]);
-      g.fillStyle = '#fff';
-      g.beginPath();
-      g.arc(ex, ey, R * 0.3, 0, TAU);
-      g.fill();
-    }
+    };
+    line(INK, 2.34, 0.7);
+    line('#fff', 2.08, 1);
+    line(stroke, 1.86, 1);
+    line(INK, 1.42, 0.45);
     g.setLineDash([]);
+    if (grow < 1) return;
+    const [ex, ey] = toPx(this.layout, ...l.n.path![l.n.path!.length - 1]);
+    g.beginPath();
+    g.arc(ex, ey, R * 0.55, 0, TAU);
+    g.fillStyle = INK;
+    g.globalAlpha = alpha * 0.7;
+    g.fill();
+    g.strokeStyle = '#fff';
+    g.lineWidth = R * 0.13;
+    g.globalAlpha = alpha;
+    g.stroke();
+    if (l.state !== 'done') this.flow(l.n, clamp01((t - l.n.t) / (l.n.end - l.n.t)), alpha);
   }
 
   protected override drawBall(game: GameLogic, l: LiveNote, t: number) {
-    const { g } = this;
     const [x, y] = game.ball(l, t);
-    const R = this.layout.noteR;
     // Red as soon as nobody holds it: it can still be caught.
-    const s = R * 4 * (l.holding ? 0.9 : 1 + Math.sin(this.time * 16) * 0.06);
-    g.globalAlpha = 1;
-    g.drawImage(this.notes.get(l.holding ? (shade(l) ? 'pink' : 'cyan') : 'red')!, x - s / 2, y - s / 2, s, s);
+    this.drawKnob(l.n, (t - l.n.t) / (l.n.end - l.n.t), x, y, l.holding ? (shade(l) ? 'pink' : 'cyan') : 'red', l.holding ? 1.08 : 1.08 + Math.sin(this.time * 16) * 0.06, 1);
     // Wide enough to show around a thumb.
     this.halo(x, y, this.layout.hitR * (l.holding ? 1.22 + Math.sin(this.time * 18) * 0.03 : 1), l.holding ? '#fff' : HUES.red, 3, 1);
   }
@@ -246,6 +237,8 @@ export class Targets extends Playfield {
   protected override drawHead(l: LiveNote, t: number, beat: number, approach: number) {
     const { g } = this;
     const { n } = l;
+    // Once it is on its way, the knob is drawn where it is by now.
+    if (n.type === 'slider' && l.state !== 'idle') return;
     let [x, y] = toPx(this.layout, n.x, n.y);
     const R = this.layout.noteR;
     const since = t - (n.t - approach);
@@ -273,13 +266,16 @@ export class Targets extends Playfield {
     // Gentle bounce on the beat right before it should be hit.
     if (l.state === 'idle' && dist < 0.12 && dist > -0.05) scale *= 1.05;
     const s = R * 4 * scale;
-    g.globalAlpha = alpha;
-    g.drawImage(this.notes.get(hue)!, x - s / 2, y - s / 2, s, s);
+    if (n.type === 'slider') this.drawKnob(n, 0, x, y, hue, scale, alpha);
+    else {
+      g.globalAlpha = alpha;
+      g.drawImage(this.notes.get(hue)!, x - s / 2, y - s / 2, s, s);
+    }
     g.fillStyle = INK;
     // Hit or missed: it only fades, and must not look like something still to touch.
     if (l.state === 'done' || l.state === 'active') return;
     if (n.type === 'flick') this.arrow(x, y, R * scale, alpha, n.dir!, beat);
-    else {
+    else if (n.type === 'tap') {
       g.font = `italic 800 ${Math.round(R * 1.1 * scale)}px Kanit, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';

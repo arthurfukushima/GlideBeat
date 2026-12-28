@@ -18,29 +18,29 @@ import type { Playfield } from './playfield.ts';
 const LEAD_IN = 2.4;
 const TIPS: [number, number, string, string][] = [
   [0, 16, 'Tap on the beat', 'Touch each circle as its ring closes in.'],
-  [17, 28, 'Follow the ribbon', 'Press the circle, then keep your thumb on the ball.'],
+  [17, 28, 'Drag along the track', 'Press the white knob, then follow the arrows to the end.'],
   [29, 40, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
   [41, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
 ];
 const DUO_TIPS: typeof TIPS = [
   [0, 15, 'A thumb for each side', 'Left thumb plays the left half, right thumb the right half.'],
   [16, 21, 'Both at once', 'Tap linked circles together.'],
-  [22, 32, 'Follow the ribbon', 'Keep your thumb on the ball, on its own side of the line.'],
+  [22, 32, 'Drag along the track', 'Keep your thumb on the white knob, on its own side of the line.'],
   [33, 41, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
-  [42, 53, 'One holds, one taps', 'Keep the ribbon while the other thumb taps.'],
+  [42, 53, 'One holds, one taps', 'Keep dragging while the other thumb taps.'],
   [54, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
 ];
 /** The same warm-up as a street fight. */
 const FIGHT_TIPS: typeof TIPS = [
   [0, 16, 'Tap on the beat', 'Touch each enemy as its ring closes to knock it out.'],
-  [17, 28, 'Drag them along', 'Press the enemy, then keep your thumb on it to the end of the ribbon.'],
+  [17, 28, 'Drag them along', 'Press the white knob, then follow the arrows to the end.'],
   [29, 40, 'Throw the gold ones', 'Press, then swipe the way the arrow points.'],
   [41, 64, 'Put it together', 'Every note you miss is a hit you take.'],
 ];
 const DUO_FIGHT_TIPS: typeof TIPS = [
   [0, 15, 'A thumb for each side', 'Left thumb fights the left half, right thumb the right half.'],
   [16, 21, 'Both at once', 'Tap linked enemies together.'],
-  [22, 32, 'Drag them along', 'Keep your thumb on the enemy, on its own side of the line.'],
+  [22, 32, 'Drag them along', 'Keep your thumb on the white knob, on its own side of the line.'],
   [33, 41, 'Throw the gold ones', 'Press, then swipe the way the arrow points.'],
   [42, 53, 'One holds, one taps', 'Keep hold of one enemy while the other thumb taps.'],
   [54, 64, 'Put it together', 'Every note you miss is a hit you take.'],
