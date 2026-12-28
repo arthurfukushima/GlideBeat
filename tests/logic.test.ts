@@ -197,9 +197,9 @@ it('starts a dance with most of its energy, and a fight with full health', () =>
 });
 
 it('keeps the best scores of dances where they always were', () => {
-  expect(bestKey('candy-static', 'hard', 1, 'dance')).toBe('candy-static:hard');
-  expect(bestKey('candy-static', 'hard', 2, 'dance')).toBe('candy-static:hard:duo');
-  expect(new Set((['dance', 'street', 'boss'] as const).map((m) => bestKey('candy-static', 'hard', 2, m))).size).toBe(3);
+  expect(bestKey('gold-shoes', 'hard', 1, 'dance')).toBe('gold-shoes:hard');
+  expect(bestKey('gold-shoes', 'hard', 2, 'dance')).toBe('gold-shoes:hard:duo');
+  expect(new Set((['dance', 'street', 'boss'] as const).map((m) => bestKey('gold-shoes', 'hard', 2, m))).size).toBe(3);
 });
 
 it.each(['dance', 'boxing'] as const)('has moves for the menu that fit its loop: %s', (kind) => {

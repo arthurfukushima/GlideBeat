@@ -102,7 +102,7 @@ async function fullRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1,
 }
 
 async function failRun(b: Browser, mode: 'dance' | 'street') {
-  const p = await open(b, `no input ${mode}`, `?auto=none&song=neon-skyline&diff=normal&mode=${mode}`);
+  const p = await open(b, `no input ${mode}`, `?auto=none&song=last-bell&diff=normal&mode=${mode}`);
   await p.waitForSelector('[data-act=retry]', { timeout: 60_000 });
   check((await p.textContent('h2')) === (mode === 'dance' ? 'Out of energy' : 'Knocked out'), `no input ${mode}: fail screen missing`);
   await p.click('[data-act=quit]');
@@ -135,7 +135,7 @@ async function dressFight(b: Browser) {
 
 /** Dance, street, boss and dance again in one visit: each gets its own stage and leaves nothing behind. */
 async function modes(b: Browser) {
-  const p = await open(b, 'modes', '', { width: 360, height: 640 }, { tutorialDone: true, best: { 'candy-static:easy': { score: 1234, accuracy: 0.9, rank: 'A', fullCombo: false } } });
+  const p = await open(b, 'modes', '', { width: 360, height: 640 }, { tutorialDone: true, best: { 'gold-shoes:easy': { score: 1234, accuracy: 0.9, rank: 'A', fullCombo: false } } });
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');
   check((await p.textContent('.kinds .on')) === 'Dance', 'modes: a new player does not start with a dance');
@@ -188,13 +188,13 @@ async function bossRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1)
 
 async function bossLost(b: Browser) {
   // On Easy nobody is knocked out, but the boss still has to be beaten.
-  const p = await open(b, 'boss lost', '?auto=none&song=neon-skyline&diff=easy&mode=boss&from=66');
+  const p = await open(b, 'boss lost', '?auto=none&song=gold-shoes&diff=easy&mode=boss&from=80');
   await p.waitForSelector('.results', { timeout: 60_000 });
   check((await p.textContent('.badge'))!.includes('BOSS WINS'), 'boss lost: results show a win');
   await p.tap('[data-act=retry]');
   await p.waitForFunction(() => window.__gb.app.session?.state === 'play' && window.__gb.app.session.duel?.hp === 1, undefined, { timeout: 30_000 });
   await p.context().close();
-  const q = await open(b, 'boss lost', '?auto=none&song=neon-skyline&diff=hard&mode=boss');
+  const q = await open(b, 'boss lost', '?auto=none&song=last-bell&diff=hard&mode=boss');
   await q.waitForSelector('h2.bad', { timeout: 60_000 });
   check(await q.evaluate(() => window.__gb.app.session!.duel!.her.pose.startsWith('down')), 'boss lost: she is still standing');
   await q.tap('[data-act=quit]');
@@ -320,9 +320,9 @@ async function menus(b: Browser) {
   const picked = await p.evaluate(() => {
     const row = document.querySelector('.song.on')!.getBoundingClientRect();
     const list = document.querySelector('.songs')!.getBoundingClientRect();
-    return { i: window.__gb.save.lastSong, seen: row.top >= list.top - 1 && row.bottom <= list.bottom + 1 };
+    return { id: window.__gb.save.lastSong, seen: row.top >= list.top - 1 && row.bottom <= list.bottom + 1 };
   });
-  check(picked.i === SONGS.length - 1 && picked.seen, `song list: last song not selected or out of view (${JSON.stringify(picked)})`);
+  check(picked.id === SONGS.at(-1)!.id && picked.seen, `song list: last song not selected or out of view (${JSON.stringify(picked)})`);
 
   // Settings survive a reload.
   await p.tap('.d-hard');
@@ -685,13 +685,16 @@ async function failedDress(b: Browser) {
 /** Data from the first dancer: her clothes go, the rest stays. An outfit with things that don't exist is repaired, and one from before there were gloves stays as it is. */
 async function oldSave(b: Browser) {
   const best = { score: 812345, rank: 'A', accuracy: 0.93, fullCombo: true };
-  const p = await open(b, 'old save', '', undefined, { style: { hair: 'bob', topColor: 'cherry' }, outfit: { hair: 'mohawk', worn: { top: 'none', shoes: 7 } }, best: { 'neon-skyline:hard': best }, settings: { quality: 'low', offset: 25 }, lastDifficulty: 'hard', tutorialDone: true });
+  const p = await open(b, 'old save', '', undefined, { style: { hair: 'bob', topColor: 'cherry' }, outfit: { hair: 'mohawk', worn: { top: 'none', shoes: 7 } }, best: { 'last-bell:hard': best }, settings: { quality: 'low', offset: 25 }, lastSong: 9, lastDifficulty: 'hard', tutorialDone: true });
   const kept = await p.evaluate(() => window.__gb.save);
   check(JSON.stringify([kept.outfit.hair, kept.outfit.worn]) === '["long",{"top":"none","dress":"none","bottom":"pants","shoes":"sneakers","gloves":"none"}]', `old save: outfit ${JSON.stringify(kept.outfit)}`);
-  check(!('style' in kept) && JSON.stringify(kept.best['neon-skyline:hard']) === JSON.stringify(best) && kept.settings.offset === 25 && kept.lastDifficulty === 'hard', `old save: ${JSON.stringify(kept)}`);
+  check(!('style' in kept) && JSON.stringify(kept.best['last-bell:hard']) === JSON.stringify(best) && kept.settings.offset === 25 && kept.lastDifficulty === 'hard', `old save: ${JSON.stringify(kept)}`);
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');
   await p.waitForSelector('.select');
+  // The last song used to be saved by its place in a list that has changed since.
+  const [on, rank] = [await p.textContent('.song.on b'), await p.textContent('.song.on .rank')];
+  check(kept.lastSong === 'last-bell' && on === 'Last Bell' && rank === 'A', `old save: ${kept.lastSong} was picked, the list shows ${on} with rank ${rank}`);
   await p.context().close();
 
   const before = { hair: 'bob', hairColour: 'pink', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sandals' }, under: 'pants', colours: { tee: 'navy', sandals: 'gold' } };
@@ -730,10 +733,10 @@ const guard = async (name: string, job: () => Promise<void>) => {
 };
 const MAX_GAMES = Number(process.env.E2E_GAMES ?? 9);
 // The unit tests play every two-handed map; here the fastest and busiest ones are enough.
-const DUO_SONGS = SONGS.filter((s) => ['hyperglide', 'last-bell', 'neon-skyline'].includes(s.id));
-const BOSSES: [string, string, Hands][] = [['neon-skyline', 'hard', 1], ['hyperglide', 'normal', 1], ['candy-static', 'easy', 1], ['last-bell', 'hard', 2]];
+const DUO_SONGS = SONGS.filter((s) => ['last-bell', 'dance-tyrant-dance', 'the-crooked-crown'].includes(s.id));
+const BOSSES: [string, string, Hands][] = [['dance-tyrant-dance', 'hard', 1], ['hold-the-bridge', 'normal', 1], ['neon-saloon', 'easy', 1], ['last-bell', 'hard', 2]];
 // The unit tests fight through every map; here a few of each kind are enough.
-const STREETS: [string, string, Hands][] = [['neon-skyline', 'hard', 1], ['hyperglide', 'hard', 1], ['last-bell', 'normal', 1], ['gold-shoes', 'easy', 1], ['lanterns-on-the-harbor', 'hard', 1], ['copy-my-move', 'normal', 1], ['hyperglide', 'hard', 2]];
+const STREETS: [string, string, Hands][] = [['the-crooked-crown', 'hard', 1], ['dance-tyrant-dance', 'hard', 1], ['last-bell', 'normal', 1], ['gold-shoes', 'easy', 1], ['lanterns-on-the-harbor', 'hard', 1], ['copy-my-move', 'normal', 1], ['lightning-feet', 'hard', 2]];
 const song = (id: string) => SONGS.find((s) => s.id === id)!;
 const queue = [
   () => guard('menus', () => menus(next())),

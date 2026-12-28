@@ -29,7 +29,8 @@ interface Save {
   settings: Settings;
   best: Record<string, Best>;
   tutorialDone: boolean;
-  lastSong: number;
+  /** Id of the song picked last. */
+  lastSong: string;
   lastDifficulty: Difficulty;
   hands: Hands;
   mode: Mode;
@@ -46,7 +47,7 @@ const DEFAULTS: Save = {
   settings: { music: 0.85, sfx: 0.6, offset: 0, leftHanded: false, noFail: false, reducedFlash: prefersCalm, quality: 'auto' },
   best: {},
   tutorialDone: false,
-  lastSong: 0,
+  lastSong: '',
   lastDifficulty: 'easy',
   hands: 1,
   mode: 'dance',
@@ -54,11 +55,15 @@ const DEFAULTS: Save = {
   outfit: defaultOutfit(),
 };
 
+/** Saves used to keep the place of the last song in the list, which started with eight songs that are gone. */
+const OLD_PLACES = ['gold-shoes', 'last-bell', 'corner-store-moon', 'checkerboard-sunday', 'raise-the-roof-off', 'lanterns-on-the-harbor', 'copy-my-move'];
+const cleanSong = (last: unknown) => (typeof last === 'number' ? OLD_PLACES[last - 8] : typeof last === 'string' ? last : undefined) ?? '';
+
 function load(): Save {
   try {
     // `style` is what the first dancer wore. Nothing of that exists any more.
     const { style: _, ...raw } = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Save> & { style?: unknown };
-    return { ...DEFAULTS, ...raw, settings: { ...DEFAULTS.settings, ...raw.settings }, best: raw.best ?? {}, outfit: cleanOutfit(raw.outfit) };
+    return { ...DEFAULTS, ...raw, settings: { ...DEFAULTS.settings, ...raw.settings }, best: raw.best ?? {}, lastSong: cleanSong(raw.lastSong), outfit: cleanOutfit(raw.outfit) };
   } catch {
     return structuredClone(DEFAULTS);
   }
