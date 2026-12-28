@@ -90,14 +90,6 @@ The screen splits down the middle: the left thumb plays the left half, the right
 
 | Song | Style | BPM |
 |---|---|---|
-| Candy Static | Bubbly pop | 104 |
-| Neon Skyline | Dance / house | 128 |
-| Hyperglide | Electro-pop / drum & bass | 170 |
-| Dial-Up Heart | Y2K teen pop | 100 |
-| Velvet Rope | 2000s R&B club | 96 |
-| Verano 04 | Latin pop / reggaeton | 98 |
-| Mirrorball | Disco house | 122 |
-| Midnight Arcade | 90s Eurodance | 138 |
 | Gold Shoes | Funk / disco, sung | 114 |
 | Last Bell | Pop-punk, sung | 160 |
 | Corner Store Moon | Hip-hop / R&B, rap and sung | 92 |
@@ -105,8 +97,14 @@ The screen splits down the middle: the left thumb plays the left half, the right
 | Raise the Roof Off | Gospel / soul, sung | 124 |
 | Lanterns on the Harbor | Sea shanty, sung | 132 |
 | Copy My Move | Dance-pop / hip-hop, sung | 128 |
+| Neon Saloon | Country rock, sung | 120 |
+| Heartbeat in the Machine | 80s synth-pop, sung | 110 |
+| Dance, Tyrant, Dance | Balkan folk metal, sung | 156 |
+| Lightning Feet | Irish dance, sung | 118 |
+| Hold the Bridge | Irish folk punk, sung | 130 |
+| The Crooked Crown | Tavern brawl folk, sung | 142 |
 
-The songs marked "sung" were AI-generated with Google Flow Music. All other songs are synthesised by the code in `src/music`.
+These songs were AI-generated with Google Flow Music. The warm-up and the menu theme are synthesised by the code in `src/music`, which can also make whole songs.
 
 ### Add a recorded song
 
@@ -116,8 +114,8 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 
 ### Change or add a song
 
-1. Copy a file in `src/songs/` and edit it. Melodies are 16-step text patterns: a number is a scale note, `.` holds it, `-` is silence. Notes marked with `cue` can become playable notes.
-2. Add the song to the end of the list in `src/songs/index.ts`, and optionally a cover in `src/ui/icons.ts`.
+1. Copy `src/songs/warmUp.ts`, take out `tutorial`, and edit it; `tests/songs/` has four whole songs to learn from. Melodies are 16-step text patterns: a number is a scale note, `.` holds it, `-` is silence. Notes marked with `cue` can become playable notes.
+2. Add the song to the list in `src/songs/index.ts`, and optionally a cover in `src/ui/icons.ts`.
 3. Run `npm run songs` (needs `ffmpeg`). It writes the audio and the beat maps for one hand (`chart.json`) and two (`duo.json`) to `public/songs/<id>/`.
 
 `npm run charts` rebuilds only the beat maps, which is quick when tuning difficulty. The limits that keep maps playable with one thumb are in `RULES` in `src/charts/types.ts`. For two hands, tune `STYLES` in `src/charts/duo.ts` and `DUO_RULES` in `src/charts/types.ts`.
@@ -185,13 +183,13 @@ While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=po
 ## Tests
 
 ```
-npm test                         # rules, every map, the fights, audio alignment, song importer (about a minute)
-npm run build && npm run e2e     # dances every map and fights some in Microsoft Edge (about 6 minutes)
+npm test                         # rules, every map, the fights, audio alignment, song importer (about two minutes)
+npm run build && npm run e2e     # dances every map and fights some in Microsoft Edge (about 20 minutes)
 ```
 
 Set `BROWSER_CHANNEL=chrome` to use Chrome instead.
 
-To watch the game play itself, open `/?auto=perfect&song=neon-skyline&diff=hard`. Add `&mode=street` or `&mode=boss` for a fight, `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
+To watch the game play itself, open `/?auto=perfect&song=last-bell&diff=hard`. Add `&mode=street` or `&mode=boss` for a fight, `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
 
 ## Code map
 

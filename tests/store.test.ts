@@ -32,6 +32,11 @@ describe('a save', () => {
     for (const defaults of [undefined, 1]) expect(restore({ defaults, hands: 2, best })).toMatchObject({ hands: 1, best });
   });
 
+  it('remembers the last song, also from when songs were counted', () => {
+    const last = (lastSong: unknown) => restore({ lastSong }).lastSong;
+    expect([last('copy-my-move'), last(9), last(2), last(undefined), last(null)]).toEqual(['copy-my-move', 'last-bell', '', '', '']);
+  });
+
   it('never changes the defaults themselves', () => {
     const save = restore({});
     save.outfit.colours.tee = 'navy';

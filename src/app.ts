@@ -35,7 +35,7 @@ export class App {
   private readonly fieldEl = $<HTMLCanvasElement>('#field');
   private readonly screens = $('#screens');
   private readonly shade = $('#shade');
-  private song = Math.min(SONGS.length - 1, save.lastSong);
+  private song = Math.max(0, SONGS.findIndex((s) => s.id === save.lastSong));
   private diff: Difficulty = save.lastDifficulty;
   private hands: Hands = save.hands;
   private mode: Mode = save.mode;
@@ -88,7 +88,7 @@ export class App {
     this.applySettings();
     this.resize();
     this.bind();
-    // Test entry: /?auto=perfect&song=neon-skyline&diff=hard&hands=2&from=40 starts a run at once.
+    // Test entry: /?auto=perfect&song=last-bell&diff=hard&hands=2&from=40 starts a run at once.
     const want = SONGS.find((s) => s.id === q.get('song')) ?? (q.get('song') === TUTORIAL.id ? TUTORIAL : null);
     const d = DIFFICULTIES.find((x) => x === q.get('diff'));
     // Browsers block sound until a tap, so the menu music starts from a splash screen.
@@ -659,7 +659,7 @@ export class App {
         break;
       case 'song':
         this.song = Number(el.dataset.i);
-        save.lastSong = this.song;
+        save.lastSong = SONGS[this.song].id;
         persist();
         this.show('select');
         void this.startPreview();

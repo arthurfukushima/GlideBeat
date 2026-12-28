@@ -7,7 +7,7 @@ export type SectionKind = 'intro' | 'verse' | 'build' | 'drop' | 'bridge' | 'fin
 
 export interface Section {
   kind: SectionKind;
-  /** First bar, zero based. */
+  /** First bar, zero based. A part of a recording may start within a bar, as in 20.5. */
   bar: number;
   bars: number;
   /** 0 to 1: drives note density, stage intensity and dance size. */

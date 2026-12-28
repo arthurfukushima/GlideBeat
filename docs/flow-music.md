@@ -5,7 +5,7 @@ Flow Music is included in Google AI Pro. You make and choose the songs there; th
 ## Steps
 
 1. Open [flowmusic.app](https://www.flowmusic.app/) and sign in with the Google account that has AI Pro.
-2. Paste the **style** and **lyrics** of a song below. If there is a tempo field, set the BPM there too.
+2. Paste the **style** and **lyrics** of a song below. If there is a tempo field, set the BPM there too. Or paste one of the prompts in [flow-music-songs.md](flow-music-songs.md), and Flow Music writes the words.
 3. Generate a few takes. Pick one that:
    - has a clear, steady drum beat from start to end, without slowing down or stopping for long;
    - gets to the first chorus within about 45 seconds, because the game uses about 95 seconds of the song;
@@ -26,8 +26,8 @@ Flow Music is included in Google AI Pro. You make and choose the songs there; th
    npm run import-song -- gold-shoes --bpm 114
    ```
 
-   It measures the exact tempo, refuses takes that drift, and prints the lines to paste into the song file. Useful options: `--from-bar 8` starts later in the recording, `--bars 44` sets the length, and `--downbeat 1` moves the bar lines by one beat if they are wrong. If the beats split into three (shuffle, shanty), it prints `triplet: true`; keep that line in the song file.
-7. Copy the example at the end into `src/songs/`, add the song to the **end** of the list in `src/songs/index.ts`, add a cover in `src/ui/icons.ts`, and run `npm run songs -- gold-shoes`.
+   It measures the exact tempo, refuses takes that drift, and prints the lines to paste into the song file. Useful options: `--from-bar 8` starts later in the recording, `--bars 44` sets the length, and `--downbeat 1` moves the bar lines by one beat if they are wrong. If the beats split into three (shuffle, shanty), it prints `triplet: true`; keep that line in the song file. Some takes add or drop a beat or two, for example after a calm part; from there on a section can start within a bar, such as `bar: 20.5`.
+7. Copy the example at the end into `src/songs/`, add the song to the list in `src/songs/index.ts`, add a cover in `src/ui/icons.ts`, and run `npm run songs -- gold-shoes`.
 
 The game credits these songs as AI-generated in Settings. Google's terms do not allow presenting them as made by a person.
 

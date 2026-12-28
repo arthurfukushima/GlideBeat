@@ -33,7 +33,8 @@ interface Save {
   settings: Settings;
   best: Record<string, Best>;
   tutorialDone: boolean;
-  lastSong: number;
+  /** Id of the song picked last. */
+  lastSong: string;
   lastDifficulty: Difficulty;
   hands: Hands;
   mode: Mode;
@@ -51,13 +52,17 @@ const DEFAULTS: Save = {
   settings: { music: 0.85, sfx: 0.6, offset: 0, leftHanded: false, noFail: false, reducedFlash: prefersCalm, quality: 'auto' },
   best: {},
   tutorialDone: false,
-  lastSong: 0,
+  lastSong: '',
   lastDifficulty: 'easy',
   hands: 1,
   mode: 'street',
   bossMet: false,
   outfit: starterOutfit(),
 };
+
+/** Saves used to keep the place of the last song in the list, which started with eight songs that are gone. */
+const OLD_PLACES = ['gold-shoes', 'last-bell', 'corner-store-moon', 'checkerboard-sunday', 'raise-the-roof-off', 'lanterns-on-the-harbor', 'copy-my-move'];
+const cleanSong = (last: unknown) => (typeof last === 'number' ? OLD_PLACES[last - 8] : typeof last === 'string' ? last : undefined) ?? '';
 
 /** She still looks the way she used to at first: nobody has changed her clothes or hair. */
 function untouched({ hair, hairColour, worn, under, colours }: Outfit) {
@@ -69,7 +74,7 @@ function untouched({ hair, hairColour, worn, under, colours }: Outfit) {
 export function restore(stored: unknown): Save {
   // `style` is what the first dancer wore. Nothing of that exists any more.
   const { style: _, ...raw } = (stored ?? {}) as Partial<Save> & { style?: unknown };
-  const save: Save = { ...DEFAULTS, ...raw, settings: { ...DEFAULTS.settings, ...raw.settings }, best: raw.best ?? {}, outfit: raw.outfit ? cleanOutfit(raw.outfit) : starterOutfit() };
+  const save: Save = { ...DEFAULTS, ...raw, settings: { ...DEFAULTS.settings, ...raw.settings }, best: raw.best ?? {}, lastSong: cleanSong(raw.lastSong), outfit: raw.outfit ? cleanOutfit(raw.outfit) : starterOutfit() };
   if ((raw.defaults ?? 0) < DEFAULTS.defaults) {
     // Everybody who played before gets the new defaults once. A look of their own stays.
     const { defaults, mode, hands } = DEFAULTS;
