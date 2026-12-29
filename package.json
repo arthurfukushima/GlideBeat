@@ -12,6 +12,7 @@
     "charts": "node scripts/render-songs.ts --charts-only",
     "test": "vitest run",
     "e2e": "node scripts/e2e.ts",
+    "record": "node scripts/record.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -194,6 +194,19 @@ Set `BROWSER_CHANNEL=chrome` to use Chrome instead.
 
 To watch the game play itself, open `/?auto=perfect&song=last-bell&diff=hard`. Add `&mode=street` or `&mode=boss` for a fight, `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
 
+## Record a video
+
+```
+npm run record                                        # Gold Shoes, street, hard
+npm run record -- last-bell --mode boss --diff normal
+npm run record -- copy-my-move --mode dance --from 40 --seconds 20
+```
+
+The game plays a song perfectly and the result goes to `recordings/` as an MP4 with sound, 1080 × 1920 at 60 frames per second. Needs `ffmpeg` and Microsoft Edge (or `BROWSER_CHANNEL=chrome`).
+
+- It does not run live: each frame is drawn, photographed and given its sound before the clock moves on. So nothing stutters on a busy computer, but a whole song takes several times its length.
+- `--root ../other-copy` records another worktree, `--fps 30` halves the time, and `--out` names the file. All options are at the top of `scripts/record.ts`.
+
 ## Code map
 
 | Folder | Contents |
@@ -201,7 +214,7 @@ To watch the game play itself, open `/?auto=perfect&song=last-bell&diff=hard`. A
 | `src/core` | Audio playback, song clock, saved data |
 | `src/music`, `src/songs` | Synth, mixer, compositions |
 | `src/charts` | Beat-map generators and validators, for one thumb and two |
-| `scripts` | Song renderer, recorded-song importer, browser tests, tools for checking the dancer |
+| `scripts` | Song renderer, recorded-song importer, browser tests, video recorder, tools for checking the dancer |
 | `art/dancer` | Drawings of the dancer and the script that builds her model |
 | `music` | Source files of recorded songs, not part of the built game |
 | `src/game` | Rules, scoring, playfield drawing, play session |
