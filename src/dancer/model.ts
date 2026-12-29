@@ -32,7 +32,7 @@ const LOOKS: Record<string, Look> = {
   soles: { shade: '#d9d3ca', edge: 0.2, contour: rim('#bdb3a5', true) },
   boots_soles: { shade: '#c4b9b2', edge: 0.2, contour: rim('#2a211d', true) },
   lines: LINES, lines_top: LINES, lines_shoulders: LINES, lines_ankles: LINES, lines_shoes: LINES, sandals_lines: LINES, lines_hem: LINES, waist_lines: LINES,
-  skin: SKIN, skin_hands: SKIN, skin_top: SKIN, skin_fold: SKIN, skin_vest: SKIN, skin_sports: SKIN,
+  skin: SKIN, skin_hands: SKIN, skin_arms: SKIN, skin_bare: SKIN, skin_bare_vest: SKIN,
   skin_bottom: { ...SKIN, legs: true }, skin_seat: { ...SKIN, legs: true }, shorts: { ...CREAM, legs: true }, shorts_top: { ...CREAM, legs: true }, lines_bottom: { ...LINES, legs: true }, lines_legs: { ...LINES, legs: true },
 };
 /** And each mesh of a hairstyle's file: the hair on the head, separate locks and tails, the drawn lines, hair ties. */

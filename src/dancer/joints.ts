@@ -37,6 +37,14 @@ export interface Lead {
 }
 
 const along = new THREE.Vector3(), aside = new THREE.Vector3();
+const DOWN = new THREE.Vector3(0, -1, 0), swing = new THREE.Quaternion();
+/** Which way a knee points: ahead where the foot does while the leg hangs, and turned with the leg when that is raised. So the knee of a leg kicked
+ *  forwards points up, and that of one behind her down. `leg`: from hip to ankle. `yaw`: of the foot, in radians. */
+export function kneeOf(leg: THREE.Vector3, yaw: number, out: THREE.Vector3) {
+  swing.setFromUnitVectors(DOWN, along.copy(leg).normalize());
+  return out.set(Math.sin(yaw), 0, Math.cos(yaw)).applyQuaternion(swing);
+}
+
 /** Two-bone inverse kinematics: writes the middle joint and the reachable end point. `from` and `to` must not be the outputs. */
 export function solve(from: THREE.Vector3, to: THREE.Vector3, a: number, b: number, pole: THREE.Vector3, mid: THREE.Vector3, end: THREE.Vector3) {
   along.subVectors(to, from);
