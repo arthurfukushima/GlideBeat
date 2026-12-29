@@ -37,7 +37,7 @@ Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the 
 - Swiping a gold note the wrong way, or not at all, still counts as Good.
 - Accurate hits fill the Fever bar. Fever lasts 10 seconds and doubles the score.
 - Running out of energy ends the song on Normal and Hard. Easy never fails.
-- On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses.
+- On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses. In the menus, drag the lists or use the wheel.
 
 ### Fights
 

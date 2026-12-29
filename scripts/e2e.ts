@@ -5,6 +5,7 @@
 //   - boss battles: won, lost on Easy, and lost halfway. Every blow has to touch, and every dodge has to clear
 //   - a dance and a fight without input, which have to fail
 //   - the menus, pause/resume, settings, calibration and a genuine touch
+//   - dragging the lists and volume sliders of the menus, with a mouse and with a finger
 //   - a first start, and one with data from before the street was the default: look, mode and hands
 //   - levels, gold and the shop: a reward, a new level, trying on, buying, and a locked song
 //   - the style screen: hair, clothes and colours, and that she still wears them after a reload
@@ -365,6 +366,95 @@ async function menus(b: Browser) {
   const kept = await p.evaluate(() => window.__gb.save);
   check(kept.settings.leftHanded && kept.settings.offset === offset && kept.lastDifficulty === 'hard', 'settings: not kept after reload');
   console.log(`menus                  touch ${first.judge} (${first.err?.toFixed(0)} ms), calibration ${offset} ms, settings kept`);
+  await p.context().close();
+}
+
+/** Lists and volume sliders follow a held mouse button and a finger, and a drag never presses what is under it. */
+async function drags(b: Browser) {
+  const p = await open(b, 'drags', '', undefined, { tutorialDone: true, settings: { quality: 'low', music: 0.5, sfx: 0.5 } });
+  const cdp = await p.context().newCDPSession(p);
+  type Point = { x: number; y: number };
+  /** `wait`: how long to hold still before letting go. After a while there is no glide. */
+  const mouse = async (from: Point, dx: number, dy: number, wait = 0) => {
+    await p.mouse.move(from.x, from.y);
+    await p.mouse.down();
+    await p.mouse.move(from.x + dx, from.y + dy, { steps: 8 });
+    if (wait) await p.waitForTimeout(wait);
+    await p.mouse.up();
+  };
+  const finger = async (from: Point, dx: number, dy: number) => {
+    const at = (u: number) => [{ x: from.x + dx * u, y: from.y + dy * u }];
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
+    for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(i / 8) });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  const middle = async (selector: string): Promise<Point> => {
+    const r = (await p.locator(selector).boundingBox())!;
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  };
+  const scrolled = (selector: string) => p.evaluate((s) => { const el = document.querySelector(s)!; return el.scrollTop + el.scrollLeft; }, selector);
+  const moves = async (what: string, selector: string, by: number) => {
+    await p.waitForTimeout(200);
+    const now = await scrolled(selector);
+    check(now >= by, `drags: ${what} moved by ${now} px instead of ${by} or more`);
+  };
+  /** Back to the start, once a glide is over. */
+  const rewind = async (selector: string) => {
+    for (let before = -1, now = await scrolled(selector); now !== before; now = await scrolled(selector)) {
+      before = now;
+      await p.waitForTimeout(150);
+    }
+    await p.evaluate((s) => document.querySelector(s)!.scrollTo(0, 0), selector);
+  };
+
+  await p.tap('[data-act=enter]');
+  await p.tap('[data-act=settings]');
+  const volume = () => p.evaluate(() => window.__gb.save.settings.music);
+  const slider = await middle('[data-set=music]');
+  // From the upper edge of the row, not from the knob.
+  await mouse({ x: slider.x, y: slider.y - 25 }, 40, 0);
+  const loud = await volume();
+  check(loud > 0.6, `drags: the mouse set the volume to ${loud}`);
+  await finger({ x: slider.x + 40, y: slider.y }, -40, 120);
+  const quiet = await volume();
+  check(quiet < loud - 0.1 && (await scrolled('.settings .list')) === 0, `drags: a steep drag set the volume from ${loud} to ${quiet} and scrolled by ${await scrolled('.settings .list')} px`);
+  // This one starts on a switch.
+  const settings = () => p.evaluate(() => JSON.stringify(window.__gb.save.settings));
+  const before = await settings();
+  await mouse(await middle('[data-set=noFail]'), 0, -60);
+  await moves('settings by mouse', '.settings .list', 50);
+  check((await settings()) === before, 'drags: dragging the settings changed one');
+  await p.tap('[data-act=close-settings]');
+
+  await p.tap('[data-act=play-menu]');
+  const song = () => p.evaluate(() => (document.querySelector('.song.on') as HTMLElement).dataset.i);
+  await rewind('.songs');
+  const first = await song(), list = await middle('.songs');
+  await mouse(list, 0, -90);
+  await moves('song list by mouse', '.songs', 80);
+  check((await song()) === first, 'drags: dragging the list picked a song');
+  await rewind('.songs');
+  await mouse(list, 0, -90, 150);
+  check(Math.abs((await scrolled('.songs')) - 90) < 2, `drags: the list is ${await scrolled('.songs')} px down after a drag of 90`);
+  // A click right after a drag counts.
+  await p.mouse.click(list.x, list.y);
+  await p.waitForTimeout(100);
+  check((await song()) !== first, 'drags: a click after a drag did not pick a song');
+  await rewind('.songs');
+  await finger(list, 0, -90);
+  await moves('song list by finger', '.songs', 50);
+  await p.tap('[data-act=home]');
+
+  await p.tap('[data-act=style]');
+  const look = () => p.evaluate(() => JSON.stringify([window.__gb.save.outfit, (window.__gb.app as unknown as { trial: unknown }).trial]));
+  for (const row of ['#pieces', '#colours']) {
+    await rewind(row);
+    const had = await look();
+    await mouse(await middle(row), -100, 0);
+    await moves(`${row} by mouse`, row, 80);
+    check((await look()) === had, `drags: dragging ${row} changed her look`);
+  }
+  console.log('drags                  lists and sliders follow the mouse and a finger');
   await p.context().close();
 }
 
@@ -856,6 +946,7 @@ const STREETS: [string, string, Hands][] = [['the-crooked-crown', 'hard', 1], ['
 const song = (id: string) => SONGS.find((s) => s.id === id)!;
 const queue = [
   () => guard('menus', () => menus(next())),
+  () => guard('drags', () => drags(next())),
   () => guard('modes', () => modes(next())),
   () => guard('first start', () => firstStart(next())),
   () => guard('dress fight', () => dressFight(next())),
