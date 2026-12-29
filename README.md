@@ -87,6 +87,21 @@ The screen splits down the middle: the left thumb plays the left half, the right
 - Best scores are kept apart from one-thumb scores.
 - On a computer, Z plays the left half and X the right. They aim by themselves; hold the key to follow a ribbon.
 
+## Levels, gold and the shop
+
+- Every enemy beaten gives 1 XP and drops a coin; a gold one that is swiped the right way drops three. In a dance, moves count the same.
+- Finishing a stage adds more: for accuracy, the difficulty, a beaten boss, the rank, a full combo, and a first clear or new best score. After a knockout or against a boss who is still standing, only what the enemies gave is kept. Quitting gives nothing.
+- A new level opens songs, puts clothes, hairstyles and colours in the shop, and brings 100 gold.
+- "Style your dancer" is the shop. Anything can be tried on; buying it takes gold and the right level. A piece brings one colour, the others are bought one by one. Taking clothes off is free.
+- Locked songs can be heard in the list, but not played.
+
+To tune it:
+
+- Rewards, XP per level and which level opens which song: `src/meta/progress.ts`. A new song needs a line in `SONG_LEVELS`, or it is open from the start.
+- Prices and levels of clothes, hairstyles and colours: `src/meta/shop.ts`. What a new player has is `starterOutfit` in `src/dancer/wardrobe.ts`.
+- The show after a song: `src/ui/rewards.ts`; the coins and sparks over the menus: `src/ui/loot.ts`; the coins during a song: `coins` in `src/game/playfield.ts`.
+- On the development server, `/?xp=5000&gold=9000` starts with that much and saves it. `&auto=perfect&song=gold-shoes&from=80` goes almost straight to a reward; the test player only shows it and earns nothing.
+
 ## Songs
 
 | Song | Style | BPM |
@@ -116,14 +131,14 @@ The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Ta
 ### Change or add a song
 
 1. Copy `src/songs/warmUp.ts`, take out `tutorial`, and edit it; `tests/songs/` has four whole songs to learn from. Melodies are 16-step text patterns: a number is a scale note, `.` holds it, `-` is silence. Notes marked with `cue` can become playable notes.
-2. Add the song to the list in `src/songs/index.ts`, and optionally a cover in `src/ui/icons.ts`.
+2. Add the song to the list in `src/songs/index.ts`, its level to `SONG_LEVELS` in `src/meta/progress.ts`, and optionally a cover in `src/ui/icons.ts`.
 3. Run `npm run songs` (needs `ffmpeg`). It writes the audio and the beat maps for one hand (`chart.json`) and two (`duo.json`) to `public/songs/<id>/`.
 
 `npm run charts` rebuilds only the beat maps, which is quick when tuning difficulty. The limits that keep maps playable with one thumb are in `RULES` in `src/charts/types.ts`. For two hands, tune `STYLES` in `src/charts/duo.ts` and `DUO_RULES` in `src/charts/types.ts`.
 
 ## Change the dancer
 
-**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, a sports top, a sundress, pants, shorts with suspenders, sneakers, sandals, boots and fingerless gloves, each in ten colours; every piece of clothing can come off. A dress takes the place of the top, and pants can go under it. The T-shirt hangs loose over pants and is tucked into the shorts. The choice is saved on the device. What she wears the first time is `starterOutfit` in `src/dancer/wardrobe.ts`. To give everybody new defaults once, raise `defaults` in `src/core/store.ts`: looks that a player chose stay.
+**In the game:** "Style your dancer" on the title screen. Six hairstyles, a T-shirt, a sports top, a sundress, pants, shorts with suspenders, sneakers, sandals, boots and fingerless gloves, each in ten colours; every piece of clothing can come off. A dress takes the place of the top, and pants can go under it. The T-shirt hangs loose over pants and is tucked into the shorts. The choice is saved on the device. What she wears the first time is `starterOutfit` in `src/dancer/wardrobe.ts`. To give everybody new defaults once, raise `defaults` in `src/core/store.ts` and add a step to `restore`.
 
 **In the code:** she is a 3D model, built by a script that follows the drawings in `art/dancer`.
 
@@ -204,6 +219,7 @@ To watch the game play itself, open `/?auto=perfect&song=last-bell&diff=hard`. A
 | `scripts` | Song renderer, recorded-song importer, browser tests, tools for checking the dancer |
 | `art/dancer` | Drawings of the dancer and the script that builds her model |
 | `music` | Source files of recorded songs, not part of the built game |
+| `src/meta` | Levels, rewards, and what the shop sells |
 | `src/game` | Rules, scoring, playfield drawing, play session |
 | `src/fight` | Enemies and the boss: where they stand, what they do, how they and the targets look |
 | `src/dancer`, `src/stage` | The dancer, set, street, lights, camera |

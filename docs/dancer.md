@@ -27,6 +27,7 @@ src/dancer/clothes/*.glb  one file for each other piece of clothing
 src/dancer/hair/*.glb     one file for each hairstyle, with its own bones
         │ model.ts loads and swaps them
 src/dancer/wardrobe.ts    which pieces, hairstyles and colours exist, and what goes with what
+src/meta/shop.ts          what of it players have to buy, from which level, for how much gold
 src/dancer/hair.ts        how each hairstyle moves
 src/dancer/skirt.ts       how each skirt moves
 ```
@@ -132,7 +133,7 @@ The more a new sheet looks like `sheet-hair.jpg` or `sheet-clothes.jpg`, the les
 
 ## New colour
 
-Only `src/dancer/wardrobe.ts` changes. The colour appears in the style screen by itself.
+Only `src/dancer/wardrobe.ts` changes. The colour appears in the style screen by itself, for sale. Add it at the end of the list: colours open three at a time in that order, and the first one comes with the piece.
 
 - **Clothes:** add a `colour('id', 'Name', '#hex')` to the piece. The shadow and line tones are worked out from it. Give them yourself only if they look wrong.
 - **Hair:** add an entry to `HAIR_COLOURS`. It has nine tones and three for the eyebrows, because hair on the sheet is not three flat tones. Copy the colour nearest in brightness and shift it; keep the steps between the tones.
@@ -202,7 +203,8 @@ Skin under clothes is a mesh of its own (`skin_top`, `skin_bottom`, `skin_shoes`
 
 1. `src/dancer/wardrobe.ts`: a piece with `id`, `name`, `meshes`, `colours`, and `thick`, how far it stands off her back in metres. Her hair rests on it, and what several pieces have adds up. `front` is how much further than the T-shirt it stands off her chest, for a braid that lies there.
 2. `src/dancer/model.ts`: its meshes in `DYED`. `edge` decides how much of it lies in shadow: 0.54 for the light shirt, 0.46 for the pants, 0.4 for the sneakers. A mesh in the piece's second tone (`accent` in its colours) says `accent: 'own'`. Fixed colours, such as soles and metal, go in `LOOKS`. Either way it is drawn together with the others, see [How she is drawn](#how-she-is-drawn).
-3. `npm test` checks that every mesh exists and that she stays small enough.
+3. `src/meta/shop.ts`: its level and price in `PIECES`. Without them it costs 500 gold from level 1.
+4. `npm test` checks that every mesh exists and that she stays small enough. `tests/progress.test.ts` counts what is for sale.
 
 The style screen, saved games, dev pages and tests pick it up from there. A new slot needs a list in `WARDROBE`, an entry in `STYLE_TABS` in `src/ui/screens.ts` and a value in `defaultOutfit`. If the camera should come closer in its tab, add a frame to `FRAMES` in `src/stage/stage.ts` and name it in `showStyleTab` in `app.ts`. She grooves on the style screen, so leave room for that: her hands reach 35 cm to each side. The six tabs of today fit a phone 320 pixels wide; a seventh would not.
 
@@ -400,7 +402,7 @@ The order that worked: hair on the head until all three outlines fit, then tails
 
 1. Add the function to `STYLES` in `hairstyles.py` and build with `--only <id>`.
 2. `src/dancer/hair.ts`: an entry in `HAIR_MOVES` with the same chain names. Next section.
-3. `src/dancer/wardrobe.ts`: an entry in `HAIRSTYLES`, with `shadows: 'crisp'`.
+3. `src/dancer/wardrobe.ts`: an entry in `HAIRSTYLES`, with `shadows: 'crisp'`. Its level and price go into `HAIR` in `src/meta/shop.ts`.
 4. `art/dancer/sheets.json`: its drawing, so `compare.ts` can measure it.
 5. `tests/strand.test.ts`: its main chain in the last test, which makes sure no two hairstyles move alike.
 

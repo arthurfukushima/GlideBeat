@@ -2,6 +2,7 @@
 // and reports what happened, so tests can play whole maps without a browser.
 
 import type { Chart, ChartNote, Difficulty } from '../charts/types.ts';
+import { coinsFor } from '../meta/progress.ts';
 import { handAt, type Layout, toPx } from './layout.ts';
 import { type Judge, judgeTiming, ScoreBoard, WINDOW } from './scoring.ts';
 
@@ -41,7 +42,7 @@ interface Pointer {
 }
 
 export type GameEvent =
-  | { k: 'hit'; note: LiveNote; part: 'tap' | 'head' | 'tail' | 'flick'; judge: Judge; x: number; y: number; t: number; wrongWay?: boolean }
+  | { k: 'hit'; note: LiveNote; part: 'tap' | 'head' | 'tail' | 'flick'; judge: Judge; x: number; y: number; t: number; wrongWay?: boolean; coins: number }
   | { k: 'tick'; note: LiveNote; x: number; y: number; ok: boolean }
   | { k: 'arm'; note: LiveNote; x: number; y: number }
   | { k: 'stray'; x: number; y: number }
@@ -155,8 +156,11 @@ export class GameLogic {
 
   private score(l: LiveNote, part: 'tap' | 'head' | 'tail' | 'flick', judge: Judge, x: number, y: number, t: number, o: { quiet?: boolean; wrongWay?: boolean } = {}) {
     this.board.add(judge, t, o.quiet);
-    if (part !== 'head' && judge !== 'miss') this.board.kos++;
-    if (!o.quiet) this.emit({ k: 'hit', note: l, part, judge, x, y, t, wrongWay: o.wrongWay });
+    const beaten = part !== 'head' && judge !== 'miss';
+    const coins = beaten ? coinsFor(part === 'flick' && !o.wrongWay) : 0;
+    if (beaten) this.board.kos++;
+    this.board.coins += coins;
+    if (!o.quiet) this.emit({ k: 'hit', note: l, part, judge, x, y, t, wrongWay: o.wrongWay, coins });
     if (this.board.hp <= 0 && !this.noFail && !this.failed) {
       this.failed = true;
       this.emit({ k: 'failed' });

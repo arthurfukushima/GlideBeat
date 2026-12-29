@@ -6,6 +6,7 @@
 //   - a dance and a fight without input, which have to fail
 //   - the menus, pause/resume, settings, calibration and a genuine touch
 //   - a first start, and one with data from before the street was the default: look, mode and hands
+//   - levels, gold and the shop: a reward, a new level, trying on, buying, and a locked song
 //   - the style screen: hair, clothes and colours, and that she still wears them after a reload
 //   - a dress: with pants under it, after a reload, and her old clothes when it comes off
 //   - the athletic outfit: piece by piece, tucked in and loose, after a reload, under a dress, and in a song
@@ -22,6 +23,8 @@ import type { App } from '../src/app.ts';
 import type { audio } from '../src/core/audio.ts';
 import type { save } from '../src/core/store.ts';
 import { DIFFICULTIES, type Hands } from '../src/charts/types.ts';
+import { xpFor } from '../src/meta/progress.ts';
+import { EVERYTHING } from '../src/meta/shop.ts';
 import { SONGS, type SongDef } from '../src/songs/index.ts';
 
 declare global {
@@ -36,10 +39,10 @@ const check = (ok: boolean, what: string) => {
   if (!ok) problems.push(what);
 };
 
-/** Somebody who has played before, with her in the clothes of the model sheet: most checks start from there. */
-const SETTLED = { defaults: 1, outfit: { hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers', gloves: 'none' }, under: 'none', colours: {} } };
-/** Data without the mark of the new defaults. */
-const UNMARKED = { defaults: undefined, outfit: undefined };
+/** Somebody who has unlocked and bought everything, with her in the clothes of the model sheet: most checks start from there. */
+const SETTLED = { defaults: 2, xp: xpFor(20), gold: 500, owned: EVERYTHING, seen: { songs: 20, shop: 20 }, outfit: { hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers', gloves: 'none' }, under: 'none', colours: { tee: 'light-grey' } } };
+/** Data without the mark of the new defaults, and from before there was a shop. */
+const UNMARKED = { defaults: undefined, xp: undefined, gold: undefined, owned: undefined, seen: undefined, outfit: undefined };
 
 const open = async (b: Browser, name: string, query: string, size = { width: 360, height: 640 }, saved: object = {}) => {
   const ctx = await b.newContext({ viewport: size, hasTouch: true });
@@ -391,7 +394,7 @@ async function firstStart(b: Browser) {
   await p.context().close();
 
   const best = { 'gold-shoes:easy:duo': { score: 5, rank: 'B', accuracy: 0.8, fullCombo: false } };
-  const q = await open(b, 'first start', '', undefined, { ...SETTLED, defaults: undefined, tutorialDone: true, mode: 'dance', hands: 2, best });
+  const q = await open(b, 'first start', '', undefined, { ...UNMARKED, outfit: { ...SETTLED.outfit, hair: 'braid' }, tutorialDone: true, mode: 'dance', hands: 2, best });
   await look(q, 'played before');
   await start(q, 'played before', 'Street');
   await q.tap('[data-m=dance]');
@@ -405,7 +408,8 @@ async function firstStart(b: Browser) {
 
 /** Dresses her, and expects to find her like that after a reload. */
 async function style(b: Browser) {
-  const p = await open(b, 'style', '', { width: 390, height: 844 });
+  // In the menus of a fight she boxes, and may never face the front for long.
+  const p = await open(b, 'style', '', { width: 390, height: 844 }, { mode: 'dance' });
   /** Meshes on show, and the bones of her hairstyle. */
   const look = () => p.evaluate(() => {
     const { model } = window.__gb.app.stage.dancer as unknown as { model: { shows: Set<string>; bones: Map<string, unknown>; dyes: Map<string, { uMain: { value: { getHexString(): string } } }> } };
@@ -448,6 +452,7 @@ async function style(b: Browser) {
 /** A hairstyle that fails to download: she keeps hers, and the next try works. */
 async function failedHair(b: Browser) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  await ctx.addInitScript((start) => localStorage.getItem('glidebeat.v1') ?? localStorage.setItem('glidebeat.v1', JSON.stringify(start)), { ...SETTLED, outfit: undefined });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => problems.push(`failed hair: ${e.message.slice(0, 200)}`));
   await p.goto(base);
@@ -727,12 +732,12 @@ async function failedDress(b: Browser) {
   console.log('failed dress           she keeps her clothes, second try works, also after a start without it');
 }
 
-/** Data from the first dancer: her clothes go, the rest stays. An outfit with things that don't exist is repaired, and one from before there were gloves stays as it is. */
+/** Data from before there was a shop: everybody starts with the first look, and scores and settings stay. */
 async function oldSave(b: Browser) {
   const best = { score: 812345, rank: 'A', accuracy: 0.93, fullCombo: true };
   const p = await open(b, 'old save', '', undefined, { ...UNMARKED, style: { hair: 'bob', topColor: 'cherry' }, outfit: { hair: 'mohawk', worn: { top: 'none', shoes: 7 } }, best: { 'last-bell:hard': best }, settings: { quality: 'low', offset: 25 }, lastSong: 9, lastDifficulty: 'hard', tutorialDone: true });
   const kept = await p.evaluate(() => window.__gb.save);
-  check(JSON.stringify([kept.outfit.hair, kept.outfit.worn]) === '["long",{"top":"none","dress":"none","bottom":"pants","shoes":"sneakers","gloves":"none"}]', `old save: outfit ${JSON.stringify(kept.outfit)}`);
+  check(JSON.stringify([kept.outfit.hair, kept.outfit.worn, kept.xp, kept.gold, kept.owned]) === '["bob",{"top":"tee","dress":"none","bottom":"shorts","shoes":"sneakers","gloves":"gloves"},0,0,[]]', `old save: ${JSON.stringify(kept)}`);
   check(!('style' in kept) && JSON.stringify(kept.best['last-bell:hard']) === JSON.stringify(best) && kept.settings.offset === 25 && kept.lastDifficulty === 'hard', `old save: ${JSON.stringify(kept)}`);
   await p.tap('[data-act=enter]');
   await p.tap('[data-act=play-menu]');
@@ -744,14 +749,77 @@ async function oldSave(b: Browser) {
   const [on, rank] = [await p.textContent('.song.on b'), await p.textContent('.song.on .rank')];
   check(kept.lastSong === 'last-bell' && on === 'Last Bell' && rank === 'A', `old save: ${kept.lastSong} was picked, the list shows ${on} with rank ${rank}`);
   await p.context().close();
+  console.log('old save               scores and settings kept, a fresh start for the rest');
+}
 
-  const before = { hair: 'bob', hairColour: 'pink', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sandals' }, under: 'pants', colours: { tee: 'navy', sandals: 'gold' } };
-  const q = await open(b, 'old save', '', undefined, { ...UNMARKED, outfit: before });
-  await expectClothes(q, 'old save, before gloves', 'tee pants sandals', 'tee none pants sandals pants');
-  const now = await q.evaluate(() => window.__gb.save.outfit);
-  check(JSON.stringify(now) === JSON.stringify({ ...before, worn: { ...before.worn, gloves: 'none' } }), `old save, before gloves: outfit ${JSON.stringify(now)}`);
-  await q.context().close();
-  console.log('old save               scores, settings and clothes kept');
+/** From a reward to a new pair of trousers: XP and gold, a new level, trying on, buying, and what stays locked. */
+async function progress(b: Browser) {
+  const p = await open(b, 'progress', '', { width: 360, height: 640 }, { ...UNMARKED, defaults: 2, tutorialDone: true, xp: 100, gold: 180 });
+  const has = () => p.evaluate(() => { const { xp, gold, owned, outfit } = window.__gb.save; return { xp, gold, owned: owned.join(), hair: outfit.hair, bottom: outfit.worn.bottom }; });
+  await p.tap('[data-act=enter]');
+  await p.tap('[data-act=play-menu]');
+  // A locked song can be heard, but not played.
+  await p.locator('.song.locked').first().tap();
+  check((await p.locator('.song.locked').count()) === SONGS.length - 3 && (await p.locator('[data-act=start]').count()) === 0, 'progress: locked songs can be started');
+  await p.evaluate(() => (window.__gb.app as unknown as { act(a: string, el: HTMLElement): void }).act('start', document.body));
+  await p.waitForTimeout(400);
+  check(await p.evaluate(() => window.__gb.app.screen === 'select' && window.__gb.save.lastSong === ''), 'progress: a locked song started');
+
+  // The last notes of a song, played by touches that count.
+  await p.evaluate((song) => void (window.__gb.app as unknown as { play(s: unknown, d: string, from: number): Promise<void> }).play(song, 'easy', 80), SONGS[0]);
+  await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 45_000 });
+  await p.evaluate(() => {
+    const { app } = window.__gb, s = app.session!, l = app.field.layout, field = app.field.el, todo = s.logic.notes.filter((n) => n.state === 'idle' && n.n.type === 'tap');
+    const timer = setInterval(() => {
+      if (!todo.length) return clearInterval(timer);
+      if (s.time < todo[0].n.t) return;
+      const { n } = todo.shift()!, box = field.getBoundingClientRect(), at = { pointerId: 5, clientX: box.left + l.ox + n.x * l.w, clientY: box.top + l.oy + n.y * l.h, bubbles: true, cancelable: true };
+      field.dispatchEvent(new PointerEvent('pointerdown', at));
+      field.dispatchEvent(new PointerEvent('pointerup', at));
+    }, 4);
+  });
+  await p.waitForSelector('.results', { timeout: 60_000 });
+  const board = await p.evaluate(() => { const { kos, coins } = window.__gb.app.session!.logic.board; return { kos, coins }; });
+  const won = await has();
+  const lines = await p.locator('.gain').evaluateAll((all) => all.map((x) => ['.x', '.g'].map((c) => Number(x.querySelector(c)!.textContent!.replace(/\D/g, '') || 0))));
+  const [xp, gold] = [0, 1].map((k) => lines.reduce((sum, line) => sum + line[k], 0));
+  check(board.kos > 3 && lines[0][0] === board.kos && lines[0][1] === board.coins && lines.length > 1, `progress: ${JSON.stringify({ board, lines })}`);
+  check(xp >= 20 && won.xp === 100 + xp && won.gold === 180 + gold + 100, `progress: ${JSON.stringify(won)} after ${xp} XP and ${gold} gold`);
+  await p.waitForSelector('.levelup', { timeout: 15_000 });
+  const shown = await p.evaluate(() => ['level', 'gold'].map((k) => document.querySelector(`#reward [data-r=${k}]`)!.textContent!.replace(',', '')).join());
+  check(shown === `2,${won.gold}` && (await p.textContent('.levelup'))!.includes(SONGS[3].title), `progress: the results show ${shown}, ${await p.textContent('.levelup')}`);
+  await p.tap('[data-act=close-level]');
+  await p.tap('[data-act=to-select]');
+  await p.waitForSelector('.select');
+  check((await p.locator('.song.new').count()) === 1 && (await p.locator('.song.locked').count()) === SONGS.length - 4, 'progress: the new song is not marked');
+
+  // Enough for the pants, whatever the run brought in.
+  await p.evaluate(() => { window.__gb.save.gold = 350; });
+  await p.tap('[data-act=home]');
+  await toStyle(p, 'bottom');
+  await pick(p, 'pants');
+  await expectClothes(p, 'progress, trying on', 'tee pants sneakers gloves', 'tee none shorts sneakers none gloves');
+  await p.tap('[data-act=close-style]');
+  await expectClothes(p, 'progress, not bought', 'tee short_pants sneakers gloves tee_tucked', 'tee none shorts sneakers none gloves');
+  await toStyle(p, 'hair');
+  await pick(p, 'long');
+  await p.waitForSelector('#buy-bar button:disabled');
+  await p.tap('[data-act=untry]');
+  await p.waitForFunction(() => (window.__gb.app.stage.dancer as unknown as { style: string }).style === 'bob');
+  await p.tap('[data-tab=bottom]');
+  await pick(p, 'pants');
+  await p.tap('[data-act=buy]');
+  await expectClothes(p, 'progress, bought', 'tee pants sneakers gloves', 'tee none pants sneakers none gloves');
+  // The next colour is more than what is left.
+  await p.tap('[data-act=colour][data-id=black]');
+  check((await p.textContent('#buy-bar'))!.includes('70 gold short'), `progress: ${await p.textContent('#buy-bar')}`);
+  await p.reload();
+  await p.waitForFunction(() => !!window.__gb);
+  const end = await has();
+  check(JSON.stringify(end) === JSON.stringify({ xp: won.xp, gold: 50, owned: 'piece:pants', hair: 'bob', bottom: 'pants' }), `progress: ${JSON.stringify(end)} after a reload`);
+  await expectClothes(p, 'progress, after a reload', 'tee pants sneakers gloves', 'tee none pants sneakers none gloves');
+  console.log(`progress               ${xp} XP and ${gold} gold, level 2, pants bought`);
+  await p.context().close();
 }
 
 /** The dancer fails to download at first: "Try again" has to bring the game up. */
@@ -791,6 +859,7 @@ const queue = [
   () => guard('modes', () => modes(next())),
   () => guard('first start', () => firstStart(next())),
   () => guard('dress fight', () => dressFight(next())),
+  () => guard('progress', () => progress(next())),
   () => guard('style', () => style(next())),
   () => guard('dress', () => dress(next())),
   () => guard('athletic', () => athletic(next())),

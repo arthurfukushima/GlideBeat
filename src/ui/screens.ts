@@ -1,11 +1,57 @@
 import { DIFFICULTIES, type Difficulty, type Hands } from '../charts/types.ts';
-import { bestKey, type Mode, save, TWO_HANDS } from '../core/store.ts';
+import { bestKey, bill, type Mode, save, TWO_HANDS } from '../core/store.ts';
 import { choices, HAIR_COLOURS, HAIRSTYLES, hidden, type Outfit, type Slot, worn } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
+import { type Growth, levelOf, type Line, REWARDS, songLevel } from '../meta/progress.ts';
+import { colourKey, type Item, ITEMS, opening, owns, pieceKey } from '../meta/shop.ts';
 import { SONGS, type SongDef } from '../songs/index.ts';
 import { badge, cover, ICON } from './icons.ts';
 
 const NAMES: Record<Difficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+
+const number = (n: number) => n.toLocaleString('en-US');
+const level = () => levelOf(save.xp).level;
+/** What a player has: level with XP bar, and gold. The reward screen moves the parts with a `data-r`. */
+function purse({ xp, gold }: { xp: number; gold: number }, title = true) {
+  const { level, into, need } = levelOf(xp);
+  return `<div class="wallet">
+    <b class="lvl" data-r="level" aria-label="Level ${level}">${level}</b>
+    <div class="xp"><span>${title ? '<b>Level</b>' : ''}<small data-r="xp">${into} / ${need} XP</small></span><div class="bar" data-r="bar"><i data-r="fill" style="transform:scaleX(${(into / need).toFixed(4)})"></i></div></div>
+    <span class="gold" data-r="purse" aria-label="${number(gold)} gold"><i data-r="coin">${ICON.coin}</i><b data-r="gold">${number(gold)}</b></span>
+  </div>`;
+}
+/** Level and gold as they are now, for the menus. */
+export const wallet = () => purse(save);
+
+/** Songs and clothes that have opened since the player last looked at them. */
+const newSong = (id: string) => songLevel(id) > save.seen.songs && songLevel(id) <= level();
+const newItem = (item: Item) => item.level > save.seen.shop && item.level <= level() && !owns(save.owned, item.key);
+const anyNew = (tab?: StyleTab) => [...ITEMS.values()].some((item) => (!tab || item.tab === tab) && newItem(item));
+
+/** The reward of a run. RewardShow fills it: it starts with what the player had before. */
+function rewardPanel(lines: Line[], growth: Growth) {
+  const row = ({ label, count, xp, gold }: Line) => `<li class="gain"><span>${label}${count === undefined ? '' : ` <b>${count}</b>`}</span><b class="x">${xp ? `+${xp} XP` : ''}</b><b class="g">${gold ? `+${gold}${ICON.coin}` : ''}</b></li>`;
+  return `<div class="reward" id="reward">${purse(growth.before)}<ul>${lines.map(row).join('')}</ul></div>`;
+}
+
+/** What new levels bring: songs, what is new in the shop, and gold. */
+export function levelCard({ from, to }: Growth) {
+  const songs = SONGS.filter((s) => songLevel(s.id) > from && songLevel(s.id) <= to), items = opening(from, to);
+  const colours = items.filter((i) => i.kind === 'colour' || i.kind === 'hairColour').length;
+  const shop = [...items.filter((i) => i.kind === 'piece' || i.kind === 'hair').map((i) => i.name), ...(colours ? [`${colours} new ${colours === 1 ? 'colour' : 'colours'}`] : [])];
+  return `
+  <section class="screen center levelup" role="dialog" aria-label="Level ${to}">
+    <div class="rays"></div>
+    <div class="card">
+      <h2>Level up!</h2>
+      <b class="lvl big">${to}</b>
+      ${songs.map((s) => `<div class="prize">${cover(s.id, s.colors)}<span><small>New song</small><b>${s.title}</b></span></div>`).join('')}
+      ${shop.length ? `<div class="prize"><i class="tile">${ICON.style}</i><span><small>New in the shop</small><b>${new Intl.ListFormat('en-GB').format(shop)}</b></span></div>` : ''}
+      <div class="prize"><i class="tile">${ICON.coin}</i><span><small>Level bonus</small><b>${number((to - from) * REWARDS.level)} gold</b></span></div>
+      <button class="btn main" data-act="close-level">Nice!</button>
+    </div>
+  </section>`;
+}
 
 /** Shown while the game itself is loading, or when that failed. */
 export const bootScreen = (failed: boolean) => `
@@ -22,11 +68,12 @@ export const splashScreen = () => `
 
 export const titleScreen = (hands: Hands, fighting: boolean) => `
   <section class="screen title">
+    ${wallet()}
     <h1 class="logo" aria-label="GlideBeat"><span>GLIDE</span><span>BEAT</span></h1>
     <p class="tag">${hands === 2 ? 'Two thumbs' : 'One thumb'}. Every beat is a ${fighting ? 'blow' : 'move'}.</p>
     <div class="stack">
       <button class="btn main" data-act="play-menu">Play</button>
-      <button class="btn" data-act="style">${ICON.style} Style your dancer</button>
+      <button class="btn ${anyNew() ? 'new' : ''}" data-act="style">${ICON.style} Style your dancer</button>
       <div class="row">
         <button class="btn" data-act="tutorial">${ICON.help} How to play</button>
         <button class="btn" data-act="settings">${ICON.settings} Settings</button>
@@ -44,25 +91,52 @@ function offer(outfit: Outfit, tab: StyleTab) {
   const { piece, colour } = worn(outfit, tab);
   return { pieces: choices(outfit, tab), piece: piece.id, colours: piece.colours, colour: colour?.id };
 }
-const pick = (act: string, id: string, on: boolean) => `class="${act === 'colour' ? 'swatch' : 'chip'} ${on ? 'on' : ''}" data-act="${act}" data-id="${id}" aria-pressed="${on}"`;
+const pick = (act: string, id: string, on: boolean, more = '') => `class="${act === 'colour' ? 'swatch' : 'chip'} ${on ? 'on' : ''} ${more}" data-act="${act}" data-id="${id}" aria-pressed="${on}"`;
 
 /** `outfit`: what she has on. `coming`: a piece of this tab on its way to her. */
 export function styleSheet(outfit: Outfit, tab: StyleTab, coming?: string) {
   const { pieces, piece, colours, colour, note } = offer(outfit, tab), { name } = STYLE_TABS.find((t) => t.id === tab)!;
-  const chips = pieces.map((p) => `<button ${pick('piece', p.id, p.id === (coming ?? piece))}${p.id === coming ? ' aria-busy="true"' : ''}>${p.name}</button>`).join('');
-  const swatches = colours.map((c) => `<button ${pick('colour', c.id, c.id === colour)} aria-label="${c.name}" title="${c.name}" style="--c:${c.main};--d:${c.dark}"></button>`).join('');
-  const tabs = STYLE_TABS.map((t) => `<button class="${t.id === tab ? 'on' : ''}" data-act="style-tab" data-tab="${t.id}" aria-pressed="${t.id === tab}">${t.name}</button>`).join('');
+  /** What it takes to get something: a price, or first of all a level. Nothing for what is hers. */
+  const state = (key: string) => {
+    const item = owns(save.owned, key) ? undefined : ITEMS.get(key);
+    if (!item) return { cls: '', tag: '', say: '' };
+    const locked = item.level > level(), fresh = newItem(item) ? ' new' : '';
+    return { cls: (locked ? 'locked' : 'sale') + fresh, tag: locked ? `<small>${ICON.lock}${item.level}</small>` : `<small>${ICON.coin}${number(item.price)}</small>`, say: locked ? `, opens at level ${item.level}` : `, ${item.price} gold` };
+  };
+  const chips = pieces.map((p) => {
+    const { cls, tag, say } = state(tab === 'hair' ? `hair:${p.id}` : pieceKey(p.id));
+    return `<button ${pick('piece', p.id, p.id === (coming ?? piece), cls)}${p.id === coming ? ' aria-busy="true"' : ''}${say ? ` aria-label="${p.name}${say}"` : ''}>${p.name}${tag}</button>`;
+  }).join('');
+  const swatches = colours.map((c) => {
+    // A piece that isn't hers brings one colour along. The others cost extra, which the bar above says.
+    const { cls, say } = state(tab === 'hair' ? `hairColour:${c.id}` : colourKey(piece!, c.id));
+    return `<button ${pick('colour', c.id, c.id === colour, cls)} aria-label="${c.name}${say}" title="${c.name}" style="--c:${c.main};--d:${c.dark}">${cls.includes('locked') ? ICON.lock : ''}</button>`;
+  }).join('');
+  const tabs = STYLE_TABS.map((t) => `<button class="${t.id === tab ? 'on' : ''} ${anyNew(t.id) ? 'new' : ''}" data-act="style-tab" data-tab="${t.id}" aria-pressed="${t.id === tab}">${t.name}</button>`).join('');
   return `
     <div class="rack" id="pieces" role="group" aria-label="${name}">${chips}</div>
     <div class="rack" id="colours" role="group" aria-label="${name}: colour">${swatches || `<p>${note ?? 'No colours for this one.'}</p>`}</div>
     <div class="tabs" role="group" aria-label="What to change">${tabs}</div>`;
 }
 
+/** What she is trying on, and what it takes to keep it. Empty while everything is hers. */
+export function buyBar(outfit: Outfit) {
+  const { items, locked, price } = bill(outfit, level()), short = price - save.gold;
+  if (!items.length && !locked.length) return '';
+  const names = (list: Item[]) => (list.length > 2 ? `${list.length} things` : list.map((i) => i.name).join(' + '));
+  const [last] = [...locked].sort((x, y) => y.level - x.level);
+  const button = !items.length ? `<button class="btn main" disabled>${ICON.lock} Opens at level ${last.level}</button>`
+    : short > 0 ? `<button class="btn main" disabled>${ICON.coin} ${number(short)} gold short</button>`
+    : `<button class="btn main" data-act="buy">Buy for ${number(price)} ${ICON.coin}</button>`;
+  return `<p><small>Trying on</small><b>${names(items.length ? items : locked)}</b>${items.length && last ? `<small>${names(locked)}: ${locked.length > 1 ? 'up to ' : ''}level ${last.level}</small>` : ''}</p><button class="icon-btn" data-act="untry" aria-label="Take it off again">${ICON.retry}</button>${button}`;
+}
+
 export const styleScreen = () => `
   <section class="screen style">
     <header><button class="icon-btn" data-act="close-style" aria-label="Back">${ICON.back}</button><h2>Style</h2><span class="icon-btn blank"></span></header>
+    <div id="wallet">${wallet()}</div>
     <p class="hint">Drag to turn her</p>
-    <div class="sheet" id="style-sheet"></div>
+    <div class="below"><div id="buy-bar" aria-live="polite"></div><div class="sheet" id="style-sheet"></div></div>
   </section>`;
 
 export const firstTimeScreen = (fighting: boolean) => `
@@ -76,12 +150,13 @@ export const firstTimeScreen = (fighting: boolean) => `
   </section>`;
 
 export function selectScreen(index: number, diff: Difficulty, hands: Hands, mode: Mode) {
+  const now = level(), opens = songLevel(SONGS[index].id);
   const rows = SONGS.map((s, i) => {
-    const best = save.best[bestKey(s.id, diff, hands, mode)];
-    return `<button class="song ${i === index ? 'on' : ''}" data-act="song" data-i="${i}" aria-pressed="${i === index}" style="--a:${s.colors[0]};--b:${s.colors[1]}">
+    const best = save.best[bestKey(s.id, diff, hands, mode)], opens = songLevel(s.id), locked = opens > now;
+    return `<button class="song ${i === index ? 'on' : ''} ${locked ? 'locked' : newSong(s.id) ? 'new' : ''}" data-act="song" data-i="${i}" aria-pressed="${i === index}" style="--a:${s.colors[0]};--b:${s.colors[1]}">
       ${cover(s.id, s.colors)}
       <span class="song-text"><b>${s.title}</b><small>${s.style} · ${Math.round(s.bpm)} BPM</small></span>
-      <span class="song-side">${best ? `<em class="rank r-${best.rank}">${best.rank}</em><small>${best.score.toLocaleString('en-US')}</small>` : `<small class="lv">Lv</small><em class="level">${s.levels[diff]}</em>`}</span>
+      <span class="song-side">${locked ? `<small class="lv">Level ${opens}</small>${ICON.lock}` : best ? `<em class="rank r-${best.rank}">${best.rank}</em><small>${best.score.toLocaleString('en-US')}</small>` : `<small class="lv">Lv</small><em class="level">${s.levels[diff]}</em>`}</span>
     </button>`;
   }).join('');
   const tabs = DIFFICULTIES.map((d) => `<button class="${d === diff ? 'on' : ''} d-${d}" data-act="diff" data-d="${d}" aria-pressed="${d === diff}">${NAMES[d]}<i>${SONGS[index].levels[d]}</i></button>`).join('');
@@ -90,6 +165,7 @@ export function selectScreen(index: number, diff: Difficulty, hands: Hands, mode
   return `
   <section class="screen select">
     <header><button class="icon-btn" data-act="home" aria-label="Back">${ICON.back}</button><h2>Pick a track</h2><button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.settings}</button></header>
+    ${wallet()}
     <div class="sheet">
       <div class="songs">${rows}</div>
       <div class="modes ${TWO_HANDS ? 'both' : ''}">
@@ -97,7 +173,7 @@ export function selectScreen(index: number, diff: Difficulty, hands: Hands, mode
         ${TWO_HANDS ? `<div class="tabs hands" role="group" aria-label="Hands">${modes}</div>` : ''}
       </div>
       <div class="tabs" role="group" aria-label="Difficulty">${tabs}</div>
-      <button class="btn main" data-act="start">${ICON.play} ${mode === 'dance' ? 'Dance' : 'Fight'}</button>
+      ${opens > now ? `<button class="btn main" disabled>${ICON.lock} Opens at level ${opens}</button>` : `<button class="btn main" data-act="start">${ICON.play} ${mode === 'dance' ? 'Dance' : 'Fight'}</button>`}
     </div>
   </section>`;
 }
@@ -118,11 +194,12 @@ export const pauseScreen = (tutorial: boolean) => `
   </section>`;
 
 /** `boss` is the health the boss has left, from 0 to 1; undefined without one. */
-export const failScreen = (mode: Mode, percent: number, kos: number, boss?: number) => `
+export const failScreen = (mode: Mode, percent: number, kos: number, boss: number | undefined, lines: Line[], growth: Growth) => `
   <section class="screen center dim">
     <div class="card">
       <h2 class="bad">${mode === 'dance' ? 'Out of energy' : 'Knocked out'}</h2>
       <p>${mode === 'dance' ? `You made it through ${percent}% of the song.` : boss === undefined ? `You beat ${kos} ${kos === 1 ? 'enemy' : 'enemies'} and lasted ${percent}% of the song.` : `The boss had ${percentLeft(boss)} of his health left, ${percent}% into the song.`}</p>
+      ${rewardPanel(lines, growth)}
       <button class="btn main" data-act="retry">${ICON.retry} Try again</button>
       <button class="btn ghost" data-act="quit">Choose another song</button>
       <small>${mode === 'dance' ? 'Easy never fails' : "You can't be knocked out on Easy"}, and Settings has a no-fail option.</small>
@@ -145,10 +222,10 @@ const CHEER: Record<string, string> = { SS: 'ULTIMATE', S: 'SENSATIONAL', A: 'GR
 const FIGHT_CHEER: typeof CHEER = { SS: 'UNTOUCHABLE', S: 'UNSTOPPABLE', A: 'GREAT FIGHT', B: 'STRONG FORM', C: 'STILL STANDING', D: 'BATTERED' };
 
 /** `boss` is the health the boss has left, from 0 to 1; undefined without one. */
-export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, mode: Mode, b: ScoreBoard, isBest: boolean, boss?: number) {
+export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, mode: Mode, b: ScoreBoard, isBest: boolean, boss: number | undefined, gains: Line[], growth: Growth) {
   const lost = !!boss;
   const cheer = (mode === 'dance' ? CHEER : FIGHT_CHEER)[b.rank];
-  const fight = mode === 'dance' ? '' : `<span>${lost ? `Boss ${percentLeft(boss)} HP left` : boss === 0 ? 'Boss knocked out' : `${b.kos} enemies beaten`}</span><span>${boss === undefined ? '' : 'You '}${Math.round(b.hp * 100)}% HP left</span>`;
+  const fight = mode === 'dance' ? '' : `<span>${lost ? `Boss ${percentLeft(boss)} HP left` : boss === 0 ? 'Boss knocked out' : ''}</span><span>${boss === undefined ? '' : 'You '}${Math.round(b.hp * 100)}% HP left</span>`;
   const lines: [string, string, string] = lost ? ['HE IS STILL STANDING', 'BOSS WINS', `${b.rank} RANK`] : b.fullCombo ? [cheer, 'FULL COMBO', `${b.rank} RANK`] : [boss === undefined ? 'STAGE CLEAR' : 'BOSS BEATEN', cheer, `${b.rank} RANK`];
   const cell = (k: string, v: number, c: string) => `<div class="${c}"><b>${v}</b><small>${k}</small></div>`;
   return `
@@ -160,6 +237,7 @@ export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, mode: Mode
       <div class="facts"><span>${(b.accuracy * 100).toFixed(1)}% accuracy</span><span>${b.maxCombo}x max combo</span>${fight}</div>
       ${lost ? '<p class="song-line">60% accuracy beats him.</p>' : ''}
       <div class="cells">${cell('Perfect', b.counts.perfect, 'c-p')}${cell('Great', b.counts.great, 'c-g')}${cell('Good', b.counts.good, 'c-o')}${cell('Miss', b.counts.miss, 'c-m')}</div>
+      ${rewardPanel(gains, growth)}
       <div class="row"><button class="btn ${lost ? 'main' : ''}" data-act="retry">${ICON.retry} Again</button><button class="btn ${lost ? '' : 'main'}" data-act="to-select">Next song</button></div>
     </div>
   </section>`;

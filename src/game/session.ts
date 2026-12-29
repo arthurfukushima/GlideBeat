@@ -314,6 +314,8 @@ export class Session {
         // In a boss battle, energy flies to whoever feels this one.
         const target = stage.heartOnScreen(e.note.hue === 0);
         field.hit(e.note, e.judge, e.x, e.y, { target, part: e.part });
+        // The coins of a boss battle come out of the boss.
+        if (e.coins && !this.song.tutorial) field.coins(...(this.duel ? stage.heartOnScreen(true) : [e.x, e.y] as const), e.coins, this.hud.purse);
         const { n } = e.note;
         if (e.judge === 'miss') {
           if (this.fight) {
@@ -419,7 +421,7 @@ export class Session {
         else this.hooks.onEnd(this);
       }
     }
-    hud.update(logic.board, this.progress, this.feverOn, this.duel?.hp);
+    hud.update(logic.board, this.progress, this.feverOn, this.duel?.hp, field.flying);
     const t = this.time;
     field.draw(logic, t, this.beat, dt, this.chart.approach);
   }

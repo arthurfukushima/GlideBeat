@@ -12,8 +12,11 @@ export type Hue = keyof typeof HUES;
 export const RAINBOW = ['#ff5f7e', '#ffb14d', '#f7ff6a', '#5dffa0', '#4fd8ff', '#a978ff', '#ff6fd0'];
 export const JUDGE_TEXT: Record<Judge, string> = { perfect: 'PERFECT!', great: 'GREAT!', good: 'GOOD', miss: 'MISS' };
 
+/** Radius of a coin, in pixels. */
+const COIN = 6.5;
+
 interface Particle {
-  k: 'spark' | 'ring' | 'text' | 'orb' | 'flash' | 'dust' | 'cross';
+  k: 'spark' | 'ring' | 'text' | 'orb' | 'flash' | 'dust' | 'cross' | 'coin';
   x: number; y: number; vx: number; vy: number;
   age: number; life: number; size: number;
   hue: string;
@@ -29,6 +32,33 @@ export const canvas = (w: number, h: number) => {
   c.height = Math.ceil(h);
   return c;
 };
+/** A gold coin with a star on it, `r` pixels from the middle to the edge. */
+export function coinSprite(r: number, dpr: number) {
+  const c = canvas(r * 2.2 * dpr, r * 2.2 * dpr), g = c.getContext('2d')!;
+  g.scale(dpr, dpr);
+  g.translate(r * 1.1, r * 1.1);
+  const disc = (radius: number, fill: string | CanvasGradient) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    g.arc(0, 0, radius, 0, TAU);
+    g.fill();
+  };
+  const face = g.createLinearGradient(-r * 0.6, -r, r * 0.6, r);
+  face.addColorStop(0, '#fff0a8');
+  face.addColorStop(0.45, '#ffc94d');
+  face.addColorStop(1, '#f08a24');
+  disc(r, '#8a4310');
+  disc(r * 0.88, face);
+  disc(r * 0.66, '#e9992b');
+  g.fillStyle = '#fff3b8';
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5, q = r * (i % 2 ? 0.25 : 0.56);
+    g.lineTo(Math.cos(a) * q, Math.sin(a) * q);
+  }
+  g.fill();
+  return c;
+}
 export const easeOut = (x: number) => 1 - (1 - x) ** 3;
 export const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
@@ -60,6 +90,9 @@ export class Playfield {
   protected ringed = true;
   /** Called when an energy orb reaches the dancer. */
   onOrb: (power: number) => void = () => {};
+  /** Called when a coin reaches the counter. */
+  onCoin: () => void = () => {};
+  private coin!: HTMLCanvasElement;
 
   constructor(el: HTMLCanvasElement) {
     this.el = el;
@@ -71,6 +104,7 @@ export class Playfield {
     this.w = w;
     this.hgt = h;
     this.dpr = Math.min(2, devicePixelRatio || 1);
+    this.coin = coinSprite(COIN, this.dpr);
     this.el.width = Math.round(w * this.dpr);
     this.el.height = Math.round(h * this.dpr);
     this.makeSprites();
@@ -101,6 +135,7 @@ export class Playfield {
     if (frame % 4 === 0) this.celebrate();
     this.stray(60, L.top + 60);
     this.pointer(80 + frame * 6, L.top + 120, frame === 0);
+    this.coins(L.width / 2, L.top + 80, 1, [60, 60]);
     this.draw(game, t, t * 2, 1 / 60, 1.2);
   }
 
@@ -349,6 +384,19 @@ export class Playfield {
   protected orb(x: number, y: number, [tx, ty]: [number, number], hue: string, power: number) {
     const side = x < this.w / 2 ? -1 : 1;
     this.add({ k: 'orb', x, y, tx, ty, cx: (x + tx) / 2 + side * 70, cy: (y + ty) / 2 + 20, life: 0.36, hue, size: 11 + 7 * power, power });
+  }
+
+  /** Coins that pop out and fly to the counter. Small and a little dim: they must never look like something to touch. */
+  coins(x: number, y: number, n: number, [tx, ty]: [number, number]) {
+    for (let i = 0; i < n; i++) {
+      const side = n === 1 ? (x < this.w / 2 ? 1 : -1) * 0.4 : i - (n - 1) / 2;
+      this.add({ k: 'coin', x, y, tx, ty, cx: x + side * 60 + (tx - x) * 0.15, cy: y - 70 - Math.random() * 25, age: -i * 0.07, life: 0.62, hue: HUES.gold, size: COIN });
+    }
+  }
+
+  /** Coins that are still on their way. */
+  get flying() {
+    return this.parts.reduce((n, p) => n + (p.k === 'coin' ? 1 : 0), 0);
   }
 
   tick(x: number, y: number, ok: boolean, l: LiveNote) {
@@ -772,7 +820,12 @@ export class Playfield {
     for (const p of this.parts) {
       p.age += dt;
       const u = p.age / p.life;
+      if (u < 0) {
+        keep.push(p);
+        continue;
+      }
       if (u >= 1) {
+        if (p.k === 'coin') this.onCoin();
         if (p.k === 'orb') {
           this.onOrb(p.power ?? 1);
           for (let i = 0; i < 5; i++) {
@@ -784,7 +837,7 @@ export class Playfield {
         continue;
       }
       keep.push(p);
-      g.globalCompositeOperation = p.k === 'text' || p.k === 'dust' || p.k === 'cross' ? 'source-over' : 'lighter';
+      g.globalCompositeOperation = p.k === 'text' || p.k === 'dust' || p.k === 'cross' || p.k === 'coin' ? 'source-over' : 'lighter';
       switch (p.k) {
         case 'spark': {
           const drag = Math.exp(-dt * 3.4);
@@ -843,6 +896,14 @@ export class Playfield {
             this.blob(i * i * p.x + 2 * i * q * p.cx! + q * q * p.tx!, i * i * p.y + 2 * i * q * p.cy! + q * q * p.ty!, p.size * (1.5 - k * 0.15), p.hue, 0.95 - k * 0.12);
           }
           break;
+        case 'coin': {
+          const q = u ** 1.3, i = 1 - q;
+          const r = p.size * 1.1 * (u < 0.15 ? 0.5 + u / 0.3 : 1);
+          const w = r * Math.max(0.15, Math.abs(Math.cos(p.age * 13)));
+          g.globalAlpha = 0.8;
+          g.drawImage(this.coin, i * i * p.x + 2 * i * q * p.cx! + q * q * p.tx! - w, i * i * p.y + 2 * i * q * p.cy! + q * q * p.ty! - r, w * 2, r * 2);
+          break;
+        }
         case 'text': {
           const c = this.words.get(p.text!)!;
           const pop = u < 0.16 ? 0.55 + (u / 0.16) * 0.63 : 1 + 0.18 * Math.max(0, 1 - (u - 0.16) / 0.14);
