@@ -2,7 +2,9 @@
 //   - every song and difficulty from start to finish with a scripted thumb (real pointer events)
 //   - two-handed maps of a few songs with two scripted thumbs, and genuine touches with two fingers
 //   - street fights in some songs, where every note has to beat an enemy
-//   - boss battles: won, lost on Easy, and lost halfway. Every blow has to touch, and every dodge has to clear
+//   - boss battles: won behind the targets and above them, lost on Easy, and lost halfway. Every blow has to touch,
+//     and every dodge has to clear
+//   - the setting for where the boss battle takes place, before and after a reload
 //   - a dance and a fight without input, which have to fail
 //   - the menus, pause/resume, settings, calibration and a genuine touch
 //   - dragging the lists and volume sliders of the menus, with a mouse and with a finger
@@ -174,9 +176,9 @@ async function modes(b: Browser) {
 }
 
 /** A whole boss battle, with a pause in the middle. He goes down with the last note. */
-async function bossRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1) {
-  const name = `${def.id} ${diff}${hands === 2 ? ' duo' : ''} boss`;
-  const p = await open(b, name, `?auto=perfect&song=${def.id}&diff=${diff}&hands=${hands}&mode=boss`);
+async function bossRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1, behind = true) {
+  const name = `${def.id} ${diff}${hands === 2 ? ' duo' : ''} boss${behind ? '' : ' above'}`;
+  const p = await open(b, name, `?auto=perfect&song=${def.id}&diff=${diff}&hands=${hands}&mode=boss`, undefined, { settings: { quality: 'low', bossBehind: behind } });
   await p.waitForFunction(() => (window.__gb.app.session?.time ?? -9) > 12, undefined, { timeout: 60_000 });
   await p.tap('[data-act=pause]');
   await p.waitForTimeout(400);
@@ -195,6 +197,43 @@ async function bossRun(b: Browser, def: SongDef, diff: string, hands: Hands = 1)
   check(r.miss <= 2 && r.boss === 0 && !early, `${name}: ${r.miss} misses, boss has ${r.boss} left, down before the end: ${early}`);
   check(touch.off === 0 && touch.near > 0.05, `${name}: ${touch.off} blows off by up to ${(touch.worst * 100).toFixed(1)} cm, closest dodge ${(touch.near * 100).toFixed(1)} cm`);
   check((await p.textContent('.facts'))!.includes('Boss knocked out'), `${name}: results don't mention the knockout`);
+  await p.context().close();
+}
+
+/** The setting moves the targets of a boss battle, but not those of the other modes, and it is kept. */
+async function bossPlace(b: Browser) {
+  const p = await open(b, 'boss place', '', { width: 390, height: 844 }, { tutorialDone: true, bossMet: true });
+  const start = async (mode: string) => {
+    await p.tap(`[data-m=${mode}]`);
+    await p.tap('[data-act=start]');
+    await p.waitForFunction(() => (window.__gb.app.session?.time ?? -9) > 0.5, undefined, { timeout: 45_000 });
+    const at = await p.evaluate(() => {
+      const { stage, field } = window.__gb.app;
+      return { top: field.layout.top / innerHeight, line: (stage as unknown as { director: { line: number } }).director.line, scissor: (stage as unknown as { renderer: { getScissorTest(): boolean } }).renderer.getScissorTest() };
+    });
+    await p.tap('[data-act=pause]');
+    await p.tap('[data-act=quit]');
+    await p.waitForSelector('.select');
+    return at;
+  };
+  const is = (at: Awaited<ReturnType<typeof start>>, behind: boolean, when: string) =>
+    check(Math.abs(at.top - (behind ? 0.4 : 0.5)) < 0.01 && at.line > 0.6 === behind && at.scissor === !behind, `boss place: ${when}: ${JSON.stringify(at)}`);
+  const enter = async () => {
+    await p.tap('[data-act=enter]');
+    await p.tap('[data-act=play-menu]');
+  };
+  await enter();
+  is(await start('boss'), true, 'at first');
+  await p.tap('[data-act=settings]');
+  await p.tap('[data-set=bossBehind]');
+  await p.tap('[data-act=close-settings]');
+  is(await start('boss'), false, 'switched off');
+  check(Math.abs((await start('street')).top - 0.4) < 0.01, 'boss place: the street moved as well');
+  await p.reload();
+  await p.waitForFunction(() => !!window.__gb);
+  await enter();
+  is(await start('boss'), false, 'after a reload');
+  console.log('boss place             behind the targets, above them, still above them after a reload');
   await p.context().close();
 }
 
@@ -966,6 +1005,8 @@ const queue = [
   () => guard('two fingers', () => twoFingers(next())),
   () => guard('duo keys', () => duoKeys(next())),
   () => guard('boss lost', () => bossLost(next())),
+  () => guard('boss place', () => bossPlace(next())),
+  () => guard('hold-the-bridge normal boss above', () => bossRun(next(), song('hold-the-bridge'), 'normal', 1, false)),
   ...BOSSES.map(([id, d, h]) => () => guard(`${id} ${d}${h === 2 ? ' duo' : ''} boss`, () => bossRun(next(), song(id), d, h))),
   ...STREETS.map(([id, d, h]) => () => guard(`${id} ${d}${h === 2 ? ' duo' : ''} street`, () => fullRun(next(), song(id), d, h, 'street'))),
   ...DUO_SONGS.flatMap((s) => DIFFICULTIES.map((d) => () => guard(`${s.id} ${d} duo`, () => fullRun(next(), s, d, 2)))),

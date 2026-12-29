@@ -10,7 +10,7 @@ import { look } from '../dancer/materials.ts';
 import type { Clothes, DancerFile } from '../dancer/model.ts';
 import { hairOf, type Outfit } from '../dancer/wardrobe.ts';
 import type { Blow, Effects, Foe, Happening, Spot } from '../fight/brawl.ts';
-import { Director } from '../fight/director.ts';
+import { Director, LOW } from '../fight/director.ts';
 import type { Actor, Duel, Hit } from '../fight/duel.ts';
 import type { Road } from '../fight/road.ts';
 import { Shadows } from '../fight/shadows.ts';
@@ -105,7 +105,7 @@ export class Stage implements Effects {
   /** What the scene is centred on, in metres of the fight, and how far the street is below it. */
   private readonly focus = { x: 0, y: 0, z: 0 };
   private down = 0;
-  /** Keeps the targets on dark ground, whatever the camera does. */
+  /** Keeps the targets on dark ground, or dims what is behind them, whatever the camera does. */
   private readonly veil = document.getElementById('veil');
   private readonly trails = new Trails();
   /** Enemies to draw. */
@@ -135,6 +135,12 @@ export class Stage implements Effects {
   calm = false;
   /** How far down the screen the targets begin, from 0 to 1. */
   split = 0.4;
+  /** Whether a boss battle fills the screen behind the targets. */
+  behind = false;
+  /** How far down the screen the feet of the two in a boss battle may be. */
+  private get line() {
+    return this.behind ? LOW : this.split;
+  }
 
   constructor(canvas: HTMLCanvasElement, dancer: DancerFile, hair: DancerFile, clothes: Clothes, outfit: Outfit) {
     this.dancer = new Dancer(dancer, hair, hairOf(outfit).style);
@@ -225,7 +231,7 @@ export class Stage implements Effects {
   resize(width: number, height: number) {
     this.width = Math.max(1, Math.round(width));
     this.height = Math.max(1, Math.round(height));
-    this.director.resize(this.width, this.height, this.split);
+    this.director.resize(this.width, this.height, this.line);
     this.rebuild();
   }
 
@@ -353,9 +359,9 @@ export class Stage implements Effects {
     }
     this.over = false;
     this.street.crossings = [];
-    // Colours everywhere: down here there are no targets.
+    // Colours everywhere: the veil keeps the targets apart from them.
     this.street.look(HIGH, BACK, PITCH, FOV, 9);
-    this.director.resize(this.width, this.height, this.split);
+    this.director.resize(this.width, this.height, this.line);
     this.director.calm = this.lens.calm = this.fx.calm = this.spectacle.calm = this.calm;
     this.director.reset();
     this.spar.start();

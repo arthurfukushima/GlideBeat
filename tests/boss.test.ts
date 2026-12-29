@@ -9,7 +9,7 @@ import { planBout } from '../src/fight/bout.ts';
 import { HER, HIM, poseOf } from '../src/fight/contact.ts';
 import { Duel, ROOM } from '../src/fight/duel.ts';
 import { COVER, DODGES, dodgeFor, HERS, HIS, HOVER, meetingOf, STANCE } from '../src/fight/exchanges.ts';
-import { Director } from '../src/fight/director.ts';
+import { Director, LOW } from '../src/fight/director.ts';
 import { HEIGHT, type Part, planSaga } from '../src/fight/saga.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
 import { makeLayout, toPx } from '../src/game/layout.ts';
@@ -34,9 +34,10 @@ function battle(c: Chart, { mode = 'perfect' as BotMode, hands = 1 as Hands, mir
   }, { noFail, fight: true });
   const duel: Duel = new Duel(g, c.bpm, mirror, parts);
   const bots = hands === 2 ? [new Bot(g, mode, 0), new Bot(g, mode, 1)] : [new Bot(g, mode)];
-  const eyes = (watch ? SCREENS : []).map(([w, h]) => {
+  // Above the targets, and behind them.
+  const eyes = (watch ? SCREENS : []).flatMap(([w, h]) => [makeLayout(w, h, mirror, 0, hands, 'boss').top / h, LOW].map((line) => [w, h, line])).map(([w, h, line]) => {
     const eye = new Director();
-    eye.resize(w, h, makeLayout(w, h, mirror, 0, hands, 'boss').top / h);
+    eye.resize(w, h, line);
     eye.reset();
     return eye;
   });

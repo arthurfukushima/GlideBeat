@@ -145,8 +145,10 @@ export class App {
     const r = this.frameEl.getBoundingClientRect();
     this.box = { left: r.left, top: r.top };
     const safe = parseFloat(getComputedStyle(this.frameEl).getPropertyValue('--sab')) || 0;
-    const layout = makeLayout(r.width, r.height, save.settings.leftHanded, safe, this.hands, this.arena);
+    const layout = makeLayout(r.width, r.height, save.settings.leftHanded, safe, this.hands, this.arena, save.settings.bossBehind);
     this.stage.split = layout.top / r.height;
+    this.stage.behind = save.settings.bossBehind;
+    this.frameEl.classList.toggle('behind', save.settings.bossBehind);
     this.frameEl.style.setProperty('--split', `${(layout.top / r.height) * 100}%`);
     this.field.resize(r.width, r.height, layout);
     this.loot.resize(r.width, r.height);
@@ -716,7 +718,7 @@ export class App {
       persist();
       this.applySettings();
       if (k === 'quality') this.stage.setQuality(save.settings.quality);
-      if (k === 'leftHanded') this.resize();
+      if (k === 'leftHanded' || k === 'bossBehind') this.resize();
       if (k === 'sfx') audio.sfx('tap');
     });
   }

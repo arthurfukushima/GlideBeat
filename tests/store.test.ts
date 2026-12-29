@@ -45,6 +45,11 @@ describe('a save', () => {
     expect([last('copy-my-move'), last(9), last(2), last(undefined), last(null)]).toEqual(['copy-my-move', 'last-bell', '', '', '']);
   });
 
+  it('puts the boss battle behind the targets, unless the player wants it above them', () => {
+    for (const settings of [undefined, { music: 0.4 }]) expect(restore({ defaults: 2, settings }).settings.bossBehind).toBe(true);
+    expect(restore({ defaults: 2, settings: { bossBehind: false } }).settings.bossBehind).toBe(false);
+  });
+
   it('never changes the defaults themselves', () => {
     const save = restore({});
     save.outfit.colours.tee = 'navy';
