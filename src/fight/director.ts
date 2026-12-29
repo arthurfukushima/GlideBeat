@@ -1,5 +1,6 @@
 // The camera of a boss battle. It cuts and glides from one angle to the next as the fight goes on, and
-// whatever the angle, both of them are whole in the upper part of the screen. Plain numbers, shared by the
+// whatever the angle, both of them are whole in the upper part of the screen, or on all of it if they fight
+// behind the targets. Plain numbers, shared by the
 // stage and the tests.
 
 import { HIM } from './contact.ts';
@@ -10,6 +11,9 @@ const DEG = Math.PI / 180;
 /** Share of the screen that the health bars need at the top, and how much of its width is used. */
 const HUD = 0.13;
 const WIDE = 0.965;
+/** Where the feet may be, from the top of the screen: behind the targets, and once the targets are gone. */
+export const LOW = 0.72;
+const LAST = 0.8;
 /** Closest and furthest the camera goes, in metres. */
 const CLOSE = 3;
 const DISTANT = 13;
@@ -170,7 +174,7 @@ export class Director {
     const t = duel.now;
     this.time += dt;
     this.age += dt;
-    this.line += (this.split + (0.8 - this.split) * this.open - this.line) * near(dt, 0.42);
+    this.line += (this.split + (LAST - this.split) * this.open - this.line) * near(dt, 0.42);
     if (this.wait && t >= this.wait.at) {
       this.take(this.wait.name, this.wait.cut);
       this.wait = null;

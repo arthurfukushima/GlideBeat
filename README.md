@@ -60,7 +60,7 @@ Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the 
 
 ### Boss
 
-The fight is in the upper half of the screen and the targets are below it. The colour of a target says whose turn it is.
+The fight fills the screen behind the targets, like on the street. To have it above the targets instead, turn off **Boss fight in the background** in Settings. The colour of a target says whose turn it is.
 
 | Target | What to do | In the fight | If you miss |
 |---|---|---|---|
@@ -169,7 +169,7 @@ While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=po
 - Timing of wind-ups, contacts and pushes, how far apart they stand, and the ending: `src/fight/duel.ts`.
 - Accuracy it takes to beat him: `BEATS_BOSS` in `src/game/scoring.ts`.
 - Where the battle goes: `src/fight/saga.ts`. It starts on the street, takes off with the first `drop` of a song, comes back down when the song calms, and breaks through the sky for its `finale`.
-- The camera: `src/fight/director.ts`. `SHOTS` has the angles and `PICKS` says which of them suit which moment. It cuts on the beat, and always keeps both whole in the picture above the targets. Where the targets begin: `src/game/layout.ts`.
+- The camera: `src/fight/director.ts`. `SHOTS` has the angles and `PICKS` says which of them suit which moment. It cuts on the beat, and always keeps both whole in the picture. Behind the targets, their feet go down to `LOW`; otherwise the fight stays above the targets. How much the fight is dimmed there: `.behind #veil` in `src/ui/styles.css`. Where the targets begin: `src/game/layout.ts`.
 - Spells: the entries with a `spell` in `src/fight/exchanges.ts`. How often they fly: `planSpells` in `src/fight/bout.ts`.
 - How spells, auras, wings and explosions look: `src/stage/spectacle.ts` decides what appears and when, `src/stage/fx.ts` draws it all in one go. Sky, clouds, floating rocks and the black hole: `src/stage/heavens.ts`.
 - Shock waves, speed lines and the frames in two colours when a heavy blow lands: `src/stage/lens.ts`. **Reduced flashing** turns those frames off and calms the camera. Low graphics quality goes without all three.

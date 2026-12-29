@@ -185,6 +185,7 @@ export function settingsScreen() {
       ${toggle('leftHanded', 'Left-handed', 'Mirrors the play area', s.leftHanded)}
       ${toggle('noFail', 'No fail', 'Songs never stop early', s.noFail)}
       ${toggle('reducedFlash', 'Reduced flashing', 'Calmer lights, no screen shake', s.reducedFlash)}
+      ${toggle('bossBehind', 'Boss fight in the background', 'Behind the targets. Off: above them', s.bossBehind)}
       <label class="field"><span>Graphics<small>Auto lowers quality if frames run slow</small></span><select data-set="quality">${q}</select></label>
       ${SONGS.some((x) => x.recorded) ? `<p class="credit">AI-generated with Google Flow Music: ${SONGS.filter((x) => x.recorded).map((x) => x.title).join(', ')}</p>` : ''}
     </div>
