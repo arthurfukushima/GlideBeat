@@ -192,7 +192,9 @@ Add the piece's name to `CLOTHES`, then `mark(piece, 'lines', view, points, widt
 
 ### 5. What it hides
 
-Skin under clothes is a mesh of its own (`skin_top`, `skin_bottom`, `skin_shoes`, `skin_hands`) that is switched off with the piece, so it can't poke through.
+Skin under clothes is a mesh of its own (`skin_arms`, `skin_bottom`, `skin_shoes`, `skin_hands`) that is switched off with the piece, so it can't poke through.
+
+Her shoulders and upper arms exist twice. `skin_bare` is for every top that shows her armpits: its weights change slowly along the skin (`webbed` in `rig.py`), so a raised arm stretches it evenly. The part of it under a sports top is `skin_bare_vest`. `skin_arms` is the end of her arm below a sleeve, with weights by position alone, like the sleeve: the other ones would pull it out of there.
 - These are cut to fit the first clothes: T-shirt, long pants, sneakers.
 - A piece that **covers at least as much** can use them as they are.
 - A piece that **shows more skin** (camisole, shorts, sandals) needs a further cut: split the mesh in `split(...)` and list the part that stays visible in the `meshes` of that piece and of `none`. In `split`, each triangle goes to the first part whose test it passes, so list the smaller part first. The new mesh also goes into `NAMES`, `BARE` and `MARKS` in `build.py`, and into `LOOKS` in `model.ts`.
@@ -255,8 +257,8 @@ They are data, not code. A piece says what it is (`is`), and every piece says wh
 - Around the hem and the waistband everything has the weights of her trunk, so nothing slides against anything else when she bends.
 - Cloth below a waistband that can be seen has to hold on to it (`rig.waisted`, `held` in `rig.shorts`): raised thighs pull it up in front, and in a squat it would climb over the band. So the pants have their upper part (`pants_top`, down to the crotch) twice: as it is under long tops, and held (`pants_waist`). The weights differ only above row 870 and the parts meet below row 871, so the seam can't open. Keep it that way. If the hold ends too high, the cloth climbs over the band again; if it ends too suddenly, long triangles at the groin turn over and show as dark spikes when she spreads her legs.
 - A second layer, such as the black one, is the same shape a little further in (`shift`) with wider cuts, and only exists where it can be seen (`rim`).
-- Behind the armpit her skin has a sharp divide between arm and chest, or a hole opens there. Cloth over it needs a softer one (`vest` in `build.py`), or the armhole gets corners when she lifts her arms.
-- Behind her arms, between rows 515 and 575, back and arm are joined by a web of skin that runs right through the place where the edge of an armhole lies. No weights keep it from cutting through that edge. So this skin is a mesh of its own (`skin_fold`), and a top with its edge there leaves it out and brings another (`behind` in `sports.py`): from under its edge, moving with the cloth, straight to the back of the arm, moving with the arm. Keep it straight. Points in between that move half with each hang down from a raised arm and can be seen from the front.
+- Cloth over the armpit needs soft weights (`vest` in `build.py`), or the armhole gets corners when she lifts her arms.
+- Behind her arms, between rows 515 and 575, back and arm are joined by a web of skin that runs right through the place where the edge of an armhole lies. When she lifts an arm it folds over that edge by a few millimetres, which looks right. In front it must not: `webbed` holds the skin under the camisole to the cloth, and well past its edge.
 
 ### 3. Things that lie on clothes (`shorts.py`)
 
@@ -575,6 +577,8 @@ Test pages, with the dev server running, all under `/dev-poses.html`:
 | `?dance` | All hairstyles dancing. `?dance=spinR,kickL` shows moves as rows of pictures |
 | `?colours` | All colours. `?colours=tee` for one piece |
 
+`/dev-moves.html` (`npm run moves`) plays every animation, from any angle and frame by frame, in any clothes.
+
 On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she wears. With a dress it is `&wear=sundress:sky,none,sandals`; the second is what she has under it. Gloves are a fourth value that can be left out: `&wear=sports,shorts,boots,gloves:sky`.
 
 ### Before calling a piece or hairstyle done
@@ -642,15 +646,18 @@ On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she
 | A boot comes through the hem of long pants | Its shaft is as wide as on bare legs | A slimmer one with the trait `long` |
 | Hem lifts with raised arms | Cloth follows the arm too far down | Limit it by row, as `upper` does for cloth at 540–590 |
 | One layer is pulled out from under another | Different weights in a deep bend | `like`, or let it follow later, as the seat does |
-| Hole at the armpit | Arm and chest weights blend too widely | A sharper divide there, never a softer one |
+| Skin of the armpit is pulled into strips, or folds inside out | Arm and chest weights change within one triangle | `skin_bare` for that top. Smooth along the surface, only on the side of the arm that faces her body, and never by position |
 | Lower piece comes through the upper | Points sit too close | Same weights where they overlap, or hide the lower one |
 | Hair trembles | Something adds speed | A limit that moves a point must also move its previous position (`old`) |
 | Hair crumples after a big move | Neighbouring chains fly apart | `linked` |
 | Back shows through hair when she bends | The shortest way out of a ball was through her chest | Balls push backwards then, and `lies` |
 | Shirt pokes through the back hair | Balls fit bare skin | `thick` of the piece |
 | A buckle or clip sinks into cloth | It moves like a place that the cloth beside it doesn't follow | Another place for `stiff`, or another height. See [Things that lie on clothes](#3-things-that-lie-on-clothes-shortspy) |
-| Skin cuts through the edge of an armhole from behind | The web of skin between back and arm | Leave `skin_fold` out and make another, see "A short top" |
-| An armhole gets corners when an arm is raised | Cloth copies the sharp divide of her skin behind the armpit | `vest` in `build.py` |
+| An armhole gets corners when an arm is raised | Cloth copies the sharp divide between arm and chest of `rig.upper` | `vest` in `build.py` |
+| A knee or thigh is wrung out, or flips over in one frame | Its roll came from a direction that the bone can point in itself | Both leg bones turn around one `hinge` (`dancer.ts`), and `kneeOf` in `joints.ts` turns the way a knee points along with the leg |
+| A foot in the air is twisted against the leg | Yaw and toe of a pose are meant for the floor | `hangFoot` keeps it within what an ankle can do (`ANKLE`). For a flexed or pointed foot change `toe` in the pose |
+| An elbow snaps through to the other side | Two poses in a row point it opposite ways | `turnElbow` takes it round behind the arm. Poses that follow each other look best less than 120° apart |
+| Knees go into her chest when she lands | Her hips drop before her feet do | Feet lead in a `land` pose |
 | Cloth climbs over the belt in a squat | It follows the thighs right from the belt on | `belted` and `held` in `rig.py` |
 | Dark dashes on a skirt | A drawn line under it, which lies in front of its surface | Leave it out under a skirt, see `COVERED` in `materials.ts` |
 | Knees or shorts come out of a skirt in one pose | Her knees are as high as her hips, or she gets there too fast | Another pose, see [Poses in a skirt](#poses-in-a-skirt). Tricks in the cloth and the shaders were tried and taken out again |
@@ -691,10 +698,10 @@ Two more traps in measuring: colours can't tell hair from skin on the sheets, si
 
 - Right after a floor slap, long hair folds over itself for a moment. Only visible from behind.
 - In the deepest crouches the shirt's hem cuts slightly into the pants, and there is a faint glow at the hips.
-- At 6× zoom there are tiny dark specks at the heels and rough skin at the armpits.
+- At 6× zoom there are tiny dark specks at the heels.
 - In the fastest swings, tiny brown flecks appear in the hair.
 - Sundress: in a floor slap, up to 4 mm of her thighs, shorts or pants lie in the cloth of her lap, in the fold between belly and thigh where nobody sees them. Over pants it is up to 7 mm for 0.15 s in two places in all the songs. In quick moves a hand can touch the cloth by 2–5 mm for a moment, and at 20 pictures per second a hand in a glove by 8 mm for 0.15 s in one place in all the songs.
-- Sports top: seen from behind, skin of a raised arm lies up to 5 mm over the black band in `vogueA`, and 2 mm in `victory`. With an arm straight up (`reach`, `clapUp`) there are thin brown streaks in the armpit. The rough skin at the armpits shows in front as it does next to the camisole.
+- With an arm raised, skin behind the armpit lies up to 9 mm over the edge of the camisole (`clapUp`, `hammerUp`) and 6 mm over that of the sports top (`uppercut`).
 - Shorts: a thigh that is raised beside a pouch goes into it by up to 37 mm (`kick`, `dropLow`, `floorSlap`, `runningMan`). It looks like a pouch behind her leg. In `pointR` a hand touches one by 10 mm for 0.05 s, in gloves by 13 mm, and in `pointL` by 5 mm.
 - Boots under long pants: in `kick` the heel goes through the back of the hem by up to 24 mm, on the side of the cloth nobody sees. Sneakers do the same.
 - Gloves: at 15× zoom there is a small jagged crease at the base of the thumb.
