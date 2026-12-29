@@ -9,7 +9,7 @@ import { J } from '../dancer/joints.ts';
 import { look } from '../dancer/materials.ts';
 import type { Clothes, DancerFile } from '../dancer/model.ts';
 import { hairOf, type Outfit } from '../dancer/wardrobe.ts';
-import type { Effects, Foe, Spot } from '../fight/brawl.ts';
+import type { Blow, Effects, Foe, Happening, Spot } from '../fight/brawl.ts';
 import { Director, LOW } from '../fight/director.ts';
 import type { Actor, Duel, Hit } from '../fight/duel.ts';
 import type { Road } from '../fight/road.ts';
@@ -17,6 +17,7 @@ import { Shadows } from '../fight/shadows.ts';
 import { BACK, FOV, HIGH, PITCH } from '../fight/shoulder.ts';
 import type { SectionKind } from '../music/score.ts';
 import type { Palette } from '../songs/types.ts';
+import { Flair } from './flair.ts';
 import { Fx } from './fx.ts';
 import { Heavens } from './heavens.ts';
 import { Lens } from './lens.ts';
@@ -61,7 +62,8 @@ export class Stage implements Effects {
   readonly dancer: Dancer;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(LENS, 1, 0.1, 130);
+  /** Sees as far as the sky at the end of the street. */
+  private readonly camera = new THREE.PerspectiveCamera(LENS, 1, 0.1, 160);
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
   private readonly beams: Beam[] = [];
@@ -93,6 +95,10 @@ export class Stage implements Effects {
   private readonly lens = new Lens();
   private readonly heavens: Heavens;
   private readonly spectacle: Spectacle;
+  /** The same for the street fight. */
+  private readonly flair: Flair;
+  /** Frames left of drawing the pictures of a street fight behind the loading screen. */
+  private warming = 0;
   private readonly wake = new Trails();
   private readonly wakeOf: THREE.Vector3[];
   private duel: Duel | null = null;
@@ -146,6 +152,7 @@ export class Stage implements Effects {
     this.fx = new Fx(noise);
     this.heavens = new Heavens(noise);
     this.spectacle = new Spectacle(this.fx, this.lens, this.spar, this.director, this.impacts);
+    this.flair = new Flair(this.fx, this.dancer);
     this.wakeOf = [J.waist, J.wrist, J.wrist + 1, J.ankle, J.ankle + 1].map((i) => this.spar.giant.joints[i]);
     const { scene, hall } = this;
     scene.add(hall, this.spar.giant.group, this.street.group, this.heavens.group, this.fx.mesh, this.wake.mesh);
@@ -246,7 +253,9 @@ export class Stage implements Effects {
     this.bloom?.dispose();
     this.composer = null;
     this.bloom = null;
-    this.fx.plain = this.level === 'low';
+    // Only a boss battle has the lens that tames the light.
+    this.fx.plain = this.level === 'low' || !this.duel;
+    this.flair.soft = this.level === 'low' ? 0.3 : 1;
     if (this.level === 'low') return;
     const rt = new THREE.WebGLRenderTarget(this.width * dpr, this.height * dpr, { type: THREE.HalfFloatType, samples: this.level === 'high' ? 4 : 0 });
     this.composer = new EffectComposer(this.renderer, rt);
@@ -304,12 +313,18 @@ export class Stage implements Effects {
   }
 
   /** A blow lands on an enemy. */
-  impact(x: number, y: number, z: number, power: number, tint: 0 | 1 | 2) {
+  impact(x: number, y: number, z: number, power: number, tint: 0 | 1 | 2, blow: Blow) {
+    this.flair.tier = this.tier;
+    this.flair.blow(x, y, z, power, tint, blow);
     // A blow close to the camera flashes smaller, or it would light up half the screen.
     const p = this.camera.position;
     this.impacts.burst(x, y, z, power, HIT[tint], this.calm, Math.min(1, Math.hypot(x - p.x, y - p.y, z - p.z) / 5.5));
     // Fever: more scraps, in the next colour of the rainbow. No second flash, which would drown the targets.
     if (this.fever) this.impacts.burst(x, y, z, Math.min(1.7, power * 1.4), cF.setHSL((lights.uTime.value * 0.6) % 1, 1, 0.6), this.calm, 0);
+  }
+
+  tell(what: Happening) {
+    this.flair.tell(what);
   }
 
   /** An enemy's blow lands on the hero. */
@@ -381,6 +396,10 @@ export class Stage implements Effects {
     this.shift = 0;
     this.pace = 0;
     this.lastT = Infinity;
+    this.flair.calm = this.fx.calm = this.calm;
+    this.flair.start();
+    this.dancer.tracked = !!road;
+    this.fx.mesh.visible = false;
   }
 
   /** The last note is over, or she is down: the camera steps back. */
@@ -424,6 +443,7 @@ export class Stage implements Effects {
       this.sparks.fire(fight ? 0.6 : 1.8);
       this.confetti(80);
       this.flash = this.calm ? 0.1 : fight ? 0.3 : 0.55;
+      if (this.road) this.flair.fever();
     }
   }
 
@@ -437,6 +457,8 @@ export class Stage implements Effects {
   private warmFight() {
     this.impacts.burst(0, 1, 0, 1, HIT[0]);
     this.trails.warm();
+    this.flair.warm();
+    this.warming = 6;
     this.foes = Shadows.sample();
     const { giant } = this.spar;
     giant.group.visible = true;
@@ -530,7 +552,7 @@ export class Stage implements Effects {
     moved.x = moved.y = 0;
     const duel = play ? this.duel : null;
     moved.z = play && !duel ? this.advance(t, dt) : 0;
-    this.dancer.walking = play && this.road ? Math.max(0, this.pace - (this.chase?.falling ?? 0)) : 0;
+    this.dancer.walking = play && this.road ? this.pace - (this.chase?.falling ?? 0) : 0;
     look.uShaded.value += ((play && !this.over ? this.chase?.shaded ?? 0 : 0) - look.uShaded.value) * (1 - Math.exp(-dt * 14));
     if (duel) this.battle(duel, beat, dt, energy);
     else this.dancer.update(t, beat, dt, energy);
@@ -538,6 +560,7 @@ export class Stage implements Effects {
     else this.trails.mesh.visible = false;
     this.shadows.draw(this.foes, dt);
     if (!duel) this.impacts.update(dt, moved);
+    if (!duel && (this.road || this.warming-- > 0)) this.brawl(beat, dt);
     this.confettiFx.update(dt, moved);
     this.sparks.color.value.copy(cL).lerp(cB, 0.3);
     this.sparks.update(dt, lights.uTime.value, moved);
@@ -548,6 +571,17 @@ export class Stage implements Effects {
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
     this.watch(dt);
+  }
+
+  /** What a street fight leaves in the air and on the ground, once everybody is in place. */
+  private brawl(beat: number, dt: number) {
+    const { fx, flair, moved } = this;
+    flair.tier = this.road ? this.tier : 0;
+    fx.move(moved);
+    flair.move(moved);
+    fx.begin(dt, lights.uTime.value, beat);
+    if (this.road) flair.draw(dt, this.foes, this.over ? 0 : this.chase?.shaded ?? 0);
+    fx.end();
   }
 
   /** One frame of a boss battle. The fight stays in the middle of the scene, so everything else moves the other way. */

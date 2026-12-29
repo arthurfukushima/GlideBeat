@@ -45,9 +45,9 @@ const sandal = (...c: Parameters<typeof colour>): Colour => ({ ...colour(...c), 
 
 export const WARDROBE = {
   top: [
-    { id: 'none', name: 'None', meshes: ['skin_top', 'skin_fold', 'skin_vest', 'cami', 'cami_hem', 'lines_top', 'lines_hem', 'lines_shoulders'], next: { tucks: { hide: ['cami_hem', 'lines_hem'] } }, colours: [] },
+    { id: 'none', name: 'None', meshes: ['skin_bare', 'skin_bare_vest', 'cami', 'cami_hem', 'lines_top', 'lines_hem', 'lines_shoulders'], next: { tucks: { hide: ['cami_hem', 'lines_hem'] } }, colours: [] },
     {
-      id: 'tee', name: 'T-shirt', meshes: ['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines'], thick: 0.007,
+      id: 'tee', name: 'T-shirt', meshes: ['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines', 'skin_arms'], thick: 0.007,
       is: ['loose'], next: { tucks: { hide: ['tee_hem', 'tee_hem_lines'], show: ['tee_tucked', 'tee_tucked_lines'] } },
       colours: [
         colour('light-grey', 'Light grey', '#dcdcd8', '#bebbb9', '#8e8f89'),
@@ -63,7 +63,7 @@ export const WARDROBE = {
       ],
     },
     {
-      id: 'sports', name: 'Sports top', meshes: ['sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_top', 'skin_sports', 'lines_shoulders'], file: true, is: ['short'], thick: 0.005, front: 0.008,
+      id: 'sports', name: 'Sports top', meshes: ['sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_bare', 'lines_shoulders'], file: true, is: ['short'], thick: 0.005, front: 0.008,
       colours: [
         gear('#474643', 'white', 'White', '#f2f0ec', '#cfc3bd', '#8d837d'),
         gear('#f0ede6', 'black', 'Black', '#45444a', '#302e35', '#1d1b20'),
@@ -82,7 +82,7 @@ export const WARDROBE = {
   dress: [
     { id: 'none', name: 'None', meshes: [], colours: [] },
     {
-      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_top', 'skin_fold', 'skin_vest', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
+      id: 'sundress', name: 'Sundress', meshes: ['sundress', 'skin_bare', 'skin_bare_vest', 'lines_shoulders'], file: true, skirt: true, thick: 0.007, front: 0.012,
       colours: [
         flowers('#f3cd85', colour('butter', 'Butter', '#faecc8', '#e0c298', '#8f6c49')),
         flowers('#b7cbe4', colour('white', 'White', '#fbf8f0')),
@@ -248,8 +248,14 @@ export const pieces = (slot: Slot): Piece[] => WARDROBE[slot];
  *  the one she wears without, and so is the top, so all of that is back when the dress comes off. */
 export interface Outfit { hair: string; hairColour: string; worn: Record<Slot, string>; under: string; colours: Record<string, string> }
 
-/** T-shirt, pants and sneakers in the sheet's colours. */
+/** The model sheet's look: T-shirt, pants and sneakers in its colours. Broken data falls back to it. New players start in another one, see below. */
 export const defaultOutfit = (): Outfit => ({ hair: 'long', hairColour: 'blonde', worn: { top: 'tee', dress: 'none', bottom: 'pants', shoes: 'sneakers', gloves: 'none' }, under: 'none', colours: {} });
+
+/** What she wears the first time somebody plays. */
+export const starterOutfit = (): Outfit => ({
+  hair: 'bob', hairColour: 'black', worn: { top: 'tee', dress: 'none', bottom: 'shorts', shoes: 'sneakers', gloves: 'gloves' }, under: 'none',
+  colours: { tee: 'lemon', shorts: 'denim', gloves: 'black' },
+});
 
 /** Whether two pieces can be worn together. */
 export const goWith = (a: Piece, b: Piece) => ![[a, b], [b, a]].some(([x, y]) => x.skirt && (y.skirt || y.pouches));

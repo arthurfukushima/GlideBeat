@@ -128,7 +128,8 @@ const FRAG = /* glsl */ `
       white = light * 0.7;
     } else if (kind == ${ID.ring}) {
       float w = 0.05 + 0.2 * fade * fade;
-      float rag = 0.9 - 0.14 * noise(vec2(a * 5.0 + seed * 9.0, age * 3.0 + seed)) * (0.4 + age);
+      // Taken from a circle, so that it closes without a seam.
+      float rag = 0.9 - 0.14 * noise(vec2(cos(a), sin(a)) * 5.0 + vec2(seed * 9.0, age * 3.0 + seed)) * (0.4 + age);
       light = smoothstep(w, 0.0, rag - d) * step(d, rag) * fade * 1.5 + smoothstep(0.03, 0.0, abs(d - rag)) * fade;
       white = smoothstep(w * 0.25, 0.0, rag - d) * 0.8;
     } else if (kind == ${ID.rune}) {

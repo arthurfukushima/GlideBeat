@@ -8,6 +8,7 @@ import { HER, HIM } from '../fight/contact.ts';
 import type { Director } from '../fight/director.ts';
 import type { Duel, Hit, Missile, News, Place } from '../fight/duel.ts';
 import type { Arena } from '../fight/saga.ts';
+import { BONES, flames, Ghosts } from './body.ts';
 import type { Fx } from './fx.ts';
 import type { Lens } from './lens.ts';
 import type { Impacts, Moved } from './particles.ts';
@@ -23,19 +24,6 @@ const c = (s: string) => new THREE.Color(s);
 const LIGHT = c('#53dcff'), PALE = c('#c9f6ff'), GOLD = c('#ffc65a');
 const DUSK = c('#9a4dff'), EMBER = c('#ff2f6a'), BLOOD = c('#ff2b4e'), ASH = c('#3a3160');
 const DUST = c('#4b4a78'), CLOUD = c('#8f9bd6'), WHITE = c('#ffffff'), BLUSH = c('#ffc2cf');
-
-/** Bones that leave an afterimage: from, to, width. */
-const BONES: [number, number, number][] = [
-  [J.hip, J.neck, 0.34], [J.shoulder, J.elbow, 0.12], [J.shoulder + 1, J.elbow + 1, 0.12], [J.elbow, J.wrist, 0.1], [J.elbow + 1, J.wrist + 1, 0.1],
-  [J.leg, J.knee, 0.18], [J.leg + 1, J.knee + 1, 0.18], [J.knee, J.ankle, 0.13], [J.knee + 1, J.ankle + 1, 0.13],
-];
-/** Where flames rise from a body: joint, width, height. */
-const FLAMES: [number, number, number][] = [
-  [J.ankle, 0.42, 0.7], [J.ankle + 1, 0.42, 0.7], [J.knee, 0.42, 0.75], [J.knee + 1, 0.42, 0.75], [J.hip, 0.7, 0.95], [J.waist, 0.72, 1.0],
-  [J.elbow, 0.36, 0.7], [J.elbow + 1, 0.36, 0.7], [J.wrist, 0.32, 0.6], [J.wrist + 1, 0.32, 0.6], [J.neck, 0.8, 1.05], [J.head, 0.62, 0.95],
-];
-const GHOSTS = 6;
-interface Ghost { j: V[]; age: number; life: number; hers: boolean; on: boolean }
 
 const a = v(), b = v(), d = v(), e = v(), side = v(), back = v(), rise = v(), q = v();
 const tint = new THREE.Color();
@@ -54,8 +42,7 @@ export class Spectacle {
   private readonly glow = { hers: 0.3, his: 0.3 };
   /** How far the wings have opened. */
   private readonly wings = { hers: 0, his: 0 };
-  private readonly ghosts: Ghost[] = Array.from({ length: GHOSTS }, () => ({ j: Array.from({ length: JOINTS }, v), age: 1, life: 0.3, hers: true, on: false }));
-  private ghost = 0;
+  private readonly ghosts = new Ghosts();
   /** Afterimages still to be taken, and how long until the next. */
   private readonly echo = { hers: 0, his: 0, wait: 0 };
   private readonly was = { hers: v(), his: v(), fresh: true };
@@ -84,7 +71,7 @@ export class Spectacle {
     this.wings.hers = this.wings.his = 0;
     this.echo.hers = this.echo.his = 0;
     this.was.fresh = true;
-    for (const g of this.ghosts) g.on = false;
+    this.ghosts.clear();
   }
 
   private at(p: Place, out: V, up = 0) {
@@ -348,7 +335,7 @@ export class Spectacle {
       o.from.add(e);
       o.to.add(e);
     }
-    for (const g of this.ghosts) if (g.on) for (const p of g.j) p.add(e);
+    this.ghosts.move(e);
   }
 
   /** After both of them have been drawn. */
@@ -394,11 +381,7 @@ export class Spectacle {
     rise.copy(UP).multiplyScalar(size * (0.55 + 0.75 * p)).addScaledVector(this.speed[k], -0.055);
     this.chest(hers, a);
     fx.spot('flare', a, size * (2.1 + 0.8 * p), { color, power: 0.13 + 0.16 * p, front: -0.5 });
-    FLAMES.forEach(([at, wide, high], i) => {
-      a.copy(j[at]).addScaledVector(UP, -0.14 * size);
-      b.copy(a).addScaledVector(rise, high * (0.85 + 0.25 * Math.sin(time * 9 + i * 1.7)));
-      fx.strip('flame', a, b, wide * size, { color, power: 0.2 + 0.36 * p, seed: i * 0.13 + (hers ? 0 : 0.5), front: -0.24 });
-    });
+    flames(fx, j, rise, { color, power: 0.2 + 0.36 * p, size, time, seed: hers ? 0 : 0.5 });
     // Sparks of it jump over at times.
     if (p > 0.55 && Math.random() < dt * (hers ? 5 : 7) * p) {
       const at = j[Math.floor(rand(0, JOINTS))];
@@ -468,28 +451,10 @@ export class Spectacle {
         const k = hers ? 'hers' : 'his';
         if (echo[k] <= 0) continue;
         echo[k]--;
-        const g = ghosts[this.ghost++ % GHOSTS];
-        this.joints(hers).forEach((p, i) => g.j[i].copy(p));
-        Object.assign(g, { on: true, age: 0, life: 0.3, hers });
+        ghosts.take(this.joints(hers), hers, 0.3);
       }
     }
-    for (const g of ghosts) {
-      if (!g.on) continue;
-      g.age += dt / g.life;
-      if (g.age >= 1) {
-        g.on = false;
-        continue;
-      }
-      const size = g.hers ? 1 : 1.3;
-      const color = g.hers ? this.hers() : DUSK;
-      for (const [from, to, wide] of BONES) {
-        const w = wide * size;
-        // The bone plus its round ends.
-        d.subVectors(g.j[to], g.j[from]).normalize().multiplyScalar(w * 0.4);
-        fx.strip('ghost', a.copy(g.j[from]).sub(d), b.copy(g.j[to]).add(d), w, { color, power: 0.5, age: g.age, front: -0.1 });
-      }
-      fx.spot('ghost', g.j[J.head], 0.27 * size, { color, power: 0.5, age: g.age, front: -0.1 });
-    }
+    ghosts.draw(fx, dt, (hers) => (hers ? this.hers() : DUSK));
   }
 
   /** Spells in somebody's hands, and on their way. */
@@ -642,10 +607,7 @@ export class Spectacle {
     const [from, to] = [b.clone().sub(d), b.clone().add(d)];
     this.jabs.push({ from, to, age: 0, color: color.clone(), wide: 0.3, seconds: 0.17 });
     fx.add('ring', b, { color, seconds: 0.22, from: 0.3, to: 1.3, across: d.clone(), power: 0.7 });
-    const g = this.ghosts[this.ghost++ % GHOSTS];
-    e.subVectors(to, a);
-    j.forEach((p, i) => g.j[i].copy(p).add(e));
-    Object.assign(g, { on: true, age: 0, life: 0.2, hers: f.hers });
+    this.ghosts.take(j, f.hers, 0.2, e.subVectors(to, a));
   }
   private slash = 0;
   private flip = false;

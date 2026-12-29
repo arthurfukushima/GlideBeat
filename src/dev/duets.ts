@@ -4,15 +4,12 @@
 //   ?cam=screen|side|top|front    ?early=0.1  tap this much before the beat (or after, if negative)
 //   ?wear=tee:navy,pants,none     other clothes (wear.ts)
 import * as THREE from 'three';
-import type { Chart, ChartNote } from '../charts/types.ts';
 import { Dancer } from '../dancer/dancer.ts';
 import { loadClothes, loadDancer, loadHair } from '../dancer/model.ts';
 import { hairOf } from '../dancer/wardrobe.ts';
-import { Duel } from '../fight/duel.ts';
-import { DODGES, HERS, HIS } from '../fight/exchanges.ts';
-import { toPx, makeLayout } from '../game/layout.ts';
-import { GameLogic } from '../game/logic.ts';
+import { HERS, HIS } from '../fight/exchanges.ts';
 import { Spar } from '../stage/spar.ts';
+import { Pair, PAIRS } from './pair.ts';
 import { wearFrom } from './wear.ts';
 
 const q = new URLSearchParams(location.search);
@@ -20,10 +17,8 @@ const judge = q.get('judge') ?? 'perfect';
 const early = Number(q.get('early') ?? (judge === 'good' ? 0.12 : 0));
 const moments = (q.get('at') ?? '-0.25,-0.05,0,0.05,0.14,0.3').split(',').map(Number);
 const view = q.get('cam') ?? 'screen';
-const ways = Object.entries(DODGES).flatMap(([k, d]) => d.against.map((b) => `dodge.${k}.${b}`));
-const all = [...Object.keys(HERS).map((k) => `her.${k}`), ...Object.keys(HIS).map((k) => `his.${k}`), ...ways];
 const only = q.get('only')?.split(',');
-const pairs = only ? all.filter((k) => only.some((o) => k === o || k.startsWith(`${o}.`))) : all;
+const pairs = only ? PAIRS.filter((k) => only.some((o) => k === o || k.startsWith(`${o}.`))) : PAIRS;
 
 const W = innerWidth;
 const cw = W / moments.length;
@@ -44,41 +39,17 @@ floor.position.y = -0.002;
 scene.add(dancer.group, dancer.reflection, ...dancer.shadowMeshes, spar.giant.group, floor);
 const cam = new THREE.PerspectiveCamera(46, cw / ch, 0.1, 60);
 
-const layout = makeLayout(390, 844, false, 0, 1, 'boss');
 const rows: string[] = [];
 pairs.forEach((key, row) => {
-  const [who, name, against] = key.split('.');
-  const note = { type: who === 'dodge' ? 'flick' : 'tap', t: 1, end: 1, x: 0.5, y: 0.5, dir: 0, num: 1, color: 0, move: '' } as ChartNote;
-  const rest = { ...note, type: 'tap', t: 4, end: 4 } as ChartNote;
-  let duel: Duel;
-  const logic = new GameLogic({ song: '', difficulty: 'normal', bpm: 120, approach: 1, notes: [note, rest] } as Chart, layout, (e) => duel.on(e, { t: logic.time, spb: 0.5, tier: 1 }));
-  duel = new Duel(logic, 120);
-  Object.assign(duel.beats[0], { hers: who === 'her', blow: against ?? name, dodge: who === 'dodge' ? name : null, counter: null, before: 1, after: 0.9, push: who === 'her' ? HERS[name].lands.push : HIS[against ?? name].blocked.push });
-  spar.start();
-  dancer.relax(-1);
-  let contact = Infinity;
+  const [who, name] = key.split('.');
+  const pair = new Pair(spar, key, { early, miss: judge === 'miss', spb: 0.5, tier: 1 }), { duel } = pair;
   let gap = 0;
   let next = 0;
-  // Once to find out when it lands, then again to draw it.
-  let t = -0.5;
   const dt = 1 / 120;
-  const [nx, ny] = toPx(layout, 0.5, 0.5);
-  let pressed = false;
   const guess = 1 - early + (judge === 'miss' ? 0.2 : who === 'her' ? HERS[name].time : who === 'dodge' ? 0.09 : HIS[name].time) + (judge === 'miss' && who === 'her' ? 0.05 : 0) + (judge === 'miss' ? early : 0);
-  while (next < moments.length && t < 4) {
-    t += dt;
-    if (!pressed && judge !== 'miss' && t >= 1 - early) {
-      pressed = true;
-      logic.down(1, t, nx, ny);
-      if (who === 'dodge') logic.move(1, t, nx + 60, ny);
-      logic.up(1, t);
-    }
-    logic.update(t);
-    duel.update(t, dt);
-    spar.draw(duel, { x: 0, y: 0, z: 0 }, t * 2, dt, 0.3, (hit) => {
-      contact = hit.t;
-    });
-    if (t < guess + moments[next]) continue;
+  while (next < moments.length && pair.t < 4) {
+    pair.step(dt);
+    if (pair.t < guess + moments[next]) continue;
     gap = spar.touches[0]?.gap ?? NaN;
     const s = { x: (duel.her.x + duel.him.x) / 2, z: (duel.her.z + duel.him.z) / 2 };
     if (view === 'screen') {
@@ -103,14 +74,9 @@ pairs.forEach((key, row) => {
     document.querySelector('#labels')!.append(label);
     next++;
   }
-  while (t < 1.6) {
-    t += dt;
-    logic.update(t);
-    duel.update(t, dt);
-    spar.draw(duel, { x: 0, y: 0, z: 0 }, t * 2, dt, 0.3, () => {});
-  }
+  while (pair.t < 1.6) pair.step(dt);
   gap = spar.touches[0]?.gap ?? NaN;
-  rows.push(`${key.padEnd(26)} ${judge} contact ${contact.toFixed(3)} (guess ${guess.toFixed(3)}) gap ${(gap * 100).toFixed(1)} cm, then ${Math.hypot(duel.him.x - duel.her.x, duel.him.z - duel.her.z).toFixed(2)} m apart`);
+  rows.push(`${key.padEnd(26)} ${judge} contact ${pair.contact.toFixed(3)} (guess ${guess.toFixed(3)}) gap ${(gap * 100).toFixed(1)} cm, then ${Math.hypot(duel.him.x - duel.her.x, duel.him.z - duel.her.z).toFixed(2)} m apart`);
 });
 Object.assign(window, { rows });
 document.title = 'ready';

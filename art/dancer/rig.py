@@ -91,6 +91,22 @@ def soften(w, F, share, rounds):
     return out
 
 
+def armpit(P):
+    """1 where skin goes from her chest to the inside of her arm, 0 away from there and on the outside of the arm."""
+    q = np.c_[-np.abs(P[:, 0]), P[:, 1:]]
+    middle = np.interp(-P[:, 1], [-B.SHOULDER[1], -B.ELBOW[1]], [B.SHOULDER[0], B.ELBOW[0]])
+    return smooth(-6, 10, q[:, 0] - middle) * (1 - smooth(60, 100, np.linalg.norm((q - pt(278, 530, 1312)) * [1, .8, 1], axis=1))) * smooth(464, 486, FLOOR - P[:, 1])
+
+
+def webbed(P, F, kept):
+    """Skin that stretches evenly in the armpits. Arm and chest meet in a fold there, so by position alone the weights change within one triangle, and a raised
+    arm pulls that into a strip. Along the surface they change slowly. What lies under the camisole moves with it, or it would come over the edge. `kept`:
+    points that stay as they are, because the skin beside them does."""
+    share = armpit(P) * ~kept
+    under = share * smooth(-24, -10, FLOOR - P[:, 1] - B.cami_top(B.cami_angle(P))) * (1 - smooth(3, 8, B.fabric(P)))
+    return soften(upper(P) * (1 - under)[:, None] + upper(P, .8) * under[:, None], F, share * (1 - under), 250)
+
+
 def around_seat(P):
     """Ends above the hem, which has to move exactly like the leg in it."""
     r = FLOOR - P[:, 1]

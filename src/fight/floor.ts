@@ -5,15 +5,18 @@ import { toPx } from '../game/layout.ts';
 import type { GameLogic, LiveNote } from '../game/logic.ts';
 import type { Ground, Spot } from './brawl.ts';
 import type { Road } from './road.ts';
-import { BACK, shoulder, type View } from './shoulder.ts';
+import { BACK, ROOMY, shoulder, type View } from './shoulder.ts';
 import { chance } from './strikes.ts';
 
 /** Metres from the middle of the street to where the shops leave no more room. */
-const WALL = 1.85;
+export const WALL = 1.85 * ROOMY;
 /** Places where she can wait, in halves of the screen from its middle, and what each one costs. */
 const PLACES = [[-0.5, 0], [0.5, 0], [-0.62, 0.08], [0.62, 0.08], [0, 0.12]] as const;
 /** Half her width while she waits, in metres. */
 const BODY = 0.25;
+/** Seconds before its beat that a target shows, and what is left of an effect right next to one. */
+const SEEN = 1;
+const TIGHT = 0.35;
 
 export class Floor implements Ground {
 
@@ -145,6 +148,25 @@ export class Floor implements Ground {
       most = Math.max(most, Math.min(1, over / layout.noteR) * seen);
     }
     return most;
+  }
+
+  room(x: number, y: number, z: number, t: number) {
+    const { camera, logic: { layout, notes } } = this;
+    const [px, py] = camera.pixel(x, y, z);
+    let near = Infinity;
+    for (const l of notes) {
+      if (l.state === 'done') continue;
+      if (l.n.t - t > SEEN) break;
+      // All of a ribbon that is still to be followed.
+      const { t: from, end } = l.n;
+      for (let i = 0; i < (l.n.type === 'slider' ? 6 : 1); i++) {
+        const at = Math.max(from, t);
+        const [nx, ny] = this.at(l, at + (Math.max(0, end - at) * i) / 5);
+        near = Math.min(near, Math.hypot(nx - px, ny - py));
+      }
+    }
+    const u = Math.min(1, Math.max(0, (near / layout.noteR - 1.2) / 2.3));
+    return TIGHT + (1 - TIGHT) * u * u * (3 - 2 * u);
   }
 
   clear({ z }: Spot) {

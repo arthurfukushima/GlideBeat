@@ -3,11 +3,11 @@ import type { Judge } from '../game/scoring.ts';
 import { Cloth } from './cloth.ts';
 import type { Mood } from './face.ts';
 import { ALWAYS, type Chain, chainOf, HAIR_MOVES } from './hair.ts';
-import { J, JOINTS, type Lead, solve } from './joints.ts';
+import { J, JOINTS, kneeOf, type Lead, solve } from './joints.ts';
 import { look } from './materials.ts';
 import { type Clothes, type DancerFile, DancerModel } from './model.ts';
 import { type Hairstyle, type Outfit, shown } from './wardrobe.ts';
-import { MOVES, type Move } from './moves.ts';
+import { blowLasts, MOVES, type Move } from './moves.ts';
 import { type HandPose, type HandShape, type Pose, POSES, SKIRT_POSES, type V3 } from './poses.ts';
 import { Pouches } from './pouches.ts';
 import { SKIRTS } from './skirt.ts';
@@ -54,13 +54,15 @@ const quat = (v: THREE.Vector3, out: THREE.Quaternion) => out.setFromEuler(eul.s
 
 const axisX = vec(), axisY = vec(), axisZ = vec();
 const basis = new THREE.Matrix4();
-/** Orientation of a leg bone that points along `dir` with its front towards `front`. */
-function facing(dir: THREE.Vector3, front: THREE.Vector3, out: THREE.Quaternion) {
+/** Orientation of a leg bone that points along `dir` and bends around `hinge`, which is at a right angle to it and points to her left side at rest. */
+function hinged(dir: THREE.Vector3, hinge: THREE.Vector3, out: THREE.Quaternion) {
   axisY.copy(dir).normalize().negate();
-  axisZ.copy(front).addScaledVector(axisY, -front.dot(axisY)).normalize();
-  axisX.crossVectors(axisY, axisZ);
+  axisX.copy(hinge).addScaledVector(axisY, -hinge.dot(axisY)).normalize();
+  axisZ.crossVectors(axisX, axisY);
   return out.setFromRotationMatrix(basis.makeBasis(axisX, axisY, axisZ));
 }
+/** How far an ankle bends in the air, in degrees: toes up, toes down, and to either side. */
+const ANKLE = { up: 20, down: 55, aside: 14 };
 
 const FINGERS = ['thumb', 'index', 'middle', 'ring', 'little'] as const;
 /** The back as balls that hair rests on: x, y, z from the chest bone, and radius. */
@@ -84,6 +86,10 @@ interface Arm {
   foreDir: THREE.Vector3;
   palm: THREE.Vector3;
   shape: HandShape;
+  /** How far the hand is turned against the forearm, in radians. */
+  roll: number;
+  /** The way her elbow goes round the arm into the pose, in radians, once that is known. */
+  way: number | null;
 }
 interface Leg {
   thigh: THREE.Bone; shin: THREE.Bone; foot: THREE.Bone; toe: THREE.Bone;
@@ -121,8 +127,9 @@ export class Dancer {
   readonly heart = vec();
   /** The chest, hands and feet in the scene, for trails of light. */
   readonly body = [this.heart, vec(), vec(), vec(), vec()] as const;
-  /** Every joint in the scene. Only kept up to date while `rail` is set. */
+  /** Every joint in the scene. Only kept up to date while `rail` or `tracked` is set. */
   readonly joints = Array.from({ length: JOINTS }, () => vec());
+  tracked = false;
   /** In a boss battle the fight says exactly where she is: metres, and radians. */
   rail: { x: number; y: number; z: number; yaw: number; flip: number } | null = null;
   lead: Lead | null = null;
@@ -156,6 +163,8 @@ export class Dancer {
   private airY = 0;
   private airRest = 0;
   private landing: string | null = null;
+  /** When she last began to come down in one. */
+  private landed = -9;
   private flipT = -9;
   private flipDur = 0.4;
   private flipFrom = 0;
@@ -180,7 +189,7 @@ export class Dancer {
   holdPose: string | null = null;
   /** What she does between moves: dance on the spot, or keep her fists up. */
   stance: 'groove' | 'guard' = 'groove';
-  /** Metres per second at which the ground slides by: she keeps up with it between moves. */
+  /** Metres per second that she walks between moves. Backwards if it is negative. */
   walking = 0;
   /** Where she turns to, in radians: by hand on the style screen, towards enemies in a fight. */
   private turn = 0;
@@ -237,15 +246,15 @@ export class Dancer {
         arm: model.bone(`arm${s}`), fore: model.bone(`fore${s}`), twist: model.bone(`twist${s}`), hand: model.bone(`hand${s}`), fingers,
         shoulder: between('chest', `arm${s}`),
         toSide: new THREE.Quaternion().setFromUnitVectors(between(`arm${s}`, `fore${s}`).normalize(), vec([side, 0, 0])),
-        foreDir: between(`fore${s}`, `hand${s}`).normalize(), palm, shape: 'open',
+        foreDir: between(`fore${s}`, `hand${s}`).normalize(), palm, shape: 'open', roll: 0, way: null,
       };
     }) as [Arm, Arm];
-    const front = vec([0, 0, 1]);
+    const hinge = vec([1, 0, 0]);
     this.legs = ['L', 'R'].map((s): Leg => ({
       thigh: model.bone(`thigh${s}`), shin: model.bone(`shin${s}`), foot: model.bone(`foot${s}`), toe: model.bone(`toe${s}`),
       hip: between('hips', `thigh${s}`),
-      thighRest: facing(between(`thigh${s}`, `shin${s}`), front, new THREE.Quaternion()).invert(),
-      shinRest: facing(between(`shin${s}`, `foot${s}`), front, new THREE.Quaternion()).invert(),
+      thighRest: hinged(between(`thigh${s}`, `shin${s}`), hinge, new THREE.Quaternion()).invert(),
+      shinRest: hinged(between(`shin${s}`, `foot${s}`), hinge, new THREE.Quaternion()).invert(),
       ball: between(`foot${s}`, `toe${s}`), heel: vec([0, -at(`foot${s}`).y, -0.03]),
     })) as [Leg, Leg];
 
@@ -321,6 +330,7 @@ export class Dancer {
     this.pose = this.posed(name);
     this.poseName = name;
     copyBody(this.from, this.cur);
+    for (const arm of this.arms) arm.way = null;
     this.blendT = t;
     const { slow } = this.pose;
     this.blendDur = Math.max(dur, slow ?? 0);
@@ -344,7 +354,7 @@ export class Dancer {
     this.moveEnd = o.t + (move.loop ? Math.max(o.hold ?? 0, o.spb * 0.5) : (move.poses.length > 1 ? (move.poses.length - 1) * this.moveBeats + 0.9 : 1.6) * o.spb);
     if (move.blow) {
       // A blow has to land the moment the player taps.
-      if (!move.loop) this.moveEnd = o.t + Math.min(0.46, Math.max(0.3, o.spb * 0.85));
+      if (!move.loop) this.moveEnd = o.t + blowLasts(o.spb);
       this.setPose(move.poses[0], o.t, 0.075, 0.8);
     } else this.setPose(move.poses[0], o.t, perfect ? 0.13 : good ? 0.24 : 0.17, perfect ? 1.9 : good ? 0 : 0.9, good ? 0.8 : 1);
     const beats = (move.beats ?? 1) * o.spb;
@@ -483,13 +493,14 @@ export class Dancer {
       this.move = null;
       this.grooveBeat = -1;
     }
-    if (this.stance === 'guard' && this.walking > 0.3) {
-      // Steps on the beat, or twice per beat, whichever comes closest to half a metre.
-      const rate = Math.min(2, Math.max(1, Math.round((this.walking * this.spb) / 0.5)));
-      const step = Math.floor(beat * rate);
-      if (step === this.grooveBeat) return;
+    if (this.stance === 'guard' && Math.abs(this.walking) > 0.3) {
+      // Steps on the beat, or twice per beat, whichever comes closest to half a metre. On her way back they are quick and short.
+      const rate = Math.min(this.walking > 0 ? 2 : 4, Math.max(1, Math.round((Math.abs(this.walking) * this.spb) / 0.5)));
+      const step = Math.floor(beat * rate), since = t - this.blendT;
+      // When the rate changes, the next step waits until this one can be seen.
+      if (step === this.grooveBeat || (since >= 0 && since < 0.1)) return;
       this.grooveBeat = step;
-      const run = Math.cos(this.turn) < -0.6;
+      const run = this.walking > 0 && Math.cos(this.turn) < -0.6;
       this.setPose((run ? 'runA' : 'march') + (step % 2 ? 'R' : ''), t, Math.min(0.32, (this.spb / rate) * 0.95), 0.1);
       return;
     }
@@ -539,11 +550,12 @@ export class Dancer {
     // Root motion: jumps, spins, slides.
     const air = clamp01((t - this.airT) / this.airDur);
     const arc = air > 0 && air < 1 ? 4 * air * (1 - air) * this.airH : 0;
-    const { rail } = this;
+    const { rail } = this, tracked = !!rail || this.tracked;
     const airY = rail ? rail.y : Math.max(arc, this.airRest * (1 - clamp01((t - this.moveT) / 0.16)));
     this.airY = airY;
     if (this.landing && air >= 0.74) {
       this.setPose(this.landing, t, 0.13, 0.3);
+      this.landed = t;
       this.landing = null;
     }
     const spin = clamp01((t - this.spinT) / this.spinDur);
@@ -570,7 +582,7 @@ export class Dancer {
     const waist = this.model.rest.get('hips')!.y, back = Math.sin(flip) * waist, yaw = group.rotation.y;
     group.rotation.x = flip;
     group.position.set(this.rootX - back * Math.sin(yaw), airY + (1 - Math.cos(flip)) * waist, this.rootZ - back * Math.cos(yaw));
-    if (rail) {
+    if (tracked) {
       group.updateMatrix();
       fromScene.copy(group.matrix).invert();
     }
@@ -582,7 +594,8 @@ export class Dancer {
     const sway = Math.sin(beat * Math.PI) * 0.012 * (0.5 + energy);
 
     // Feet.
-    const kf = pose.slow ? kc : smooth(clamp01(x * 1.15));
+    // Coming down from a jump they lead: hips that drop first would push her knees into her chest.
+    const kf = this.landed === this.blendT ? Math.max(kc, smooth(clamp01(x * 1.6))) : pose.slow ? kc : smooth(clamp01(x * 1.15));
     for (const i of [0, 1] as const) {
       const a = from.foot[i];
       const b = i ? pose.fr : pose.fl;
@@ -631,30 +644,35 @@ export class Dancer {
     put('neck', neck, qNeck);
     put('head', skull, qHead);
 
-    // Legs: knees point the way the feet do.
+    // Legs: knees point the way the feet do. Thigh and shin turn around the same hinge, however far the knee is bent.
     for (const i of [0, 1] as const) {
       const L = legs[i];
       const j = P.leg.copy(L.hip).applyQuaternion(qh).add(hip);
       const yaw = cur.foot[i].yaw * DEG;
-      const front = P.front.set(Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw));
+      const front = kneeOf(tmpA.subVectors(ankles[i], j), yaw, P.front);
+      const hinge = P.hinge.crossVectors(front, tmpA);
       solve(j, tmpC.copy(ankles[i]), this.thigh, this.shin, front, P.knee, P.ankle);
-      if (rail) {
+      if (tracked) {
         this.locate(J.leg + i, j);
         this.locate(J.knee + i, P.knee);
         this.locate(J.ankle + i, P.ankle);
         if (this.lead?.limb(J.ankle + i, this.joints, ledTo)) {
-          solve(j, ledTo.applyMatrix4(fromScene), this.thigh, this.shin, front, P.knee, P.ankle);
+          ledTo.applyMatrix4(fromScene);
+          kneeOf(tmpA.subVectors(ledTo, j), yaw, front);
+          hinge.crossVectors(front, tmpA);
+          solve(j, ledTo, this.thigh, this.shin, front, P.knee, P.ankle);
           const off = tmpC.subVectors(P.ankle, ankles[i]);
           for (const o of [ankles[i], L.foot.position, L.toe.position]) o.add(off);
           this.locate(J.knee + i, P.knee);
           this.locate(J.ankle + i, P.ankle);
         }
-        this.locate(J.toe + i, tmpC.copy(L.ball).applyQuaternion(L.foot.quaternion).add(ankles[i]));
       }
       L.thigh.position.copy(j);
-      facing(tmpA.subVectors(P.knee, j), front, L.thigh.quaternion).multiply(L.thighRest);
+      hinged(tmpA.subVectors(P.knee, j), hinge, L.thigh.quaternion).multiply(L.thighRest);
       L.shin.position.copy(P.knee);
-      facing(tmpA.subVectors(P.ankle, P.knee), front, L.shin.quaternion).multiply(L.shinRest);
+      hinged(tmpA.subVectors(P.ankle, P.knee), hinge, L.shin.quaternion).multiply(L.shinRest);
+      this.hangFoot(i, ankles[i]);
+      if (tracked) this.locate(J.toe + i, tmpC.copy(L.ball).applyQuaternion(L.foot.quaternion).add(ankles[i]));
     }
     this.pouches?.update();
 
@@ -674,12 +692,12 @@ export class Dancer {
       // Swing around the front of the body rather than through it.
       out.z += Math.sin(Math.PI * x) * swing * 0.28;
       if (out.lengthSq() > 1e-5) out.setLength(len);
-      cur.elbow[i].lerpVectors(from.elbow[i], tmpC.set(...h.elbow), kc);
+      this.turnElbow(i, tmpA, h.elbow, kc);
       tmpC.addVectors(sh, out);
       solve(sh, tmpC, this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
       // A hand on her hip lies on the skirt or the pouch, not in it.
       if (this.cloth?.outside(tmpA.subVectors(P.wr[i], P.el[i]).setLength(FIST).add(P.wr[i]), hip, qh, tmpB) || this.pouches?.outside(P.el[i], P.wr[i], tmpB)) solve(sh, tmpC.add(tmpB), this.upper, this.fore, cur.elbow[i], P.el[i], P.wr[i]);
-      if (rail) {
+      if (tracked) {
         this.locate(J.shoulder + i, sh);
         this.locate(J.elbow + i, P.el[i]);
         this.locate(J.wrist + i, P.wr[i]);
@@ -690,7 +708,7 @@ export class Dancer {
       this.placeArm(i, dt);
     }
 
-    if (rail) {
+    if (tracked) {
       this.locate(J.hip, hip);
       this.locate(J.waist, pivot);
       this.locate(J.neck, neck);
@@ -752,6 +770,20 @@ export class Dancer {
     this.joints[joint].copy(at).applyMatrix4(this.group.matrix);
   }
 
+  /** Swings an elbow round the line from shoulder to hand, into the direction `to`. In a straight line it would cut through the arm whenever it changes sides,
+   *  and bend the wrong way on the other side of it. `goal`: where the hand will be, from the shoulder. */
+  private turnElbow(i: 0 | 1, goal: THREE.Vector3, to: V3, k: number) {
+    const A = this.arms[i], { cur, from } = this, out = cur.elbow[i], end = P.end.copy(goal).normalize();
+    const b = P.b.set(...to).addScaledVector(end, -P.b.dot(end)), a = P.a.copy(from.elbow[i]), start = tmpB.copy(from.hand[i]).normalize();
+    a.addScaledVector(start, -a.dot(start)).applyQuaternion(qTmp.setFromUnitVectors(start, end));
+    if (a.lengthSq() < 1e-4 || b.lengthSq() < 1e-4) return void out.lerpVectors(from.elbow[i], tmpB.set(...to), k);
+    let angle = Math.atan2(tmpB.crossVectors(a, b).dot(end), a.dot(b));
+    // From one side to the other it goes behind her arm, as elbows do.
+    if (A.way === null) A.way = Math.abs(angle) > 2 && tmpB.copy(a).applyAxisAngle(end, angle / 2).z > 0 ? angle - Math.sign(angle) * Math.PI * 2 : angle;
+    angle += Math.round((A.way - angle) / (Math.PI * 2)) * Math.PI * 2;
+    out.copy(a).normalize().applyAxisAngle(end, angle * k).applyQuaternion(qTmp.setFromUnitVectors(end, tmpB.copy(cur.hand[i]).normalize()));
+  }
+
   /** Leads a hand to a place in the scene. */
   private reach(i: 0 | 1, to: THREE.Vector3) {
     solve(P.sh[i], to.applyMatrix4(fromScene), this.upper, this.fore, this.cur.elbow[i], P.el[i], P.wr[i]);
@@ -775,6 +807,20 @@ export class Dancer {
     L.toe.quaternion.setFromEuler(eul.set(o.toe * DEG * (o.toe > 0 ? clamp01(up / 0.08) : 1), o.yaw * DEG, 0));
   }
 
+  /** Off the floor a foot belongs to its shin: it points where the pose wants it as far as her ankle goes, and never rolls over. */
+  private hangFoot(i: 0 | 1, ankle: THREE.Vector3) {
+    const L = this.legs[i], k = smooth(clamp01((this.cur.foot[i].up - 0.04) / 0.14));
+    if (!k) return;
+    const { foot, toe } = L, was = P.q.copy(foot.quaternion).invert();
+    tmpA.set(0, 0, 1).applyQuaternion(foot.quaternion).applyQuaternion(qTmp.copy(L.shin.quaternion).invert());
+    const bend = Math.max(-ANKLE.up, Math.min(ANKLE.down, Math.asin(Math.max(-1, Math.min(1, -tmpA.y))) / DEG));
+    const aside = Math.max(-ANKLE.aside, Math.min(ANKLE.aside, Math.asin(Math.max(-1, Math.min(1, tmpA.x))) / DEG));
+    foot.quaternion.slerp(P.qOn.copy(L.shin.quaternion).multiply(qTmp.setFromEuler(eul.set(bend * DEG, aside * DEG, 0))), k);
+    // The toes come along.
+    toe.quaternion.premultiply(was.premultiply(foot.quaternion));
+    toe.position.copy(L.ball).applyQuaternion(foot.quaternion).add(ankle);
+  }
+
   private placeArm(i: 0 | 1, dt: number) {
     const A = this.arms[i];
     const side = i ? 1 : -1;
@@ -792,7 +838,13 @@ export class Dancer {
     want.addScaledVector(dir, -want.dot(dir)).normalize();
     const now = tmpA.copy(A.palm).applyQuaternion(A.fore.quaternion);
     now.addScaledVector(dir, -now.dot(dir)).normalize();
-    const roll = Math.max(-2.4, Math.min(2.4, Math.atan2(tmpC.crossVectors(now, want).dot(dir), now.dot(want))));
+    // Near the end of its reach a hand stays on the side it is on. Only far past it, it turns back the other way, which takes it a moment.
+    let goal = Math.atan2(tmpC.crossVectors(now, want).dot(dir), now.dot(want));
+    goal += Math.round((A.roll - goal) / (Math.PI * 2)) * Math.PI * 2;
+    if (Math.abs(goal) > 3.7) goal -= Math.sign(goal) * Math.PI * 2;
+    const most = 22 * dt;
+    A.roll += Math.max(-most, Math.min(most, (Math.max(-2.4, Math.min(2.4, goal)) - A.roll) * (1 - Math.exp(-dt * 30))));
+    const { roll } = A;
     A.twist.position.lerpVectors(el, wr, 0.5);
     A.twist.quaternion.setFromAxisAngle(dir, roll * 0.5).multiply(A.fore.quaternion);
     A.hand.position.copy(wr);
@@ -892,7 +944,7 @@ const qIdent = new THREE.Quaternion();
 const qHip = new THREE.Quaternion(), qChest = new THREE.Quaternion(), qNeck = new THREE.Quaternion(), qHead = new THREE.Quaternion(), qTmp = new THREE.Quaternion();
 const ankles: [THREE.Vector3, THREE.Vector3] = [vec(), vec()];
 const P = {
-  behind: vec(), before: vec(), over: vec(), pivot: vec(), chest: vec(), neck: vec(), skull: vec(), head: vec(), leg: vec(), knee: vec(), ankle: vec(), front: vec(), dir: vec(),
+  behind: vec(), before: vec(), over: vec(), pivot: vec(), chest: vec(), neck: vec(), skull: vec(), head: vec(), leg: vec(), knee: vec(), ankle: vec(), front: vec(), hinge: vec(), dir: vec(), a: vec(), b: vec(), end: vec(),
   sh: [vec(), vec()], el: [vec(), vec()], wr: [vec(), vec()],
   q: new THREE.Quaternion(), qOn: new THREE.Quaternion(), level: new THREE.Quaternion(), onBack: new THREE.Quaternion(), qGroup: new THREE.Quaternion(), qWorld: new THREE.Quaternion(), heading: new THREE.Quaternion(),
 };

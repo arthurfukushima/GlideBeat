@@ -3,7 +3,7 @@
 
 import type { ChartNote } from '../charts/types.ts';
 import { handAt, type Layout, toPx } from './layout.ts';
-import type { GameLogic, LiveNote } from './logic.ts';
+import { type GameLogic, type LiveNote, pathAt } from './logic.ts';
 import type { Judge } from './scoring.ts';
 
 export const TAU = Math.PI * 2;
@@ -12,8 +12,11 @@ export type Hue = keyof typeof HUES;
 export const RAINBOW = ['#ff5f7e', '#ffb14d', '#f7ff6a', '#5dffa0', '#4fd8ff', '#a978ff', '#ff6fd0'];
 export const JUDGE_TEXT: Record<Judge, string> = { perfect: 'PERFECT!', great: 'GREAT!', good: 'GOOD', miss: 'MISS' };
 
+/** Radius of a coin, in pixels. */
+const COIN = 6.5;
+
 interface Particle {
-  k: 'spark' | 'ring' | 'text' | 'orb' | 'flash' | 'dust' | 'cross';
+  k: 'spark' | 'ring' | 'text' | 'orb' | 'flash' | 'dust' | 'cross' | 'coin';
   x: number; y: number; vx: number; vy: number;
   age: number; life: number; size: number;
   hue: string;
@@ -29,6 +32,33 @@ export const canvas = (w: number, h: number) => {
   c.height = Math.ceil(h);
   return c;
 };
+/** A gold coin with a star on it, `r` pixels from the middle to the edge. */
+export function coinSprite(r: number, dpr: number) {
+  const c = canvas(r * 2.2 * dpr, r * 2.2 * dpr), g = c.getContext('2d')!;
+  g.scale(dpr, dpr);
+  g.translate(r * 1.1, r * 1.1);
+  const disc = (radius: number, fill: string | CanvasGradient) => {
+    g.fillStyle = fill;
+    g.beginPath();
+    g.arc(0, 0, radius, 0, TAU);
+    g.fill();
+  };
+  const face = g.createLinearGradient(-r * 0.6, -r, r * 0.6, r);
+  face.addColorStop(0, '#fff0a8');
+  face.addColorStop(0.45, '#ffc94d');
+  face.addColorStop(1, '#f08a24');
+  disc(r, '#8a4310');
+  disc(r * 0.88, face);
+  disc(r * 0.66, '#e9992b');
+  g.fillStyle = '#fff3b8';
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5, q = r * (i % 2 ? 0.25 : 0.56);
+    g.lineTo(Math.cos(a) * q, Math.sin(a) * q);
+  }
+  g.fill();
+  return c;
+}
 export const easeOut = (x: number) => 1 - (1 - x) ** 3;
 export const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 
@@ -40,6 +70,7 @@ export class Playfield {
   protected w = 0;
   protected hgt = 0;
   protected bg!: HTMLCanvasElement;
+  /** Circles to tap by hue, and knobs to drag by hue with `-knob` behind it. */
   protected readonly notes = new Map<string, HTMLCanvasElement>();
   protected readonly glows = new Map<string, HTMLCanvasElement>();
   protected readonly words = new Map<Judge, HTMLCanvasElement>();
@@ -59,6 +90,9 @@ export class Playfield {
   protected ringed = true;
   /** Called when an energy orb reaches the dancer. */
   onOrb: (power: number) => void = () => {};
+  /** Called when a coin reaches the counter. */
+  onCoin: () => void = () => {};
+  private coin!: HTMLCanvasElement;
 
   constructor(el: HTMLCanvasElement) {
     this.el = el;
@@ -70,6 +104,7 @@ export class Playfield {
     this.w = w;
     this.hgt = h;
     this.dpr = Math.min(2, devicePixelRatio || 1);
+    this.coin = coinSprite(COIN, this.dpr);
     this.el.width = Math.round(w * this.dpr);
     this.el.height = Math.round(h * this.dpr);
     this.makeSprites();
@@ -100,6 +135,7 @@ export class Playfield {
     if (frame % 4 === 0) this.celebrate();
     this.stray(60, L.top + 60);
     this.pointer(80 + frame * 6, L.top + 120, frame === 0);
+    this.coins(L.width / 2, L.top + 80, 1, [60, 60]);
     this.draw(game, t, t * 2, 1 / 60, 1.2);
   }
 
@@ -152,6 +188,7 @@ export class Playfield {
       g.arc(0, 0, r * 0.66, 0, TAU);
       g.stroke();
       this.notes.set(hue, c);
+      this.notes.set(`${hue}-knob`, this.knob(col, col));
     }
 
     const texts: [Judge, string[], string][] = [
@@ -215,6 +252,32 @@ export class Playfield {
       g.stroke();
     }
     void top;
+  }
+
+  /** The handle of a track: white where a circle to tap is coloured, and a little smaller, so the track shows around it. */
+  protected knob(col: string, around: string) {
+    const { dpr } = this;
+    const r = this.layout.noteR;
+    const s = r * 4;
+    const c = canvas(s * dpr, s * dpr);
+    const g = c.getContext('2d')!;
+    g.scale(dpr, dpr);
+    g.translate(s / 2, s / 2);
+    const soft = g.createRadialGradient(0, 0, r * 0.78, 0, 0, r * 0.9);
+    soft.addColorStop(0, `${around}bb`);
+    soft.addColorStop(1, `${around}00`);
+    g.fillStyle = soft;
+    g.fillRect(-s / 2, -s / 2, s, s);
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.arc(0, 0, r * 0.8, 0, TAU);
+    g.fill();
+    g.strokeStyle = col;
+    g.lineWidth = r * 0.13;
+    g.beginPath();
+    g.arc(0, 0, r * 0.66, 0, TAU);
+    g.stroke();
+    return c;
   }
 
   /** Paints a judgement, with a glow or a shadow around it. */
@@ -323,6 +386,19 @@ export class Playfield {
     this.add({ k: 'orb', x, y, tx, ty, cx: (x + tx) / 2 + side * 70, cy: (y + ty) / 2 + 20, life: 0.36, hue, size: 11 + 7 * power, power });
   }
 
+  /** Coins that pop out and fly to the counter. Small and a little dim: they must never look like something to touch. */
+  coins(x: number, y: number, n: number, [tx, ty]: [number, number]) {
+    for (let i = 0; i < n; i++) {
+      const side = n === 1 ? (x < this.w / 2 ? 1 : -1) * 0.4 : i - (n - 1) / 2;
+      this.add({ k: 'coin', x, y, tx, ty, cx: x + side * 60 + (tx - x) * 0.15, cy: y - 70 - Math.random() * 25, age: -i * 0.07, life: 0.62, hue: HUES.gold, size: COIN });
+    }
+  }
+
+  /** Coins that are still on their way. */
+  get flying() {
+    return this.parts.reduce((n, p) => n + (p.k === 'coin' ? 1 : 0), 0);
+  }
+
   tick(x: number, y: number, ok: boolean, l: LiveNote) {
     if (!ok) return;
     this.add({ k: 'ring', x, y, life: 0.3, hue: this.hueOf(l), size: this.layout.noteR * 0.7, power: 0.5 });
@@ -376,6 +452,66 @@ export class Playfield {
       this.paths.set(n, c);
     }
     return c;
+  }
+
+  /** Which way a slider goes between two points of its path, each at progress 0 to 1. */
+  protected heading(n: ChartNote, from: number, to: number) {
+    const [ax, ay] = toPx(this.layout, ...pathAt(n, from));
+    const [bx, by] = toPx(this.layout, ...pathAt(n, to));
+    return Math.atan2(by - ay, bx - ax);
+  }
+
+  /** Arrows that run along a track, from its knob at progress `from` to the socket. */
+  protected flow(n: ChartNote, from: number, alpha: number) {
+    const { g } = this;
+    const { len } = this.pathOf(n);
+    const R = this.layout.noteR;
+    const gap = R * 0.85;
+    const start = from * len + R * 0.95;
+    const end = len - R * 0.75;
+    const w = R * 0.27;
+    g.lineWidth = R * 0.17;
+    for (let d = (this.time * R * 2.4) % gap; d < end; d += gap) {
+      const seen = clamp01(Math.min(d - start, end - d) / (R * 0.25));
+      if (seen <= 0) continue;
+      const u = d / len;
+      const [x, y] = toPx(this.layout, ...pathAt(n, u));
+      const a = this.heading(n, Math.max(0, u - 0.05), Math.min(1, u + 0.05));
+      const c = Math.cos(a) * w;
+      const s = Math.sin(a) * w;
+      g.globalAlpha = alpha * seen;
+      g.beginPath();
+      g.moveTo(x - c * 0.5 + s, y - s * 0.5 - c);
+      g.lineTo(x + c * 0.5, y + s * 0.5);
+      g.lineTo(x - c * 0.5 - s, y - s * 0.5 + c);
+      g.stroke();
+    }
+  }
+
+  /** A knob with an arrow that shows where to drag it. */
+  protected drawKnob(n: ChartNote, u: number, x: number, y: number, hue: Hue, scale: number, alpha: number) {
+    const { g } = this;
+    const R = this.layout.noteR * scale;
+    // It points to where the thumb will be in a moment, so a hook right at the start does not mislead.
+    const ahead = Math.min(0.5, (R * 1.3) / this.pathOf(n).len);
+    const from = Math.min(clamp01(u), 1 - ahead);
+    g.globalAlpha = alpha;
+    g.drawImage(this.notes.get(`${hue}-knob`)!, x - R * 2, y - R * 2, R * 4, R * 4);
+    g.save();
+    g.translate(x, y);
+    g.rotate(this.heading(n, from, from + ahead));
+    g.lineCap = 'round';
+    g.lineJoin = 'round';
+    g.strokeStyle = '#0c1036';
+    g.lineWidth = R * 0.17;
+    g.beginPath();
+    g.moveTo(-R * 0.36, 0);
+    g.lineTo(R * 0.36, 0);
+    g.moveTo(R * 0.06, -R * 0.3);
+    g.lineTo(R * 0.36, 0);
+    g.lineTo(R * 0.06, R * 0.3);
+    g.stroke();
+    g.restore();
   }
 
   draw(game: GameLogic | null, t: number, beat: number, dt: number, approach: number) {
@@ -504,12 +640,14 @@ export class Playfield {
     g.globalAlpha = 1;
   }
 
+  /** A track as wide as a note, with a socket at its end. */
   protected drawRibbon(l: LiveNote, t: number, approach: number) {
     const { g } = this;
     const { path, len } = this.pathOf(l.n);
     const since = t - (l.n.t - approach);
     let alpha = clamp01(since / (approach * 0.35));
-    const grow = easeOut(clamp01(since / (approach * 0.55)));
+    // Whole early on: its long shape is what tells it from a circle to tap.
+    const grow = easeOut(clamp01(since / (approach * 0.35)));
     if (l.state === 'done') alpha = 1 - clamp01((t - l.doneAt) / 0.22);
     const missed = l.state === 'active' && !l.touched;
     const R = this.layout.noteR;
@@ -525,57 +663,41 @@ export class Playfield {
     g.lineCap = 'round';
     g.lineJoin = 'round';
     g.setLineDash([Math.max(0.01, len * 1.05 * grow), 9999]);
-    g.strokeStyle = stroke;
-    g.globalAlpha = alpha * 0.2;
-    g.lineWidth = R * 2.05;
-    g.stroke(path);
-    g.globalAlpha = alpha * 0.95;
-    g.lineWidth = R * 1.42;
-    g.stroke(path);
-    g.strokeStyle = '#0c1036';
-    g.globalAlpha = alpha * (l.holding ? 0.45 : 0.72);
-    g.lineWidth = R * 1.2;
-    g.stroke(path);
-    g.strokeStyle = stroke;
-    g.globalAlpha = alpha * (l.holding ? 0.75 : 0.34);
-    g.lineWidth = R * 0.9;
-    g.stroke(path);
-    if (grow >= 1) {
-      g.setLineDash([1, 12]);
-      g.lineDashOffset = -this.time * 40;
-      g.strokeStyle = '#fff';
-      g.globalAlpha = alpha * 0.85;
-      g.lineWidth = 3.4;
+    const line = (col: string | CanvasGradient, width: number, al: number) => {
+      g.strokeStyle = col;
+      g.lineWidth = R * width;
+      g.globalAlpha = alpha * al;
       g.stroke(path);
-      g.lineDashOffset = 0;
-      // End marker.
-      const [ex, ey] = toPx(this.layout, ...l.n.path![l.n.path!.length - 1]);
-      g.setLineDash([]);
-      g.lineWidth = 2.5;
-      g.globalAlpha = alpha * 0.9;
-      g.beginPath();
-      g.arc(ex, ey, R * 0.42, 0, TAU);
-      g.stroke();
-    }
+    };
+    line(stroke, 2.45, 0.2);
+    line(stroke, 2.08, 0.95);
+    line('#fff', 1.88, 0.9);
+    line('#0c1036', 1.76, 1);
+    line(stroke, 1.76, l.holding ? 0.6 : 0.36);
     g.setLineDash([]);
+    if (grow < 1) return;
+    const [ex, ey] = toPx(this.layout, ...l.n.path![l.n.path!.length - 1]);
+    g.beginPath();
+    g.arc(ex, ey, R * 0.55, 0, TAU);
+    g.globalAlpha = alpha * 0.6;
+    g.fillStyle = '#0c1036';
+    g.fill();
+    g.strokeStyle = '#fff';
+    g.lineWidth = R * 0.1;
+    g.globalAlpha = alpha * 0.95;
+    g.stroke();
+    if (l.state !== 'done') this.flow(l.n, clamp01((t - l.n.t) / (l.n.end - l.n.t)), alpha * 0.95);
   }
 
   protected drawBall(game: GameLogic, l: LiveNote, t: number) {
     const { g } = this;
     const [x, y] = game.ball(l, t);
     const R = this.layout.noteR;
-    const hue = l.touched ? this.hueOf(l) : HUES.grey;
+    const hue = l.holding ? this.hueOf(l) : HUES.grey;
     g.globalCompositeOperation = 'lighter';
     this.blob(x, y, R * (l.holding ? 2.5 : 1.5), hue, l.holding ? 0.9 : 0.5);
     g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
-    g.fillStyle = '#fff';
-    g.beginPath();
-    g.arc(x, y, R * 0.5, 0, TAU);
-    g.fill();
-    g.strokeStyle = hue;
-    g.lineWidth = 4;
-    g.stroke();
+    this.drawKnob(l.n, (t - l.n.t) / (l.n.end - l.n.t), x, y, l.holding ? (l.n.color ? 'pink' : 'cyan') : 'grey', 1, 1);
     g.globalAlpha = l.holding ? 0.95 : 0.4;
     g.strokeStyle = l.holding ? '#fff' : hue;
     g.lineWidth = 2.5;
@@ -587,6 +709,8 @@ export class Playfield {
   protected drawHead(l: LiveNote, t: number, beat: number, approach: number) {
     const { g } = this;
     const { n } = l;
+    // Once it is on its way, the knob is drawn where it is by now.
+    if (n.type === 'slider' && l.state !== 'idle') return;
     let [x, y] = toPx(this.layout, n.x, n.y);
     const R = this.layout.noteR;
     const since = t - (n.t - approach);
@@ -611,11 +735,14 @@ export class Playfield {
     // Gentle bounce on the beat right before it should be hit.
     if (l.state === 'idle' && dist < 0.12 && dist > -0.05) scale *= 1.05;
     const s = R * 4 * scale;
-    g.globalAlpha = alpha;
-    g.drawImage(this.notes.get(hue)!, x - s / 2, y - s / 2, s, s);
+    if (n.type === 'slider') this.drawKnob(n, 0, x, y, hue, scale, alpha);
+    else {
+      g.globalAlpha = alpha;
+      g.drawImage(this.notes.get(hue)!, x - s / 2, y - s / 2, s, s);
+    }
     g.fillStyle = '#fff';
     if (n.type === 'flick') this.arrow(x, y, R * scale, alpha, n.dir!, beat);
-    else {
+    else if (n.type === 'tap') {
       g.font = `italic 800 ${Math.round(R * 0.95 * scale)}px Kanit, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
@@ -693,7 +820,12 @@ export class Playfield {
     for (const p of this.parts) {
       p.age += dt;
       const u = p.age / p.life;
+      if (u < 0) {
+        keep.push(p);
+        continue;
+      }
       if (u >= 1) {
+        if (p.k === 'coin') this.onCoin();
         if (p.k === 'orb') {
           this.onOrb(p.power ?? 1);
           for (let i = 0; i < 5; i++) {
@@ -705,7 +837,7 @@ export class Playfield {
         continue;
       }
       keep.push(p);
-      g.globalCompositeOperation = p.k === 'text' || p.k === 'dust' || p.k === 'cross' ? 'source-over' : 'lighter';
+      g.globalCompositeOperation = p.k === 'text' || p.k === 'dust' || p.k === 'cross' || p.k === 'coin' ? 'source-over' : 'lighter';
       switch (p.k) {
         case 'spark': {
           const drag = Math.exp(-dt * 3.4);
@@ -764,6 +896,14 @@ export class Playfield {
             this.blob(i * i * p.x + 2 * i * q * p.cx! + q * q * p.tx!, i * i * p.y + 2 * i * q * p.cy! + q * q * p.ty!, p.size * (1.5 - k * 0.15), p.hue, 0.95 - k * 0.12);
           }
           break;
+        case 'coin': {
+          const q = u ** 1.3, i = 1 - q;
+          const r = p.size * 1.1 * (u < 0.15 ? 0.5 + u / 0.3 : 1);
+          const w = r * Math.max(0.15, Math.abs(Math.cos(p.age * 13)));
+          g.globalAlpha = 0.8;
+          g.drawImage(this.coin, i * i * p.x + 2 * i * q * p.cx! + q * q * p.tx! - w, i * i * p.y + 2 * i * q * p.cy! + q * q * p.ty! - r, w * 2, r * 2);
+          break;
+        }
         case 'text': {
           const c = this.words.get(p.text!)!;
           const pop = u < 0.16 ? 0.55 + (u / 0.16) * 0.63 : 1 + 0.18 * Math.max(0, 1 - (u - 0.16) / 0.14);

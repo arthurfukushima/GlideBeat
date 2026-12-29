@@ -59,7 +59,7 @@ function battle(c: Chart, { mode = 'perfect' as BotMode, hands = 1 as Hands, mir
       }
     });
     g.update(t);
-    const before = [duel.her.x, duel.her.z, duel.him.x, duel.him.z];
+    const before = [duel.her.x, duel.her.z, duel.him.x, duel.him.z], { falling } = duel.voyage;
     duel.update(t, STEP);
     // Whatever has landed has been drawn.
     if (duel.grip) duel.grip.hit = null;
@@ -71,7 +71,8 @@ function battle(c: Chart, { mode = 'perfect' as BotMode, hands = 1 as Hands, mir
     if (voyage.arena !== seen.places.at(-1)) seen.places.push(voyage.arena);
     for (const m of duel.missiles) seen.spells.add(m.spell);
     if (duel.ray) seen.spells.add('beam');
-    if ([her.x, her.z, him.x, him.z].some((x, i) => Math.abs(x - before[i]) > 1e-9)) seen.moved.push(t);
+    // On the way down they glide to their places on the street, which takes longer than a push.
+    if (!falling && [her.x, her.z, him.x, him.z].some((x, i) => Math.abs(x - before[i]) > 1e-9)) seen.moved.push(t);
     // Between the walls, once they have come down.
     if (voyage.arena === 'street' && !voyage.flying) seen.far = Math.max(seen.far, ...[her, him].map((a) => Math.abs(a.x - duel.home.x)));
     seen.apart = Math.max(seen.apart, Math.hypot(her.x - him.x, her.z - him.z));

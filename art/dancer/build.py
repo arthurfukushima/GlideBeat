@@ -294,7 +294,7 @@ log('surfaces', {k: len(x[1]) for k, x in R.items()})
 # What a piece of clothing hides is a mesh of its own, so the game can switch it off: the skin and marks of the upper body
 # (_top; a dress leaves the skin and its _shoulders marks), the legs (_bottom), the feet (_shoes) and just above them (_ankles),
 # and the camisole and shorts she wears without other clothes. Further down, apart() does the same for the ends of clothes.
-NAMES = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts', 'fringe', 'fringe_lines', 'lines', 'lines_top', 'lines_shoulders', 'lines_bottom', 'lines_legs', 'lines_shoes', 'lines_ankles',
+NAMES = ('skin', 'skin_arms', 'skin_bare', 'skin_bare_vest', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts', 'fringe', 'fringe_lines', 'lines', 'lines_top', 'lines_shoulders', 'lines_bottom', 'lines_legs', 'lines_shoes', 'lines_ankles',
          'tee', 'tee_lines', 'pants', 'pants_lines', 'sneakers', 'sneakers_lines', 'soles', 'face')
 L = {name: Layer() for name in NAMES}
 skin, head, lines, face = (L[k] for k in ('skin', 'headskin', 'lines', 'face'))
@@ -322,7 +322,14 @@ plain = (np.abs(v[:, 0]) < 24) & (row > 484) & (v[:, 2] > 0)   # nothing on the 
 deep = np.maximum(clothes.neckline(v), clothes.sleeve_hem(v))
 out = clothes.tee(np.c_[-np.abs(v[:, 0]), v[:, 1:]]) > -1.2   # would show through the shirt
 shirt = ((clothes.neckline(v) < -4) & (clothes.sleeve_hem(v) < -22) | out & (deep < -2)) & (row < 640)
-split(v, f, {'skin_top': shirt}, c * (1 - tips) + rgb('#f3b9a2') * tips, rig.upper(v), n, ink=~plain)
+tone = c * (1 - tips) + rgb('#f3b9a2') * tips
+arms = shirt | (rig.armpit(v) > 0)
+split(v, f, {'skin_top': shirt, 'skin_arms': arms}, tone, rig.upper(v), n, ink=~plain)
+# With nothing over the camisole her armpits can be seen. The same skin once more, with weights that would pull it out of sleeves and other tops.
+bare = arms[f].all(1)
+kept = np.zeros(len(v), bool)
+kept[f[~bare]] = True
+L['skin_bare'].add(v, f[bare], tone, rig.webbed(v, R['upper'][1], kept), n, ink=~plain)
 
 v, f, n = R['leg']
 f = f[~(v[:, 1] > FLOOR - 840)[f].all(1)]
@@ -502,7 +509,7 @@ def harden(*names, layers=L):
         solid[name] = (BVHTree.FromPolygons(V.tolist(), F.tolist()), F, N, W, V)
 
 
-BARE = ('skin', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts')
+BARE = ('skin', 'skin_arms', 'skin_top', 'skin_bottom', 'skin_shoes', 'skin_ankles', 'headskin', 'cami', 'shorts')
 harden(*BARE, 'fringe')
 # The layer for lines on each surface: they come off together.
 MARKS = dict.fromkeys(BARE, lines) | {'skin_top': L['lines_shoulders'], 'cami': L['lines_top'], 'skin_bottom': L['lines_legs'], 'shorts': L['lines_bottom'], 'skin_shoes': L['lines_shoes'], 'skin_ankles': L['lines_ankles']}
@@ -976,8 +983,7 @@ tucked = lambda by: lambda q: shorts.below(q) > by
 above = lambda row: lambda q: FLOOR - q[:, 1] < row
 for name, end, *tests in (('tee', 'tee_hem', *[tucked(shorts.TUCK)] * 2), ('tee_lines', 'tee_hem_lines', *[tucked(shorts.TUCK)] * 2),   # the points where shirt and end meet stay where they are
                           ('cami', 'cami_hem', tucked(3)), ('lines_top', 'lines_hem', tucked(3)), ('pants', 'pants_top', above(880), above(871)), ('pants_lines', 'pants_top_lines', above(880), above(871)), ('shorts', 'shorts_top', above(748)), ('skin_bottom', 'skin_seat', above(858), above(848)),
-                          ('skin_top', 'skin_vest', lambda q: np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -2),
-                          ('skin_top', 'skin_fold', lambda q: sports.fold(q) > 0, lambda q: sports.fold(q) > 11),
+                          ('skin_bare', 'skin_bare_vest', lambda q: (np.maximum(sports.neckline(q, True), sports.armhole(q, True)) < -2) & (rig.upper(q)[:, [rig.INDEX['armL'], rig.INDEX['armR']]].sum(1) < .5)),   # not her arms
                           ('skin', 'skin_hands', lambda q: gloves.beneath(q) > 0)):
     apart(name, end, *tests)
     log(name, 'and', end, *(sum(map(len, L[k].f)) for k in (name, end)))
@@ -992,7 +998,7 @@ def under_arms(layer):
     p, w = [], []
     for r in np.linspace(526, 573, 9):
         for x in np.arange(60, 95, .5):
-            on, cloth = seen(x, r, ('skin', 'skin_top', 'skin_fold')), seen(x, r, ('sundress',))
+            on, cloth = seen(x, r, ('skin', 'skin_arms', 'skin_top')), seen(x, r, ('sundress',))
             if on and (not cloth or on[0][2] < cloth[0][2]):
                 p.append((x, FLOOR - r, min(on[0][2], cloth[0][2] if cloth else 0) - .7))
                 w.append(on[2])
@@ -1160,7 +1166,7 @@ def vest(p):
 
 
 def make_sports():
-    own = {name: Layer() for name in ('sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'skin_sports', 'pants_waist', 'pants_waist_lines', 'cream_waist')}
+    own = {name: Layer() for name in ('sports', 'sports_edge', 'sports_lines', 'waist_skin', 'waist_lines', 'pants_waist', 'pants_waist_lines', 'cream_waist')}
     tones = np.array([PLAIN, STITCH, SHADE, EDGE])
     raw, field = R['sports'][:2], both(sports.cloth)
     v, f = opened('sports', *raw, field, (sports.neckline, sports.armhole, sports.white_hem), vest, deep=7, layers=own, step=7, k=3, exact=True)
@@ -1187,13 +1193,6 @@ def make_sports():
                 rows = inner + ([(wide * .5, 0, 0, 0, 1)] if wide is not None and np.max(wide) > 16 and white else []) + [(wide, 0, 0, 0, 1)]
                 v, g, n, tone, line = rim(under, p, into, rows, ring)
                 own['sports_edge'].add(v, g, tones[tone], vest(v), n, ink=line)
-                if cut is sports.armhole and p[:, 0].mean() > 0:
-                    back = p, into
-    # Behind her arms her skin starts at that edge.
-    skin_ = like(R['upper'][0], rig.upper(R['upper'][0]))
-    v, f, n, on = sports.behind(*back, under, vest, skin_)
-    own['skin_sports'].add(v, f, rgb(COLOURS['skin']), on, n)
-    own['skin_sports'].add(*mirrored(v, f), rgb(COLOURS['skin']), on[:, rig.OTHER], n * [-1, 1, 1])
     harden('sports', layers=own)
     v, f = own['sports'].v[-1], own['sports'].f[-1] - own['sports'].count + len(own['sports'].v[-1])
     marks = own['sports_lines']
@@ -1414,4 +1413,5 @@ for name, make in OWN_FILES.items():
         layers, extras = make()
         export(os.path.join(OUT, 'clothes', f'{name}.glb'), layers, rig.OWN.get(name, []), extras)
 if not ONLY:
+    del L['skin_top']   # every top hides it or shows skin_bare instead. Until here lines were drawn on it
     export(os.path.join(OUT, 'dancer.glb'), L, rig.BODY)

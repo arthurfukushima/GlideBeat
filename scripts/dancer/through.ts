@@ -6,7 +6,7 @@
 //   node scripts/dancer/through.ts --dress none --top sports,tee --bottom shorts --shoes none      what several pieces do to each other. Places nobody sees
 //     from any side, because something else is in front of them, are only listed with --all. --where adds the deepest place in the units of the model sheet:
 //     off the middle, row, to the front
-//   node scripts/dancer/through.ts --song hyperglide,mirrorball   real dances, where every move follows another one; --song all for every song
+//   node scripts/dancer/through.ts --song last-bell,gold-shoes   real dances, where every move follows another one; --song all for every song
 //     She dances the hard map as in Fever and the normal one as before it (--diff hard for one of them). Only what is over the limits below is listed.
 //   --every 1   looks at each frame of a move instead of every third       --all   lists what is fine too
 

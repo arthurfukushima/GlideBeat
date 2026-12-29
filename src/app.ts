@@ -1,20 +1,24 @@
 import type { Difficulty, DuoFile, Hands, SongFile } from './charts/types.ts';
 import { DIFFICULTIES } from './charts/types.ts';
 import { audio } from './core/audio.ts';
-import { type Mode, persist, recordBest, save, type Settings } from './core/store.ts';
+import { bestKey, buy, earn, type Mode, persist, recordBest, save, type Settings } from './core/store.ts';
 import type { BotMode } from './game/bot.ts';
 import { makeLayout } from './game/layout.ts';
 import { GameLogic } from './game/logic.ts';
 import { Playfield } from './game/playfield.ts';
 import { Session } from './game/session.ts';
 import { type Clothes, type DancerFile, loadHair, loadPiece } from './dancer/model.ts';
-import { choose, hairOf, HAIRSTYLES, hidden, inDress, type Piece, pieces, shown, type Slot, SLOTS, without, worn } from './dancer/wardrobe.ts';
+import { choose, hairOf, HAIRSTYLES, hidden, inDress, type Outfit, type Piece, pieces, shown, type Slot, SLOTS, without, worn } from './dancer/wardrobe.ts';
 import { planStrikes } from './fight/strikes.ts';
 import { Targets } from './fight/targets.ts';
+import { type Growth, levelOf, type Reward, rewardOf, type Run, songLevel } from './meta/progress.ts';
+import { missing, owns, pieceKey, wearable } from './meta/shop.ts';
 import type { Section } from './music/score.ts';
 import { MENU, SONGS, type SongDef, TUTORIAL } from './songs/index.ts';
 import { type Shot, Stage } from './stage/stage.ts';
 import { Hud } from './ui/hud.ts';
+import { Loot } from './ui/loot.ts';
+import { RewardShow } from './ui/rewards.ts';
 import * as ui from './ui/screens.ts';
 
 type ScreenName = 'splash' | 'title' | 'first' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate' | 'style';
@@ -35,7 +39,10 @@ export class App {
   private readonly fieldEl = $<HTMLCanvasElement>('#field');
   private readonly screens = $('#screens');
   private readonly shade = $('#shade');
-  private song = Math.min(SONGS.length - 1, save.lastSong);
+  /** Coins and sparks over the menus, and the reward that is being shown. */
+  private readonly loot = new Loot($<HTMLCanvasElement>('#loot'));
+  private rewards: RewardShow | null = null;
+  private song = Math.max(0, SONGS.findIndex((s) => s.id === save.lastSong && this.open(s)));
   private diff: Difficulty = save.lastDifficulty;
   private hands: Hands = save.hands;
   private mode: Mode = save.mode;
@@ -44,6 +51,8 @@ export class App {
   private readonly files = new Map<string, Promise<unknown>>();
   private before: ScreenName = 'title';
   private styleTab: ui.StyleTab = 'hair';
+  /** What she is only trying on: some of it isn't hers. It is gone when the style screen closes. */
+  private trial: Outfit | null = null;
   /** The files of clothes that have arrived so far. */
   private readonly clothes: Clothes;
   /** Pieces on their way to her, by the tab they were chosen in. */
@@ -81,14 +90,17 @@ export class App {
     this.stage = new Stage(this.stageEl, dancer, hair, clothes, this.outfit);
     this.fields = { dance: new Playfield(this.fieldEl), fight: new Targets(this.fieldEl) };
     this.hud = new Hud($('#hud'));
-    for (const field of Object.values(this.fields)) field.onOrb = (p) => {
-      if (!this.session?.duel) this.stage.dancer.pulse(0.5 + p * 0.5);
-      this.stage.hit(0.2 * p);
-    };
+    for (const field of Object.values(this.fields)) {
+      field.onOrb = (p) => {
+        if (!this.session?.duel) this.stage.dancer.pulse(0.5 + p * 0.5);
+        this.stage.hit(0.2 * p);
+      };
+      field.onCoin = () => this.hud.clink();
+    }
     this.applySettings();
     this.resize();
     this.bind();
-    // Test entry: /?auto=perfect&song=neon-skyline&diff=hard&hands=2&from=40 starts a run at once.
+    // Test entry: /?auto=perfect&song=last-bell&diff=hard&hands=2&from=40 starts a run at once.
     const want = SONGS.find((s) => s.id === q.get('song')) ?? (q.get('song') === TUTORIAL.id ? TUTORIAL : null);
     const d = DIFFICULTIES.find((x) => x === q.get('diff'));
     // Browsers block sound until a tap, so the menu music starts from a splash screen.
@@ -97,6 +109,11 @@ export class App {
     const lost = this.lost().map((slot) => worn(save.outfit, slot).piece.name);
     if (lost.length) this.missing(new Intl.ListFormat('en-GB').format(lost));
     requestAnimationFrame(this.loop);
+  }
+
+  /** Whether a song can be played at the player's level. */
+  private open({ id }: SongDef) {
+    return songLevel(id) <= levelOf(save.xp).level;
   }
 
   get field() {
@@ -133,6 +150,7 @@ export class App {
     this.frameEl.classList.toggle('behind', save.settings.bossBehind);
     this.frameEl.style.setProperty('--split', `${(layout.top / r.height) * 100}%`);
     this.field.resize(r.width, r.height, layout);
+    this.loot.resize(r.width, r.height);
     if (this.session) this.session.logic.layout = layout;
     this.sizeStage();
   };
@@ -160,7 +178,8 @@ export class App {
 
   private applySettings() {
     const s = save.settings;
-    this.stage.calm = this.fields.dance.calm = this.fields.fight.calm = s.reducedFlash;
+    this.stage.calm = this.fields.dance.calm = this.fields.fight.calm = this.loot.calm = s.reducedFlash;
+    this.frameEl.classList.toggle('calm', s.reducedFlash);
     audio.applyVolume();
   }
 
@@ -168,10 +187,11 @@ export class App {
 
   private show(name: ScreenName) {
     this.screen = name;
+    this.rewards?.stop();
+    this.rewards = null;
     const html: Partial<Record<ScreenName, () => string>> = {
       splash: ui.splashScreen, title: () => ui.titleScreen(this.hands, this.fighting), first: () => ui.firstTimeScreen(this.fighting), select: () => ui.selectScreen(this.song, this.diff, this.hands, this.mode), settings: ui.settingsScreen,
       calibrate: ui.calibrateScreen, style: ui.styleScreen, ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
-      fail: () => ui.failScreen(this.arena, Math.round((this.session?.progress ?? 0) * 100), this.session?.logic.board.kos ?? 0, this.session?.duel?.hp),
     };
     const scroll = this.screens.querySelector('.songs')?.scrollTop ?? 0;
     this.screens.innerHTML = html[name]?.() ?? '';
@@ -191,7 +211,8 @@ export class App {
       this.showStyleTab(this.styleTab);
       for (const slot of this.lost()) void this.pickClothes(slot, worn(save.outfit, slot).piece.id, inDress(save.outfit));
     }
-    else this.stage.dancer.faceFront();
+    // Whatever she was boxing at, on the style screen too.
+    this.stage.dancer.faceFront();
     if (name === 'play' || name === 'loading') this.setShot(this.arena === 'dance' ? 'dance' : 'fight');
     // While the theme plays, its sections set the colours.
     if ((name === 'splash' || name === 'title') && !this.menu) this.stage.setPalette(MENU.palettes[0], 'verse', 0.55);
@@ -202,9 +223,13 @@ export class App {
 
   /** Clothes with a file of their own that has not arrived. */
   private readonly absent = ({ id, file }: Piece) => !!file && !this.clothes.has(id);
-  /** What she has on: the saved outfit without clothes that could not be loaded. */
+  /** What she has on, or tries on. */
+  private get look() {
+    return this.trial ?? save.outfit;
+  }
+  /** The same without clothes that could not be loaded. */
   private get outfit() {
-    return without(save.outfit, this.absent);
+    return without(this.look, this.absent);
   }
   /** Where she should have on something that could not be loaded. */
   private lost() {
@@ -222,11 +247,16 @@ export class App {
   /** Brings the rows of the style screen up to date. Buttons that stay are only marked anew, and with them the focus and the scroll position stay. */
   private refresh() {
     if (this.screen !== 'style') return;
+    const bar = $('#buy-bar'), bill = ui.buyBar(this.look);
+    if (bar.dataset.now !== bill) {
+      bar.dataset.now = bill;
+      bar.innerHTML = bill;
+    }
     const sheet = $('#style-sheet'), next = document.createElement('div');
     next.innerHTML = ui.styleSheet(this.outfit, this.styleTab, this.coming.get(this.styleTab)?.id);
     if (!sheet.children.length) return sheet.replaceChildren(...next.children);
     const copy = (from: Element, to: Element, ...names: string[]) => names.forEach((n) => from.hasAttribute(n) ? to.setAttribute(n, from.getAttribute(n)!) : to.removeAttribute(n));
-    const items = (row: Element) => [...row.children].map((b) => b.textContent! + b.getAttribute('style')).join();
+    const items = (row: Element) => [...row.children].map((b) => b.textContent! + b.getAttribute('style') + b.getAttribute('aria-label')).join();
     for (const [i, row] of [...next.children].entries()) {
       const old = sheet.children[i];
       copy(row, old, 'aria-label');
@@ -239,6 +269,47 @@ export class App {
     this.screens.querySelectorAll('.rack .on').forEach((el) => el.scrollIntoView({ block: 'nearest', inline: 'center' }));
   }
 
+  /** Puts a look on her. It is saved once all of it is hers. */
+  private dress(outfit: Outfit) {
+    this.trial = missing(outfit, save.owned).length ? outfit : null;
+    if (!this.trial) save.outfit = wearable(outfit, save.owned);
+    this.changed();
+  }
+
+  /** Back into her own clothes and hair. */
+  private async untry() {
+    if (!this.trial) return;
+    const { hair } = this.trial;
+    this.trial = null;
+    if (hair !== save.outfit.hair) {
+      // It is already there: she had it on before.
+      const file = await loadHair(save.outfit.hair).catch(() => null);
+      if (file && this.look.hair === save.outfit.hair) this.stage.dancer.setHair(file, hairOf(save.outfit).style);
+    }
+    this.changed();
+  }
+
+  /** Something arrived that isn't hers, and she is no longer trying things on. */
+  private late(key: string) {
+    return this.screen !== 'style' && !owns(save.owned, key);
+  }
+
+  private buy() {
+    const before = save.gold, { outfit } = this;
+    if (!this.trial || !buy(this.trial, levelOf(save.xp).level)) return;
+    // Something that isn't open yet can stay on for a while.
+    if (!missing(this.trial, save.owned).length) this.trial = null;
+    const from = this.loot.at(this.screens.querySelector('[data-r=coin]')!), to = this.stage.heartOnScreen();
+    this.loot.send('coin', from, to, Math.min(18, Math.ceil((before - save.gold) / 60)), { done: () => this.stage.dancer.pulse(0.7) });
+    this.loot.burst(to, 40, ['#ffc44d', '#ffffff', '#ff5fc4']);
+    this.loot.ring(to, 130, '#ffc44d', 0.45);
+    audio.sfx('buy');
+    this.stage.dancer.wear(outfit, this.clothes);
+    this.refresh();
+    $('#wallet').innerHTML = ui.wallet();
+    this.turnRound();
+  }
+
   private changed() {
     persist();
     this.stage.dancer.wear(this.outfit, this.clothes);
@@ -247,10 +318,8 @@ export class App {
   }
 
   private pickColour(id: string) {
-    const { outfit } = save, tab = this.styleTab;
-    if (tab === 'hair') outfit.hairColour = id;
-    else outfit.colours[worn(this.outfit, tab).piece.id] = id;
-    this.changed();
+    const { look, styleTab: tab } = this;
+    this.dress(tab === 'hair' ? { ...look, hairColour: id } : { ...look, colours: { ...look.colours, [worn(this.outfit, tab).piece.id]: id } });
   }
 
   private async pickPiece(id: string) {
@@ -281,10 +350,10 @@ export class App {
 
   private async pickHair(id: string) {
     const file = await this.bring('hair', id, HAIRSTYLES.find((h) => h.id === id)!.name, loadHair(id));
-    if (!file || id === save.outfit.hair) return;
-    save.outfit.hair = id;
-    this.stage.dancer.setHair(file, hairOf(save.outfit).style);
-    this.changed();
+    if (!file || id === this.look.hair || this.late(`hair:${id}`)) return;
+    const outfit = { ...this.look, hair: id };
+    this.stage.dancer.setHair(file, hairOf(outfit).style);
+    this.dress(outfit);
     this.turnRound();
   }
 
@@ -302,10 +371,9 @@ export class App {
       this.clothes.set(id, file);
       return true;
     };
-    if (!(await this.bring(slot, id, piece.name, fetch()))) return;
+    if (!(await this.bring(slot, id, piece.name, fetch())) || this.late(pieceKey(id))) return;
     const before = inDress(this.outfit);
-    save.outfit = choose(save.outfit, slot, id, under);
-    this.changed();
+    this.dress(choose(this.look, slot, id, under));
     if (!before && inDress(this.outfit)) this.turnRound();
   }
 
@@ -406,6 +474,7 @@ export class App {
   // ---------------------------------------------------------------- playing
 
   private async play(song: SongDef, diff: Difficulty, from = 0) {
+    if (!this.open(song) && !this.bot) return;
     const job = ++this.startJob;
     this.stopPreview();
     this.session?.dispose();
@@ -464,6 +533,33 @@ export class App {
     if (this.arena === 'dance') this.stage.dancer.freeze('slump', this.dancerTime, 0.5);
     else if (!this.session?.duel) this.stage.dancer.freeze('down', this.dancerTime, 0.3);
     this.show('fail');
+    const s = this.session!, { reward, growth } = this.reward(s, false);
+    this.screens.innerHTML = ui.failScreen(this.arena, Math.round(s.progress * 100), s.logic.board.kos, s.duel?.hp, reward.lines, growth);
+    this.present(reward, growth, 0.5);
+  }
+
+  /** What a run brought in. It is saved at once, whatever is shown afterwards. The test player earns nothing. */
+  private reward({ mode, chart, logic: { board } }: Session, won: boolean, record?: Run['record']) {
+    const { kos, coins, accuracy, rank, fullCombo } = board;
+    const reward = rewardOf({ mode, difficulty: chart.difficulty, kos, coins, accuracy, rank, fullCombo, won, record });
+    return { reward, growth: earn(reward, !this.bot) };
+  }
+
+  private present(reward: Reward, growth: Growth, wait: number) {
+    this.rewards = new RewardShow({
+      panel: $('#reward'), reward, growth, loot: this.loot, wait,
+      onLevel: () => {
+        if (this.screen !== 'results') return;
+        this.stage.confetti(150, true);
+        this.stage.fireworks(1.4);
+        this.stage.dancer.trigger('victory', { t: this.dancerTime, spb: 0.55, tier: 1 });
+        setTimeout(() => this.screen === 'results' && this.stage.dancer.freeze('victory', this.dancerTime, 0.2), 1000);
+      },
+      onEnd: () => {
+        if (growth.to > growth.from) this.screens.insertAdjacentHTML('beforeend', ui.levelCard(growth));
+      },
+    });
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.rewards.skip();
   }
 
   private finished(s: Session) {
@@ -476,12 +572,15 @@ export class App {
     }
     const b = s.logic.board;
     const boss = s.duel?.hp;
+    const known = !!save.best[bestKey(s.song.id, s.chart.difficulty, this.hands, s.mode)];
     const best = this.bot || !s.won ? false : recordBest(s.song.id, s.chart.difficulty, this.hands, s.mode, { score: b.score, accuracy: b.accuracy, rank: b.rank, fullCombo: b.fullCombo });
     this.screen = 'results';
     this.fieldEl.classList.remove('live');
     this.stage.face(null);
     this.setShot('results');
-    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, s.mode, b, best, boss);
+    const { reward, growth } = this.reward(s, s.won, !best ? undefined : known ? 'best' : 'first');
+    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, s.mode, b, best, boss, reward.lines, growth);
+    this.present(reward, growth, 1.3);
     this.stage.dancer.freeze(!s.won ? 'slump' : b.stars >= 1 ? 'victory' : 'peace', this.dancerTime, 0.3);
     if (b.stars >= 2) this.stage.confetti(140, true);
     for (let i = 0; i < b.stars; i++) setTimeout(() => this.screen === 'results' && audio.sfx('star', { rate: 1 + i * 0.12 }), 480 + i * 170);
@@ -586,6 +685,8 @@ export class App {
 
     this.frameEl.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+      // During the reward a tap anywhere shows all of it. So does a button if there is a new level to be seen first.
+      if (this.rewards && !this.rewards.over && (!b || this.rewards.promises)) return this.rewards.skip();
       if (b) void audio.unlock().then(() => this.act(b.dataset.act!, b));
     });
     // On the style screen, dragging beside the rows turns the dancer.
@@ -619,7 +720,7 @@ export class App {
   }
 
   private act(a: string, el: HTMLElement) {
-    audio.sfx(/home|close|quit/.test(a) ? 'back' : 'ui');
+    if (a !== 'buy') audio.sfx(/home|close|quit|untry/.test(a) ? 'back' : 'ui');
     switch (a) {
       case 'enter':
         this.show('title');
@@ -639,7 +740,20 @@ export class App {
       case 'tutorial':
         void this.play(TUTORIAL, 'easy');
         break;
+      case 'close-level':
+        this.screens.querySelector('.levelup')?.remove();
+        break;
+      case 'buy':
+        this.buy();
+        break;
+      case 'untry':
+        // Also whatever is still on its way.
+        this.coming.clear();
+        void this.untry();
+        break;
       case 'home':
+        save.seen.songs = levelOf(save.xp).level;
+        persist();
         this.stopPreview();
         this.show('title');
         break;
@@ -647,6 +761,9 @@ export class App {
         this.show('style');
         break;
       case 'close-style':
+        save.seen.shop = levelOf(save.xp).level;
+        void this.untry();
+        persist();
         this.show('title');
         break;
       case 'style-tab':
@@ -660,7 +777,7 @@ export class App {
         break;
       case 'song':
         this.song = Number(el.dataset.i);
-        save.lastSong = this.song;
+        if (this.open(SONGS[this.song])) save.lastSong = SONGS[this.song].id;
         persist();
         this.show('select');
         void this.startPreview();
@@ -687,6 +804,8 @@ export class App {
         this.show('select');
         break;
       case 'start':
+        save.seen.songs = levelOf(save.xp).level;
+        persist();
         void this.play(SONGS[this.song], this.diff);
         break;
       case 'pause':
@@ -742,6 +861,8 @@ export class App {
     if (this.frameTimes.push(dt * 1000) > 600) this.frameTimes.shift();
     audio.sync();
     this.idleT += dt;
+    this.rewards?.update(dt);
+    this.loot.update(dt);
 
     const s = this.session;
     const playing = s && (s.state === 'play' || s.state === 'ending');

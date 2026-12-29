@@ -289,7 +289,7 @@ const meshOf = (d: Dancer, name: string) => d.model.meshes.get(name)!;
 
 /** What she can have on besides a dress, from her skin outwards. Gloves are only over her arms. Something comes through where a point is on the wrong side of a layer that covers it when she stands. */
 const LAYERS: [string, RegExp][] = [
-  ['skin', /^(skin(_top|_fold|_vest|_sports|_bottom|_seat|_ankles|_hands)?|waist_skin|short_pants_skin)$/], ['socks', /^boots_socks$/], ['boots', /^boots(_shaft|_slim)?$/], ['gloves', /^gloves(_bands)?$/],
+  ['skin', /^(skin(_arms|_bare|_bare_vest|_bottom|_seat|_ankles|_hands)?|waist_skin|short_pants_skin)$/], ['socks', /^boots_socks$/], ['boots', /^boots(_shaft|_slim)?$/], ['gloves', /^gloves(_bands)?$/],
   ['top', /^(cami(_hem)?|tee(_hem|_tucked)?|sports(_edge)?)$/],
   ['bottom', /^((shorts|pants)(_top)?|(cream|pants)_waist|short_pants)$/], ['belt', /^short_pants_leather$/], ['suspenders', /^suspenders(_tee)?(_metal)?$/],
 ];
@@ -348,7 +348,7 @@ export class Layers {
     const at = (name: string) => LAYERS.findIndex(([n]) => n === name);
     lie(this.layers[at('suspenders')].skins, at('skin'), at('top'));
     lie(this.all.filter(({ mesh }) => mesh === 'short_pants_metal'), at('bottom'));
-    if (shown(outfit).some(({ piece }) => piece.pouches)) for (const side of [-1, 1]) for (const [part, meshes, r] of [['arm', /^(skin|gloves_bands)$/, /^(arm|fore|twist)/], ['hand', /^(skin|skin_hands|gloves|gloves_bands|gloves_metal)$/, /^(hand|thumb|index|middle|ring|little)/], ['cloth', /^short_pants$/, /./]] as const) for (const skin of this.all.filter((s) => meshes.test(s.mesh))) {
+    if (shown(outfit).some(({ piece }) => piece.pouches)) for (const side of [-1, 1]) for (const [part, meshes, r] of [['arm', /^(skin|skin_arms|skin_bare|gloves_bands)$/, /^(arm|fore|twist)/], ['hand', /^(skin|skin_hands|gloves|gloves_bands|gloves_metal)$/, /^(hand|thumb|index|middle|ring|little)/], ['cloth', /^short_pants$/, /./]] as const) for (const skin of this.all.filter((s) => meshes.test(s.mesh))) {
       this.boxed.push({ side, part: part + (side < 0 ? 'L' : 'R'), skin, points: [...new Set(skin.tris)].filter((i) => r.test(strongest(skin, i)) && Math.sign(skin.pts[i * 3]) === side) });
     }
   }

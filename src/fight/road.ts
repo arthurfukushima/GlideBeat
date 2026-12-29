@@ -1,8 +1,12 @@
 // How far the fight has moved down the street at every moment of the song. A function of song time
-// alone, so pausing, rewinding and tests need nothing special.
+// alone, so pausing, rewinding and tests need nothing special. For now it doesn't move: see PACE.
 
 import type { Section } from '../music/score.ts';
 
+/** 1 sends the fight down the street at the speeds below, 0 keeps it in one place. */
+export const PACE: number = 0;
+/** Metres down a street that stands still to the next one that crosses it. */
+const CORNER = 16.5;
 /** Metres per second in the calmest and the wildest parts of a song. */
 const SLOW = 1.2;
 const FAST = 2.4;
@@ -18,13 +22,13 @@ const smooth = (x: number) => {
 };
 
 export class Road {
-  /** Metres along the road where each new section begins. */
+  /** Metres along the road where other streets cross: where each new section begins, or one in sight if nothing moves. */
   readonly crossings: number[];
   private readonly turns: { t: number; v: number }[];
   private readonly end: number;
   private readonly table: Float32Array;
 
-  /** `end` is when the last note ends. `gait` slows everything down, for players who want less movement. */
+  /** `end` is when the last note ends. `gait` slows everything down, or stops it at 0. */
   constructor(sections: readonly Section[], spb: number, end: number, gait = 1) {
     this.end = end;
     this.turns = sections.map((s) => {
@@ -34,7 +38,7 @@ export class Road {
     if (!this.turns.length) this.turns.push({ t: 0, v: SLOW * gait });
     this.table = new Float32Array(Math.ceil((end + STOP) / STEP) + 2);
     for (let i = 1; i < this.table.length; i++) this.table[i] = this.table[i - 1] + this.speed((i - 0.5) * STEP) * STEP;
-    this.crossings = this.turns.slice(1).map((s) => this.at(s.t));
+    this.crossings = gait ? this.turns.slice(1).map((s) => this.at(s.t)) : [CORNER];
   }
 
   /** Metres per second at a song time. */

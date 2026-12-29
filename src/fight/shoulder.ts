@@ -1,12 +1,14 @@
-// The camera of the fight: over her shoulder, moving down the street with her. Seen from the camera the
-// fight stays in place while the street slides by (src/fight/road.ts), so an enemy is always exactly
-// where its note is touched. Plain numbers, shared by the stage and the rules, and easy to test.
+// The camera of the fight: behind her and above, with room around her. Seen from the camera the fight stays
+// in place, even when the street slides by (src/fight/road.ts), so an enemy is always exactly where its
+// note is touched. Plain numbers, shared by the stage and the rules, and easy to test.
 
 const DEG = Math.PI / 180;
 export const FOV = 55;
 /** Metres from the camera to the place where she waits, at z = 0, and up from the street. */
-export const BACK = 2.1;
-export const HIGH = 2.3;
+export const BACK = 3;
+export const HIGH = 3.2;
+/** How much bigger the street is than it was built, so that there is room around the fight. */
+export const ROOMY = 1.5;
 /**
  * The highest and the lowest targets: how far down the screen they are, from 0 to 1, and how far up its
  * body an enemy is touched there. Low targets are the legs of an enemy close by, high ones the chest of one
@@ -15,7 +17,7 @@ export const HIGH = 2.3;
 const UPPER = { at: 0.48, y: 1.3 };
 const LOWER = { at: 0.94, y: 0.35 };
 /** Metres from the camera to an enemy at the lowest target. */
-const NEAREST = 2.8;
+const NEAREST = 3.7;
 
 const TAN = Math.tan((FOV / 2) * DEG);
 /** How far the camera looks down. Follows from all of the above. */

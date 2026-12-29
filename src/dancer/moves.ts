@@ -22,6 +22,9 @@ export interface Move {
   blow?: boolean;
 }
 
+/** Seconds she stays in a blow, unless something else comes first. `spb`: seconds per beat. */
+export const blowLasts = (spb: number) => Math.min(0.46, Math.max(0.3, spb * 0.85));
+
 const MOVES: Record<string, Move> = {
   // Slider moves.
   bodyWave: { poses: ['bodyWaveA', 'bodyWaveB'], step: 0.5, loop: true },
@@ -52,8 +55,12 @@ for (const [side, sign] of [['L', -1], ['R', 1]] as const) {
   const s = side === 'R' ? 'R' : '';
   const o = side === 'R' ? '' : 'R';
   const blow = { blow: true };
-  for (const name of ['jab', 'cross', 'hook', 'uppercut', 'elbowStrike', 'knee', 'frontKick', 'roundhouse', 'sweep', 'hurt']) MOVES[name + side] = { poses: [name + s], ...blow };
+  for (const name of ['jab', 'cross', 'hook', 'uppercut', 'elbowStrike', 'knee', 'frontKick', 'roundhouse', 'highKick', 'pushKick', 'sweep', 'hurt']) MOVES[name + side] = { poses: [name + s], ...blow };
   MOVES[`spinKick${side}`] = { poses: [`roundhouse${s}`], spin: sign, beats: 0.7, ...blow };
+  MOVES[`backfist${side}`] = { poses: [`backfist${s}`], spin: -sign, beats: 0.6, ...blow };
+  MOVES[`doublePalm${side}`] = { poses: [`doublePalm${s}`], ...blow };
+  MOVES[`axeKick${side}`] = { poses: [`axeKick${s}`], jump: 0.16, beats: 0.8, land: `landing${s}`, ...blow };
+  MOVES[`flashKick${side}`] = { poses: [`flashKick${s}`], jump: 0.5, flip: -1, beats: 1, land: `landing${s}`, ...blow };
   MOVES[`risingBlow${side}`] = { poses: [`uppercut${s}`], jump: 0.34, beats: 0.9, ...blow };
   MOVES[`hammer${side}`] = { poses: ['hammer'], ...blow };
   // Blows that carry her across the stage.

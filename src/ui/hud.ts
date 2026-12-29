@@ -8,6 +8,8 @@ export class Hud {
   private readonly q = new Map<string, HTMLElement>();
   private readonly last = new Map<string, string>();
   private shown = 0;
+  /** Where the coins fly to. Measured when it may have moved. */
+  private spot: [number, number] | null = null;
 
   constructor(el: HTMLElement) {
     this.el = el;
@@ -16,7 +18,7 @@ export class Hud {
       <div class="hud-top">
         <div class="hud-left">
           <div class="hp" data-k="hpBox" role="img" aria-label="Health">${ICON.heart}<div><i class="lost" data-k="hpLost"></i><i data-k="hp"></i></div></div>
-          <div class="hud-score"><b data-k="score">0</b><span><em data-k="acc">100.0%</em><em class="kos" aria-label="Enemies beaten">${ICON.fist}<i data-k="kos">0</i></em></span>
+          <div class="hud-score"><b data-k="score">0</b><span><em data-k="acc">100.0%</em><em class="kos" aria-label="Enemies beaten">${ICON.fist}<i data-k="kos">0</i></em><em class="coins" data-k="purse" aria-label="Gold">${ICON.coin}<i data-k="coins">0</i></em></span>
             <div class="energy" data-k="energyBox">${ICON.heart}<div><i data-k="energy"></i></div></div></div>
         </div>
         <button class="icon-btn" data-act="pause" aria-label="Pause">${ICON.pause}</button>
@@ -39,6 +41,7 @@ export class Hud {
     this.el.classList.remove('done');
     this.shown = 0;
     this.last.clear();
+    this.spot = null;
     for (const k of ['banner', 'caption', 'count', 'hurt']) this.q.get(k)!.className = `hud-${k}`;
   }
 
@@ -60,6 +63,8 @@ export class Hud {
     this.q.get('score')!.textContent = (7 ** (frame % 8)).toLocaleString('en-US');
     this.q.get('acc')!.textContent = `${(100 - frame * 1.7).toFixed(1)}%`;
     this.q.get('combo')!.textContent = `${frame * 7}x`;
+    this.q.get('coins')!.textContent = String(frame * 7);
+    if (frame % 4 === 0) this.clink();
     for (const k of ['progress', 'energy', 'hp', 'hpLost', 'boss', 'bossLost', 'fever']) this.q.get(k)!.style.transform = `scaleX(${Math.min(1, frame / 36).toFixed(3)})`;
     if (frame % 5 === 0) this.replay('combo', 'bump');
     if (frame === 2) this.banner('READY?');
@@ -89,6 +94,20 @@ export class Hud {
     this.q.get(k)!.style.transform = s;
   }
 
+  /** The middle of the coin next to the counter, in CSS pixels of the game. */
+  get purse(): [number, number] {
+    if (!this.spot) {
+      const box = this.el.getBoundingClientRect(), coin = this.q.get('purse')!.firstElementChild!.getBoundingClientRect();
+      this.spot = [coin.left + coin.width / 2 - box.left, coin.top + coin.height / 2 - box.top];
+    }
+    return this.spot;
+  }
+
+  /** A coin has arrived. */
+  clink() {
+    this.replay('purse', 'bump');
+  }
+
   private flag(k: string, cls: string, on: boolean) {
     const key = `${k}.${cls}`;
     if (this.last.get(key) === String(on)) return;
@@ -103,12 +122,15 @@ export class Hud {
     n.classList.add(cls);
   }
 
-  /** `bossHp` is the health of the boss, if there is one. */
-  update(b: ScoreBoard, progress: number, feverOn: boolean, bossHp?: number) {
+  /** `bossHp` is the health of the boss, if there is one. `flying`: coins that have not arrived yet. */
+  update(b: ScoreBoard, progress: number, feverOn: boolean, bossHp?: number, flying = 0) {
     this.shown += (b.score - this.shown) * 0.25;
     if (Math.abs(b.score - this.shown) < 2) this.shown = b.score;
     this.text('score', Math.round(this.shown).toLocaleString('en-US'));
-    this.text('acc', `${(b.accuracy * 100).toFixed(1)}%`);
+    const acc = `${(b.accuracy * 100).toFixed(1)}%`, kos = String(b.kos);
+    // Other digits, another width: the coin next to them moves.
+    if (acc.length !== this.last.get('acc')?.length || kos.length !== this.last.get('kos')?.length) this.spot = null;
+    this.text('acc', acc);
     if (this.text('combo', `${b.combo}x`) && b.combo > 0) this.replay('combo', 'bump');
     this.flag('comboBox', 'on', b.combo >= 3);
     this.flag('comboBox', 'hot', feverOn || b.combo >= 50);
@@ -118,7 +140,8 @@ export class Hud {
     this.bar('hpLost', b.hp);
     this.bar('energy', b.hp);
     for (const k of ['hpBox', 'energyBox']) this.flag(k, 'low', b.hp < 0.3);
-    this.text('kos', String(b.kos));
+    this.text('kos', kos);
+    this.text('coins', String(b.coins - flying));
     if (bossHp !== undefined) {
       this.bar('boss', bossHp);
       this.bar('bossLost', bossHp);

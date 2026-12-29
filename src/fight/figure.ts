@@ -2,7 +2,7 @@
 // rebuilding a body like the player's every frame.
 
 import * as THREE from 'three';
-import { type Bones, BONES, J, JOINTS, solve } from '../dancer/joints.ts';
+import { type Bones, BONES, J, JOINTS, kneeOf, solve } from '../dancer/joints.ts';
 import { type FootPose, type HandPose, POSES, type V3 } from '../dancer/poses.ts';
 
 export { J, JOINTS };
@@ -60,7 +60,7 @@ function build(name: string, B: Bones): THREE.Vector3[] {
     const leg = at(B.leg, side).applyQuaternion(qh).add(hip);
     const { ankle, toe, yaw } = feet[i];
     out[J.leg + i] = leg;
-    solve(leg, ankle, B.thigh, B.shin, v([Math.sin(yaw) * 1.1, 0.25, Math.cos(yaw)]), out[J.knee + i], out[J.ankle + i]);
+    solve(leg, ankle, B.thigh, B.shin, kneeOf(v().subVectors(ankle, leg), yaw, v()), out[J.knee + i], out[J.ankle + i]);
     out[J.toe + i] = toe;
   });
   return out;

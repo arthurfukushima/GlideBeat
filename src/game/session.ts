@@ -6,7 +6,7 @@ import { type Mode, persist, save } from '../core/store.ts';
 import { type BlowContext, Brawl } from '../fight/brawl.ts';
 import { Duel } from '../fight/duel.ts';
 import { Floor } from '../fight/floor.ts';
-import { Road } from '../fight/road.ts';
+import { PACE, Road } from '../fight/road.ts';
 import type { SongDef } from '../songs/index.ts';
 import type { Stage } from '../stage/stage.ts';
 import type { Hud } from '../ui/hud.ts';
@@ -14,33 +14,34 @@ import { Bot, type BotMode } from './bot.ts';
 import { handAt, toPx } from './layout.ts';
 import { type GameEvent, GameLogic, type LiveNote } from './logic.ts';
 import type { Playfield } from './playfield.ts';
+import { milestone } from './scoring.ts';
 
 const LEAD_IN = 2.4;
 const TIPS: [number, number, string, string][] = [
   [0, 16, 'Tap on the beat', 'Touch each circle as its ring closes in.'],
-  [17, 28, 'Follow the ribbon', 'Press the circle, then keep your thumb on the ball.'],
+  [17, 28, 'Drag along the track', 'Press the white knob, then follow the arrows to the end.'],
   [29, 40, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
   [41, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
 ];
 const DUO_TIPS: typeof TIPS = [
   [0, 15, 'A thumb for each side', 'Left thumb plays the left half, right thumb the right half.'],
   [16, 21, 'Both at once', 'Tap linked circles together.'],
-  [22, 32, 'Follow the ribbon', 'Keep your thumb on the ball, on its own side of the line.'],
+  [22, 32, 'Drag along the track', 'Keep your thumb on the white knob, on its own side of the line.'],
   [33, 41, 'Flick the gold ones', 'Press, then swipe the way the arrow points.'],
-  [42, 53, 'One holds, one taps', 'Keep the ribbon while the other thumb taps.'],
+  [42, 53, 'One holds, one taps', 'Keep dragging while the other thumb taps.'],
   [54, 64, 'Put it together', 'Every hit is a dance move. Keep the combo going!'],
 ];
 /** The same warm-up as a street fight. */
 const FIGHT_TIPS: typeof TIPS = [
   [0, 16, 'Tap on the beat', 'Touch each enemy as its ring closes to knock it out.'],
-  [17, 28, 'Drag them along', 'Press the enemy, then keep your thumb on it to the end of the ribbon.'],
+  [17, 28, 'Drag them along', 'Press the white knob, then follow the arrows to the end.'],
   [29, 40, 'Throw the gold ones', 'Press, then swipe the way the arrow points.'],
   [41, 64, 'Put it together', 'Every note you miss is a hit you take.'],
 ];
 const DUO_FIGHT_TIPS: typeof TIPS = [
   [0, 15, 'A thumb for each side', 'Left thumb fights the left half, right thumb the right half.'],
   [16, 21, 'Both at once', 'Tap linked enemies together.'],
-  [22, 32, 'Drag them along', 'Keep your thumb on the enemy, on its own side of the line.'],
+  [22, 32, 'Drag them along', 'Keep your thumb on the white knob, on its own side of the line.'],
   [33, 41, 'Throw the gold ones', 'Press, then swipe the way the arrow points.'],
   [42, 53, 'One holds, one taps', 'Keep hold of one enemy while the other thumb taps.'],
   [54, 64, 'Put it together', 'Every note you miss is a hit you take.'],
@@ -125,7 +126,7 @@ export class Session {
       if (!save.bossMet) this.planTips();
     } else if (o.mode === 'street') {
       // Less movement for players who asked for less flashing.
-      this.road = new Road(sections, this.spb, end, save.settings.reducedFlash ? 0.5 : 1);
+      this.road = new Road(sections, this.spb, end, PACE * (save.settings.reducedFlash ? 0.5 : 1));
       this.fight = this.brawl = new Brawl(this.logic, o.stage.dancer, o.stage, new Floor(this.logic, this.road, save.settings.reducedFlash));
     }
     this.from = o.from ?? 0;
@@ -313,10 +314,12 @@ export class Session {
         // In a boss battle, energy flies to whoever feels this one.
         const target = stage.heartOnScreen(e.note.hue === 0);
         field.hit(e.note, e.judge, e.x, e.y, { target, part: e.part });
+        // The coins of a boss battle come out of the boss.
+        if (e.coins && !this.song.tutorial) field.coins(...(this.duel ? stage.heartOnScreen(true) : [e.x, e.y] as const), e.coins, this.hud.purse);
         const { n } = e.note;
         if (e.judge === 'miss') {
           if (this.fight) {
-            audio.sfx('hurt', { gain: 1.2 });
+            audio.sfx('hurt');
             this.hud.hurt(field.calm);
           } else {
             audio.sfx('miss', { gain: 0.6 });
@@ -336,8 +339,7 @@ export class Session {
         } else audio.sfx(this.duel ? this.soundOf(this.duel, e.note, e.judge === 'good', e.part) : heavy ? 'heavy' : 'punch', { gain, pan });
         stage.hit(heavy ? 0.9 : n.accent ? 0.6 : 0.28);
         const c = this.logic.board.combo;
-        const step = c >= 100 ? 50 : 25;
-        if (c > 0 && c % step === 0 && c !== this.lastMilestone && !this.song.tutorial) {
+        if (milestone(c) && c !== this.lastMilestone && !this.song.tutorial) {
           this.lastMilestone = c;
           this.hud.banner(`${c} COMBO!`);
           stage.confetti(36);
@@ -419,7 +421,7 @@ export class Session {
         else this.hooks.onEnd(this);
       }
     }
-    hud.update(logic.board, this.progress, this.feverOn, this.duel?.hp);
+    hud.update(logic.board, this.progress, this.feverOn, this.duel?.hp, field.flying);
     const t = this.time;
     field.draw(logic, t, this.beat, dt, this.chart.approach);
   }
@@ -501,8 +503,7 @@ export class Session {
     this.knocked = true;
     this.hud.close();
     this.hud.banner('K.O.!', 'fever ko');
-    audio.sfx('heavy', { gain: 1.2 });
-    audio.sfx('burst', { gain: 0.9 });
+    audio.sfx('crash', { gain: 0.9 });
     audio.sfx('cheer', { gain: 0.9 });
     this.field.celebrate();
   }

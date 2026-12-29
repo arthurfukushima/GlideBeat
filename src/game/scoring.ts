@@ -20,6 +20,9 @@ const HURT: Record<Difficulty, number> = { easy: 0.05, normal: 0.11, hard: 0.12 
 const FEVER_GAIN: Record<Judge, number> = { perfect: 1 / 34, great: 1 / 60, good: 0, miss: -0.2 };
 export const FEVER_SECONDS = 10;
 
+/** A combo worth a banner, and a special blow in a street fight: every 25, then every 50. */
+export const milestone = (combo: number) => combo > 0 && combo % (combo >= 100 ? 50 : 25) === 0;
+
 export class ScoreBoard {
   score = 0;
   combo = 0;
@@ -29,6 +32,8 @@ export class ScoreBoard {
   hp: number;
   /** Enemies beaten: one per note, except the ones that got through. */
   kos = 0;
+  /** Coins they dropped. */
+  coins = 0;
   /** 0 to 1. Fills with accurate hits, then drains while Fever is active. */
   fever = 0;
   feverUntil = -1;

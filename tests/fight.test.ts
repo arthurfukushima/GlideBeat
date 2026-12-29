@@ -6,17 +6,19 @@ import { describe, expect, it } from 'vitest';
 import { type Chart, type ChartNote, DIFFICULTIES, type DuoFile, type Hands, type SongFile } from '../src/charts/types.ts';
 import { MOVES } from '../src/dancer/moves.ts';
 import { POSES } from '../src/dancer/poses.ts';
-import { BODIES, Brawl, type Foe, type Hero, type Spot } from '../src/fight/brawl.ts';
+import { BODIES, type Blow, Brawl, type Foe, FOE_POSES, type Happening, type Hero, type Spot } from '../src/fight/brawl.ts';
 import { figure } from '../src/fight/figure.ts';
-import { Floor } from '../src/fight/floor.ts';
-import { Road } from '../src/fight/road.ts';
+import { Floor, WALL } from '../src/fight/floor.ts';
+import { PACE, Road } from '../src/fight/road.ts';
 import { BACK, FOV, HIGH, HORIZON, PITCH, shoulder } from '../src/fight/shoulder.ts';
-import { blowOf, FINISHERS, planStrikes, strikeFor } from '../src/fight/strikes.ts';
+import { blowOf, BLOWS, FINALES, FINISHERS, planStrikes, strikeFor } from '../src/fight/strikes.ts';
 import { Bot, type BotMode } from '../src/game/bot.ts';
 import { makeLayout, toPx } from '../src/game/layout.ts';
 import { type GameEvent, GameLogic } from '../src/game/logic.ts';
-import { ScoreBoard } from '../src/game/scoring.ts';
+import { milestone, ScoreBoard } from '../src/game/scoring.ts';
 import { ALL_SONGS } from '../src/songs/index.ts';
+import { Flair } from '../src/stage/flair.ts';
+import { Fx } from '../src/stage/fx.ts';
 
 const note = (o: Partial<ChartNote> = {}): ChartNote => ({ type: 'tap', t: 2, end: 2, x: 0.5, y: 0.5, num: 1, color: 0, move: '', ...o });
 const chart = (notes: ChartNote[], hands: Hands = 1): Chart => ({ song: 'test', difficulty: 'normal', bpm: 120, approach: 1, notes, ...(hands === 2 ? { hands } : {}) });
@@ -24,7 +26,7 @@ const chart = (notes: ChartNote[], hands: Hands = 1): Chart => ({ song: 'test', 
 const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** A fight without a screen. The hero moves the way the real one does. */
-function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Road | null, calm = false } = {}) {
+function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Road | null, calm = false, effects = null as Flair | null } = {}) {
   const layout = makeLayout(360, 640, mirror, 0, hands, 'street');
   const events: GameEvent[] = [];
   const at: Spot = { x: 0, z: 0 };
@@ -59,11 +61,18 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Ro
     brawl.on(e, { t: g.time, spb: 60 / c.bpm, tier: 0 });
   }, { fight: true });
   const floor = new Floor(g, road, calm);
-  const impact = (x: number, _y: number, z: number) => {
+  const landed: { t: number; note: number; blow: Blow }[] = [];
+  const told: { t: number; what: Happening }[] = [];
+  const impact = (x: number, _y: number, z: number, _power: number, _tint: 0 | 1 | 2, blow: Blow) => {
+    effects?.blow(x, _y, z, _power, _tint, blow);
+    landed.push({ t: g.time, note: g.notes.findLast((l) => l.state === 'done')?.index ?? -1, blow });
     seen.impacts++;
     seen.reach.push(apart(at, { x, z }));
   };
-  const brawl: Brawl = new Brawl(g, hero, { impact, hurt: () => void seen.hurts++, streak: () => {} }, floor);
+  const brawl: Brawl = new Brawl(g, hero, { impact, tell: (what) => {
+    effects?.tell(what);
+    told.push({ t: g.time, what });
+  }, hurt: () => void seen.hurts++, streak: () => {} }, floor);
   /** Places she was sent to without a tap: metres to the closest enemy on its way, before and after, and metres down the street. */
   const sent: { from: number; to: number; ahead: number }[] = [];
   const step = (t: number, dt = 1 / 60) => {
@@ -84,7 +93,7 @@ function arena(c: Chart, { mirror = false, hands = 1 as Hands, road = null as Ro
     for (let t = from; t < to; t += 1 / 60) step(t);
   };
   const foe = (i = 0) => brawl.foes.find((f) => f?.note.index === i) ?? null;
-  return { g, brawl, floor, layout, events, blows, leaps, sent, seen, hero, step, run, foe, px: (n: ChartNote) => toPx(layout, n.x, n.y) };
+  return { g, brawl, floor, layout, landed, told, events, blows, leaps, sent, seen, hero, step, run, foe, px: (n: ChartNote) => toPx(layout, n.x, n.y) };
 }
 
 function play(c: Chart, mode: BotMode, hands: Hands, road: Road | null = null) {
@@ -151,6 +160,8 @@ describe('one enemy', () => {
     expect(a.seen.impacts).toBe(1);
     a.run(2.2, 3.2);
     expect(a.foe()).toBeNull();
+    // It appeared once, and fell apart once.
+    for (const k of ['enter', 'gone']) expect(a.told.filter(({ what }) => what.k === k)).toHaveLength(1);
     expect(a.g.board.hp).toBe(1);
   });
   it('runs up to the hero and hits her when its note is missed, then slips away', () => {
@@ -181,7 +192,8 @@ describe('one enemy', () => {
     }
     expect(a.foe()!.state).toBe('flying');
     expect(a.g.board.kos).toBe(1);
-    expect(FINISHERS).toContain(a.blows.at(-1)!.slice(0, -1));
+    // It is also the last enemy of the song, which gets a special blow.
+    expect(FINALES).toContain(a.blows.at(-1)!.slice(0, -1));
     expect(a.seen.hurts).toBe(0);
   });
   it('breaks free when its ribbon is let go', () => {
@@ -242,13 +254,16 @@ describe.each(SCREENS)('seen over her shoulder at %i x %i', (w, h) => {
         expect(at.y).toBeGreaterThan(0.3);
         expect(at.y).toBeLessThan(1.4);
         // On the road, further from the camera than she is, and not too far for a leap.
-        expect(Math.abs(at.x)).toBeLessThan(1.85);
+        expect(Math.abs(at.x)).toBeLessThan(WALL);
         expect(at.z).toBeLessThan(-0.55);
-        expect(at.z).toBeGreaterThan(-5.5);
+        expect(at.z).toBeGreaterThan(-6.5);
         // Big enough to aim at.
-        expect(view.pixel(at.x, 0, at.z)[1] - view.pixel(at.x, 1.45, at.z)[1]).toBeGreaterThan(l.noteR * 2);
+        expect(view.pixel(at.x, 0, at.z)[1] - view.pixel(at.x, 1.45, at.z)[1]).toBeGreaterThan(l.noteR * 3);
       }
     }
+  });
+  it('leaves room around her: she takes less than half the height of the screen', () => {
+    expect(view.pixel(0, 0, 0)[1] - view.pixel(0, 1.7, 0)[1]).toBeLessThan(h * 0.45);
   });
 });
 
@@ -317,19 +332,21 @@ describe('the hero', () => {
       }
     }
   });
-  it('holds her ground after a blow while the camera catches up, round the enemies on the way', () => {
+  it('finishes a blow, then goes back to the camera, round the enemies on the way', () => {
     // A far one first. The next one stands between that place and the camera.
-    const n = [note({ x: 0.5, y: 0 }), note({ t: 4, end: 4, x: 0.5, y: 0.6 })];
+    const n = [note({ x: 0.5, y: 0 }), note({ t: 4.8, end: 4.8, x: 0.5, y: 0.6 })];
     const a = arena(chart(n));
     a.run(0, 2);
     a.g.down(1, 2, ...a.px(n[0]));
     a.run(2, 2.15);
     expect(a.hero.position.z).toBeLessThan(-3);
-    for (let t = 2.15; t < 3.95; t += 1 / 60) {
+    for (let t = 2.15; t < 4.75; t += 1 / 60) {
       const before = a.hero.position.z;
       a.step(t);
+      // Half a beat is 0.25 s: until then she is in the blow, and stays where it took her.
+      if (t < 2.4 && !a.seen.stunts.length) expect(a.brawl.falling).toBe(0);
       if (t > 2.7 && !a.seen.stunts.length) expect(a.hero.position.z).toBeGreaterThan(before - 0.01);
-      if (t > 3) expect(apart(a.hero.position, a.foe(1)!)).toBeGreaterThan(0.55);
+      if (t > 3.8) expect(apart(a.hero.position, a.foe(1)!)).toBeGreaterThan(0.55);
     }
     expect(a.hero.position.z).toBeGreaterThan(-0.5);
   });
@@ -474,6 +491,13 @@ describe('the road', () => {
   it('has a crossing at every new section', () => {
     expect(road.crossings).toEqual([road.at(8), road.at(24), road.at(40)]);
   });
+  it('stands still in the game for now, with one side street in sight', () => {
+    const still = new Road(sections, 0.5, 50, 0);
+    expect(PACE).toBe(0);
+    for (const t of [-1, 0, 10, 32, 60]) expect([still.at(t), still.speed(t)].map(Math.abs)).toEqual([0, 0]);
+    expect(still.crossings).toHaveLength(1);
+    expect(still.crossings[0]).toBeGreaterThan(5);
+  });
   it('leaves beaten enemies behind, and keeps the others under their notes', () => {
     const notes = [note({ x: 0.2, y: 0.5 }), note({ x: 0.8, y: 0.3, t: 3, end: 3 })];
     const run = (r: Road | null) => {
@@ -507,12 +531,132 @@ it('no longer moves or turns her once the song is over', () => {
   expect(apart(a.hero.position, place)).toBeLessThan(0.01);
 });
 
+describe('what can be seen of it', () => {
+  it('leaves room around the targets that are still to come', () => {
+    const n = [note({ x: 0.5, y: 0.5 }), note({ type: 'slider', t: 2.2, end: 3, x: 0.1, y: 0.9, path: [[0.1, 0.9], [0.9, 0.9]] })];
+    const a = arena(chart(n));
+    const [near, far] = [a.floor.spot(a.g.notes[0], 2), { x: 0, z: -9 }];
+    expect(a.floor.room(near.x, 0.9, near.z, 1.9)).toBeCloseTo(0.35);
+    expect(a.floor.room(far.x, 4, far.z, 1.9)).toBe(1);
+    // The far end of a ribbon counts as well, and nothing that is not to be seen yet.
+    const end = a.floor.spot(a.g.notes[1], 3);
+    expect(a.floor.room(end.x, 0.5, end.z, 1.9)).toBeLessThan(0.5);
+    expect(a.floor.room(end.x, 0.5, end.z, 0.5)).toBe(1);
+    a.g.down(1, 2, ...a.px(n[0]));
+    expect(a.floor.room(near.x, 0.9, near.z, 2)).toBeGreaterThan(0.35);
+  });
+  it('has every enemy on its feet well before its beat, and in its place', () => {
+    const notes = Array.from({ length: 40 }, (_, i) => note({ t: 2 + i, end: 2 + i, x: (i % 5) / 4, y: (i % 3) / 2, ...(i % 7 === 3 ? { type: 'flick', dir: 0 } : {}) }));
+    const a = arena(chart(notes));
+    const how = new Set<string>();
+    let most = 0;
+    for (let t = 0; t < 42; t += 1 / 60) {
+      a.step(t);
+      for (const f of a.brawl.foes) {
+        if (f?.state !== 'coming') continue;
+        how.add(f.entrance);
+        most = Math.max(most, f.y);
+        if (f.note.n.t - t < 0.8) expect([f.y, f.tilt].map(Math.abs)).toEqual([0, 0]);
+        if (f.note.n.type === 'flick') expect(f.entrance).toBe('drop');
+      }
+    }
+    expect([...how].sort()).toEqual(['drop', 'roll', 'run', 'vault']);
+    expect(most).toBeGreaterThan(2);
+  });
+  it('stands an enemy in the same place whenever it is asked, so a pause changes nothing', () => {
+    const late = arena(chart([note({ type: 'flick', dir: 0, x: 0.3 })]));
+    const early = arena(chart([note({ type: 'flick', dir: 0, x: 0.3 })]));
+    early.run(0, 0.7);
+    early.step(0.71);
+    late.step(0.71);
+    const at = ({ x, y, z, tilt }: Foe) => [x, y, z, tilt];
+    at(early.foe()!).forEach((v, i) => expect(v).toBeCloseTo(at(late.foe()!)[i], 5));
+    expect(early.foe()!.y).toBeGreaterThan(0.1);
+  });
+  it('strikes back in more than one way, and says so beforehand', () => {
+    const notes = Array.from({ length: 20 }, (_, i) => note({ t: 2 + i, end: 2 + i }));
+    const a = arena(chart(notes));
+    const seen = new Map<number, string[]>();
+    for (let t = 0; t < 10; t += 1 / 60) {
+      a.step(t);
+      for (const f of a.brawl.foes) if (f && f.note.n.t - t < 0.16) seen.set(f.note.index, [...new Set([...(seen.get(f.note.index) ?? []), f.pose])]);
+    }
+    const winds = new Set([...seen.values()].map((p) => p[0].replace(/R$/, '')));
+    expect(winds.size).toBeGreaterThan(1);
+    for (const w of winds) expect(['windup', 'loadHook', 'loadKick']).toContain(w);
+  });
+  it('knocks an enemy over in a way that fits the blow, and gold ones still go where they are swiped', () => {
+    const flown = (o: Partial<ChartNote>) => {
+      const n = note(o);
+      const a = arena(chart([n, note({ t: 2.3, end: 2.3, x: 1, y: 1 })]));
+      a.run(0, 2);
+      const [x, y] = a.px(n);
+      a.g.down(1, 2, x, y);
+      if (n.type === 'flick') a.g.move(1, 2.01, x + Math.cos(n.dir!) * 90, y + Math.sin(n.dir!) * 90);
+      const f = a.foe()!;
+      const poses: string[] = [];
+      for (let t = 2; t < 2.45; t += 1 / 60) {
+        a.step(t);
+        if (poses.at(-1) !== f.pose) poses.push(f.pose);
+      }
+      return { f, poses, blow: a.landed[0].blow, from: a.floor.spot(a.g.notes[0], 2) };
+    };
+    const right = flown({ type: 'flick', dir: 0 });
+    expect(right.f.x).toBeGreaterThan(right.from.x + 1);
+    expect(right.blow.style).toBe('slash');
+    expect(right.poses.at(-1)).toMatch(/^flungSpin/);
+    const down = flown({ type: 'flick', dir: Math.PI / 2 });
+    expect(down.blow.style).toBe('slam');
+    expect(down.poses.at(-1)).toMatch(/^flungFlat/);
+    for (const { poses } of [right, down]) expect(poses.some((p) => /^(headSnap|gut|reel|buckle)/.test(p))).toBe(true);
+    expect(Math.hypot(right.blow.way.x, right.blow.way.z)).toBeCloseTo(1);
+  });
+  it('ends ribbons, milestones and the song with a special blow, but only with time for it', () => {
+    expect([0, 24, 25, 50, 75, 100, 125, 150, 200].filter(milestone)).toEqual([25, 50, 75, 100, 150, 200]);
+    const taps = (gap: number) => play(chart(Array.from({ length: 27 }, (_, i) => note({ t: 2 + i * gap, end: 2 + i * gap, x: i % 2, y: (i % 3) / 2 }))), 'perfect', 1);
+    const special = (a: ReturnType<typeof arena>) => a.landed.filter((l) => l.blow.finale).map((l) => l.note);
+    expect(special(taps(0.6))).toEqual([24, 26]);
+    expect(special(taps(0.3))).toEqual([26]);
+    const ribbon = (rest: number) => play(chart([note({ type: 'slider', end: 3, x: 0.2, path: [[0.2, 0.5], [0.8, 0.5]] }), note({ t: 3 + rest, end: 3 + rest })]), 'perfect', 1);
+    expect(special(ribbon(0.6))).toEqual([0, 1]);
+    expect(special(ribbon(0.25))).toEqual([1]);
+  });
+  it('never has more to draw than fits, even in the densest map', () => {
+    const [, , , c] = maps.filter((m) => m[2] === 1).reduce((a, b) => {
+      const busy = (m: (typeof maps)[number]) => m[3].notes.length / m[3].notes.at(-1)!.end;
+      return busy(b) > busy(a) ? b : a;
+    });
+    const fx = new Fx(new THREE.Texture());
+    const joints = figure('guard').map((p) => p.clone());
+    const flair = new Flair(fx, { joints });
+    flair.start();
+    flair.tier = 3;
+    const a = arena(c, { effects: flair });
+    const bot = new Bot(a.g, 'perfect');
+    let most = 0;
+    for (let t = 0; t < Math.min(60, c.notes.at(-1)!.end); t += 1 / 60) {
+      for (const b of bot.step(t)) {
+        if (b.k === 'down') a.g.down(0, t, b.x, b.y);
+        else if (b.k === 'move') a.g.move(0, t, b.x, b.y);
+        else a.g.up(0, t);
+      }
+      a.step(t);
+      fx.begin(1 / 60, t, t);
+      flair.draw(1 / 60, a.brawl.foes, 0);
+      fx.end();
+      most = Math.max(most, fx.mesh.count);
+    }
+    expect(most).toBeGreaterThan(60);
+    expect(most).toBeLessThan(330);
+  });
+});
+
 const read = <T>(id: string, name: string) => JSON.parse(readFileSync(new URL(`../public/songs/${id}/${name}.json`, import.meta.url), 'utf8')) as T;
 const maps = ALL_SONGS.filter((s) => !s.loop).flatMap((s) => {
   const [one, two] = [read<SongFile>(s.id, 'chart'), read<DuoFile>(s.id, 'duo')];
   return DIFFICULTIES.flatMap((d) => ([[1, one], [2, two]] as const).flatMap(([hands, f]) => {
     const c = f.charts[d];
-    return c ? [[s.id, d, hands, c, new Road(one.sections, 60 / c.bpm, c.notes.at(-1)!.end)] as const] : [];
+    return c ? [[s.id, d, hands, c, new Road(one.sections, 60 / c.bpm, c.notes.at(-1)!.end, PACE)] as const] : [];
   }));
 });
 
@@ -545,7 +689,7 @@ describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c, road) => {
     }
     // Every leap is quick, and with one thumb every blow connects.
     for (const l of a.leaps) expect(l.seconds).toBeLessThanOrEqual(0.5);
-    if (hands === 1) expect(Math.max(...a.seen.reach)).toBeLessThan(1.05);
+    if (hands === 1) expect(Math.max(...a.seen.reach)).toBeLessThan(1.1);
     // Somersaults are over before the next beat.
     for (const s of a.seen.stunts) {
       const next = c.notes.find((n) => n.t > s.t);
@@ -556,7 +700,9 @@ describe.each(maps)('%s %s, %i hand(s)', (_id, _d, hands, c, road) => {
 
 it('only uses poses and finishers that exist', () => {
   for (const f of FINISHERS) for (const s of ['L', 'R']) expect(MOVES[f + s]?.blow).toBe(true);
-  for (const p of ['guard', 'march', 'marchR', 'runA', 'runAR', 'windup', 'windupR', 'cross', 'crossR', 'hurt', 'hurtR', 'flung', 'powerFists', 'down']) {
+  for (const f of FINALES) for (const s of ['L', 'R']) expect(MOVES[f + s]?.blow, f).toBe(true);
+  for (const b of Object.keys(BLOWS)) expect(MOVES[b] ?? MOVES[`${b}L`], b).toBeDefined();
+  for (const p of [...FOE_POSES.flatMap((q) => [q, `${q}R`]), 'down']) {
     expect(POSES[p], p).toBeDefined();
     for (const j of figure(p)) expect(Number.isFinite(j.x + j.y + j.z), p).toBe(true);
   }

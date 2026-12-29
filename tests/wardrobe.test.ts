@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { HAIR_MOVES } from '../src/dancer/hair.ts';
-import { choices, choose, cleanOutfit, defaultOutfit, goWith, HAIR_COLOURS, hairOf, HAIRSTYLES, type Outfit, meshesOf, type Piece, pieces, shown, SLOTS, visible, without, worn } from '../src/dancer/wardrobe.ts';
+import { choices, choose, cleanOutfit, defaultOutfit, goWith, HAIR_COLOURS, hairOf, HAIRSTYLES, type Outfit, meshesOf, type Piece, pieces, shown, SLOTS, starterOutfit, visible, without, worn } from '../src/dancer/wardrobe.ts';
 import { wearFrom } from '../src/dev/wear.ts';
 import { STYLE_TABS, styleSheet, type StyleTab } from '../src/ui/screens.ts';
 
@@ -57,6 +57,13 @@ describe('saved outfits', () => {
     expect(cleanOutfit(JSON.parse(JSON.stringify(outfit)))).toEqual(outfit);
     expect(hairOf(outfit)).toMatchObject({ style: { id: 'braid' }, colour: { id: 'mint' } });
     expect(worn(outfit, 'top').colour?.id).toBe('coral');
+  });
+
+  it('has a look for new players: a black bob, a yellow T-shirt, blue shorts and black gloves', () => {
+    const outfit = starterOutfit();
+    expect(cleanOutfit(JSON.parse(JSON.stringify(outfit)))).toEqual(outfit);
+    expect(hairOf(outfit)).toMatchObject({ style: { name: 'Short bob' }, colour: { name: 'Black' } });
+    expect(shown(outfit).map(({ piece, colour }) => [piece.name, colour?.name].join())).toEqual(['T-shirt,Lemon', 'None,', 'Shorts,Denim', 'Sneakers,Brown', 'Gloves,Black']);
   });
 
   it('loads one from before there were dresses and gloves unchanged', () => {
@@ -143,9 +150,9 @@ describe('pieces that affect each other', () => {
   const strap = (names: string[]) => names.filter((n) => n.startsWith('suspenders'));
 
   it('leave everything else as it is', () => {
-    expect(show('tee', 'pants')).toEqual(['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines', 'pants', 'pants_top', 'pants_lines', 'pants_top_lines']);
+    expect(show('tee', 'pants')).toEqual(['tee', 'tee_lines', 'tee_hem', 'tee_hem_lines', 'skin_arms', 'pants', 'pants_top', 'pants_lines', 'pants_top_lines']);
     expect(show('none', 'none')).toEqual([...pieces('top')[0].meshes, ...pieces('bottom')[0].meshes]);
-    expect(show('tee', 'pants', 'sundress')).toEqual(['sundress', 'skin_top', 'skin_fold', 'skin_vest', 'lines_shoulders', 'pants', 'pants_top', 'pants_lines', 'pants_top_lines']);
+    expect(show('tee', 'pants', 'sundress')).toEqual(['sundress', 'skin_bare', 'skin_bare_vest', 'lines_shoulders', 'pants', 'pants_top', 'pants_lines', 'pants_top_lines']);
   });
 
   it('let the shorts take the T-shirt in, and the long pants not', () => {
@@ -212,7 +219,7 @@ describe('gloves and boots', () => {
     }
   });
 
-  it('are not worn by new players, nor after loading an outfit without them or with others', () => {
+  it('are not put on by loading an outfit without them or with others', () => {
     expect(defaultOutfit().worn).toMatchObject({ shoes: 'sneakers', gloves: 'none' });
     for (const gloves of [undefined, null, 'boots', 'mittens', 3]) expect(cleanOutfit({ worn: { top: 'sports', bottom: 'shorts', shoes: 'boots', gloves } }).worn).toEqual({ top: 'sports', dress: 'none', bottom: 'shorts', shoes: 'boots', gloves: 'none' });
     expect(cleanOutfit({ worn: { gloves: 'gloves' }, colours: { gloves: 'orange' } })).toEqual(on({ gloves: 'gloves' }));
