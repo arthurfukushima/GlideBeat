@@ -5,6 +5,8 @@ import { drum, fm, SR, type Stereo } from './dsp.ts';
 export type Sfx =
   | 'tap' | 'flick' | 'slide' | 'end' | 'miss'
   | 'punch' | 'light' | 'heavy' | 'block' | 'dodge' | 'hurt' | 'ui' | 'back' | 'fever' | 'count' | 'go' | 'cheer' | 'star' | 'tick'
+  // The reward after a song, and the shop.
+  | 'coin' | 'xp' | 'level' | 'buy'
   // Powers of a boss battle.
   | 'zap' | 'burst' | 'shield' | 'beam' | 'launch' | 'dive' | 'crash' | 'shatter' | 'rise' | 'gone';
 
@@ -60,7 +62,7 @@ function knock(b: Stereo, f: number, seconds: number, gain: number) {
 /** Only made for a boss battle: they take a while. */
 export const POWERS: readonly Sfx[] = ['zap', 'burst', 'shield', 'beam', 'launch', 'dive', 'crash', 'shatter', 'rise', 'gone'];
 /** Length of the ones that last longer than half a second. */
-export const SECONDS: Partial<Record<Sfx, number>> = { cheer: 2.2, fever: 1.4, burst: 0.9, beam: 0.8, launch: 1.3, dive: 1.2, crash: 1.5, shatter: 1.7, rise: 1.7, gone: 1.6 };
+export const SECONDS: Partial<Record<Sfx, number>> = { cheer: 2.2, fever: 1.4, level: 2, buy: 0.9, burst: 0.9, beam: 0.8, launch: 1.3, dive: 1.2, crash: 1.5, shatter: 1.7, rise: 1.7, gone: 1.6 };
 
 export const SFX: Record<Sfx, (b: Stereo) => void> = {
   // Hits and misses are for the thumb, not for the ear: the music has the stage. They stay 15 dB and more below it.
@@ -91,6 +93,19 @@ export const SFX: Record<Sfx, (b: Stereo) => void> = {
     // Crowd-like wash made from many short noisy claps.
     for (let i = 0; i < 150; i++) drum(b, 'clap', 0.03 + Math.random() * 1.7, 0.08 + 0.12 * Math.random());
     drum(b, 'crash', 0, 0.9);
+  },
+  coin: (b) => [95, 100].forEach((m, i) => fm(b, i * 0.05, 0.03, m, 0.7, 0, { ratio: 3, index: 0.5, decay: 0.12 + i * 0.1, gain: 0.13 })),
+  xp: (b) => fm(b, 0, 0.03, 79, 0.7, 0, { ratio: 2, index: 1, decay: 0.12, gain: 0.2 }),
+  // Up a chord, and then the whole of it.
+  level: (b) => {
+    [60, 64, 67, 72].forEach((m, i) => fm(b, i * 0.09, 0.08, m, 0.8, 0, { ratio: 2, index: 1.6, decay: 0.25, gain: 0.24 }));
+    for (const [i, m] of [60, 67, 72, 76, 79, 84].entries()) fm(b, 0.38, 0.5, m, 0.8, (i % 2) * 0.8 - 0.4, { ratio: 2, index: 1.4, decay: 1.1, gain: 0.15 });
+    drum(b, 'crash', 0.38, 0.5);
+    drum(b, 'kick', 0.38, 0.6);
+  },
+  buy: (b) => {
+    [95, 100].forEach((m, i) => fm(b, i * 0.06, 0.03, m, 0.7, 0, { ratio: 3, index: 0.5, decay: 0.2, gain: 0.15 }));
+    [72, 76, 79, 84].forEach((m, i) => fm(b, 0.12 + i * 0.06, 0.1, m, 0.7, i * 0.3 - 0.45, { ratio: 2, index: 1, decay: 0.4, gain: 0.16 }));
   },
   // Spells come on the beat as well, so they are as soft as blows, only longer.
   zap: (b) => { knock(b, 520, 0.09, 0.1); drop(b, 0, 0.16, 900, 240, 0.07); rush(b, 0, 0.2, 1500, 500, 0.05, 0.1); },

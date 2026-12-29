@@ -13,23 +13,31 @@ describe('a save', () => {
     expect(restore(stored)).toMatchObject({ mode: 'street', hands: 1, outfit: starterOutfit() });
   });
 
-  it('from before gets the new defaults once, and keeps everything else', () => {
-    const old = { settings: { music: 0.4, offset: 25 }, best, tutorialDone: true, lastDifficulty: 'hard', hands: 1, mode: 'dance', bossMet: true, outfit: defaultOutfit() };
+  it('from before starts fresh once, and keeps scores and settings', () => {
+    const outfit = { ...defaultOutfit(), hair: 'braid', colours: { tee: 'navy' } };
+    const old = { settings: { music: 0.4, offset: 25 }, best, tutorialDone: true, lastDifficulty: 'hard', hands: 1, mode: 'dance', bossMet: true, outfit, xp: 900, gold: 900, owned: ['hair:braid'] };
     const save = restore(old);
-    expect(save).toMatchObject({ mode: 'street', outfit: starterOutfit(), best, tutorialDone: true, lastDifficulty: 'hard', bossMet: true });
+    expect(save).toMatchObject({ mode: 'street', outfit: starterOutfit(), best, tutorialDone: true, lastDifficulty: 'hard', bossMet: true, xp: 0, gold: 0, owned: [] });
     expect(save.settings).toMatchObject({ music: 0.4, offset: 25, sfx: 0.6 });
-    // From then on it is up to the player, even if that is the old look.
-    Object.assign(save, { mode: 'dance', outfit: defaultOutfit() });
-    expect(next(save)).toMatchObject({ mode: 'dance', outfit: defaultOutfit() });
+    // From then on it is up to the player.
+    Object.assign(save, { mode: 'dance', xp: 500, gold: 70, owned: ['hair:long', 'piece:pants'], outfit: { ...starterOutfit(), hair: 'long', worn: { ...starterOutfit().worn, bottom: 'pants' } } });
+    expect(next(save)).toEqual(save);
   });
 
-  it.each([{ hair: 'braid' }, { hairColour: 'pink' }, { worn: { ...defaultOutfit().worn, shoes: 'none' } }, { under: 'pants' }, { colours: { tee: 'navy' } }])('keeps a look of the player: %j', (own) => {
-    const outfit = { ...defaultOutfit(), ...own };
-    expect(restore({ mode: 'boss', outfit })).toMatchObject({ mode: 'street', outfit });
+  it('from after the first new defaults keeps the mode, and loses the look', () => {
+    expect(restore({ defaults: 1, mode: 'dance', outfit: { ...starterOutfit(), hair: 'braid' } })).toMatchObject({ defaults: 2, mode: 'dance', outfit: starterOutfit() });
+  });
+
+  it.each([{ xp: 'a', gold: null, owned: 'all', seen: 3 }, { xp: -5, gold: NaN, owned: [7, 'piece:cape'], seen: {} }])('repairs broken numbers and goods: %j', (broken) => {
+    expect(restore({ defaults: 2, ...broken })).toMatchObject({ xp: 0, gold: 0, owned: [], seen: { songs: 1, shop: 1 } });
+  });
+
+  it('takes off what was never bought', () => {
+    expect(restore({ defaults: 2, outfit: { ...defaultOutfit(), colours: { tee: 'navy' } }, owned: ['piece:pants'] }).outfit).toMatchObject({ hair: 'bob', hairColour: 'black', worn: { bottom: 'pants' }, colours: { tee: 'lemon' } });
   });
 
   it('goes back to one hand while two can not be picked, and keeps its scores', () => {
-    for (const defaults of [undefined, 1]) expect(restore({ defaults, hands: 2, best })).toMatchObject({ hands: 1, best });
+    for (const defaults of [undefined, 1, 2]) expect(restore({ defaults, hands: 2, best })).toMatchObject({ hands: 1, best });
   });
 
   it('remembers the last song, also from when songs were counted', () => {
@@ -42,6 +50,8 @@ describe('a save', () => {
     save.outfit.colours.tee = 'navy';
     save.best.x = best['last-bell:hard:duo'];
     save.settings.music = 0;
-    expect(restore({})).toMatchObject({ outfit: starterOutfit(), best: {}, settings: { music: 0.85 } });
+    save.owned.push('hair:long');
+    save.seen.shop = 9;
+    expect(restore({})).toMatchObject({ outfit: starterOutfit(), best: {}, settings: { music: 0.85 }, owned: [], seen: { songs: 1, shop: 1 } });
   });
 });

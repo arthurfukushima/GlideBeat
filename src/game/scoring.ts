@@ -32,6 +32,8 @@ export class ScoreBoard {
   hp: number;
   /** Enemies beaten: one per note, except the ones that got through. */
   kos = 0;
+  /** Coins they dropped. */
+  coins = 0;
   /** 0 to 1. Fills with accurate hits, then drains while Fever is active. */
   fever = 0;
   feverUntil = -1;
