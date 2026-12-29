@@ -573,6 +573,8 @@ Test pages, with the dev server running, all under `/dev-poses.html`:
 | `?dance` | All hairstyles dancing. `?dance=spinR,kickL` shows moves as rows of pictures |
 | `?colours` | All colours. `?colours=tee` for one piece |
 
+`/dev-moves.html` (`npm run moves`) plays every animation, from any angle and frame by frame, in any clothes.
+
 On all of them, `&wear=tee:navy,pants,none` and `&hair=bob:pink` choose what she wears. With a dress it is `&wear=sundress:sky,none,sandals`; the second is what she has under it. Gloves are a fourth value that can be left out: `&wear=sports,shorts,boots,gloves:sky`.
 
 ### Before calling a piece or hairstyle done

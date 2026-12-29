@@ -149,6 +149,16 @@ blender -b --factory-startup -P art/dancer/build.py     # under a minute, longer
 
 While the dev server runs, `/dev-poses.html` shows every pose at once. `?only=point,kick` enlarges some of them, `&yaw=90` turns the camera, `?dance` shows all hairstyles dancing, `?colours` every hair colour, and `?turnaround` the views of the drawings.
 
+### Look at her animations
+
+```
+npm run moves
+```
+
+This opens a viewer with everything she can do: idling, dance moves, street fight blows, all pairs of the boss battle and every still pose. It is not part of the game. Drag to turn the camera, scroll to zoom, drag with the right button to move it. Space plays, left and right go frame by frame, up and down change the animation. Tempo, timing, Fever, hairstyle and clothes can be changed at the bottom.
+
+**Copy for Claude** copies one line with the animation, frame, pose, angle and outfit, to paste with what should change. When the code changes, the page reloads at the same frame. New moves, blows and poses appear by themselves (`src/dev/clips.ts`). Street fight blows are shown on the spot, without the leap to the enemy.
+
 ## Change the street fight
 
 - HP lost and won back: `HURT` and `HEAL` in `src/game/scoring.ts`.
