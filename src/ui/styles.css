@@ -51,6 +51,7 @@ button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulat
 #shade.on { opacity: 1; }
 #screens { position: absolute; inset: 0; pointer-events: none; }
 #screens > * { pointer-events: auto; }
+#screens.dragging, #screens.dragging * { cursor: grabbing; }
 #loot { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
 /* ------------------------------------------------ screens */
@@ -145,7 +146,13 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 58px; padding: 8px 14px; border-radius: 16px; background: #0d1136d9; font-size: 17px; }
 .credit { margin: 8px 0 0; color: var(--muted); font-size: 14px; line-height: 1.35; text-align: center; }
 .field small { display: block; color: var(--muted); font-size: 14px; line-height: 1.25; }
-input[type='range'] { width: 46%; height: 34px; accent-color: var(--cyan); }
+/* As tall as its row, so it is easy to grab. A finger that drifts up or down keeps hold of it. */
+input[type='range'] { --knob: 28px; --track: linear-gradient(90deg, var(--cyan) calc(var(--knob) / 2 + (100% - var(--knob)) * var(--v)), #39407c 0); appearance: none; flex: none; width: 55%; height: 58px; margin: -8px 0; background: none; cursor: pointer; touch-action: none; }
+/* A browser drops a rule with a part it doesn't know, so each has its own. */
+input[type='range']::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--track); }
+input[type='range']::-moz-range-track { height: 8px; border-radius: 4px; background: var(--track); }
+input[type='range']::-webkit-slider-thumb { appearance: none; width: var(--knob); height: var(--knob); margin-top: -10px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px #05040f99; }
+input[type='range']::-moz-range-thumb { width: var(--knob); height: var(--knob); border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 6px #05040f99; }
 .switch { appearance: none; flex: none; width: 54px; height: 32px; margin: 0; border-radius: 16px; background: #39407c; position: relative; transition: background 0.2s; }
 .switch::after { content: ''; position: absolute; left: 4px; top: 4px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform 0.2s; }
 .switch:checked { background: #18b8d8; }

@@ -244,7 +244,7 @@ export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, mode: Mode
 }
 
 const slider = (k: string, label: string, v: number) => `
-  <label class="field"><span>${label}</span><input type="range" min="0" max="1" step="0.05" value="${v}" data-set="${k}" /></label>`;
+  <label class="field"><span>${label}</span><input type="range" min="0" max="1" step="0.05" value="${v}" style="--v:${v}" data-set="${k}" /></label>`;
 const toggle = (k: string, label: string, hint: string, v: boolean) => `
   <label class="field"><span>${label}<small>${hint}</small></span><input type="checkbox" class="switch" ${v ? 'checked' : ''} data-set="${k}" /></label>`;
 
