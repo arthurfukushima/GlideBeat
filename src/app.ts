@@ -16,6 +16,7 @@ import { missing, owns, pieceKey, wearable } from './meta/shop.ts';
 import type { Section } from './music/score.ts';
 import { MENU, SONGS, type SongDef, TUTORIAL } from './songs/index.ts';
 import { type Shot, Stage } from './stage/stage.ts';
+import { dragScroll, dragSliders } from './ui/drag.ts';
 import { Hud } from './ui/hud.ts';
 import { Loot } from './ui/loot.ts';
 import { RewardShow } from './ui/rewards.ts';
@@ -698,6 +699,8 @@ export class App {
       grip.x = e.clientX;
     });
     for (const type of ['pointerup', 'pointercancel'] as const) addEventListener(type, (e) => { if (grip?.id === e.pointerId) grip = null; });
+    dragScroll(this.screens);
+    dragSliders(this.screens);
     // A mouse wheel scrolls the rows sideways.
     this.screens.addEventListener('wheel', (e) => {
       const row = (e.target as HTMLElement).closest('.rack');
@@ -707,6 +710,7 @@ export class App {
       const el = e.target as HTMLInputElement;
       const k = el.dataset.set as keyof Settings | undefined;
       if (!k) return;
+      if (el.type === 'range') el.style.setProperty('--v', el.value);
       const s = save.settings as unknown as Record<string, unknown>;
       s[k] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
       persist();
