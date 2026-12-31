@@ -1,6 +1,7 @@
 import type { Difficulty, DuoFile, Hands, SongFile } from './charts/types.ts';
 import { DIFFICULTIES } from './charts/types.ts';
 import { audio } from './core/audio.ts';
+import { buzz } from './core/haptics.ts';
 import { bestKey, buy, dailySong, earn, finishDaily, type Mode, persist, recordBest, save, type Settings } from './core/store.ts';
 import type { BotMode } from './game/bot.ts';
 import { makeLayout } from './game/layout.ts';
@@ -760,6 +761,7 @@ export class App {
       if (k === 'quality') this.stage.setQuality(save.settings.quality);
       if (k === 'leftHanded' || k === 'bossBehind') this.resize();
       if (k === 'sfx') audio.sfx('tap');
+      if (k === 'vibration') buzz('heavy');
     });
   }
 

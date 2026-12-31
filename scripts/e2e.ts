@@ -7,6 +7,7 @@
 //   - the setting for where the boss battle takes place, before and after a reload
 //   - a dance and a fight without input, which have to fail
 //   - the menus, pause/resume, settings, calibration and a genuine touch in the warm-up, which is where a first tap leads
+//   - vibration: what a tap, a drag, a flick and a miss feel like, the warm-up, the switch for it, and none for the scripted thumb
 //   - dragging the lists and volume sliders of the menus, with a mouse and with a finger
 //   - a first start: one tap to the warm-up, Skip, and the title from then on. Also with a warm-up that can't be loaded
 //   - a start with data from before the street was the default: look, mode and hands
@@ -34,7 +35,7 @@ import { EVERYTHING } from '../src/meta/shop.ts';
 import { SONGS, type SongDef } from '../src/songs/index.ts';
 
 declare global {
-  interface Window { __gb: { app: App; audio: typeof audio; save: typeof save } }
+  interface Window { __gb: { app: App; audio: typeof audio; save: typeof save }; buzzes: VibratePattern[] }
 }
 
 const port = Number(process.env.E2E_PORT ?? 5310);
@@ -50,8 +51,13 @@ const SETTLED = { defaults: 2, tutorialDone: true, xp: xpFor(20), gold: 500, own
 /** Data without the mark of the new defaults, and from before there was a shop. */
 const UNMARKED = { defaults: undefined, xp: undefined, gold: undefined, owned: undefined, seen: undefined, outfit: undefined };
 
-const open = async (b: Browser, name: string, query: string, size = { width: 360, height: 640 }, saved: object = {}) => {
-  const ctx = await b.newContext({ viewport: size, hasTouch: true });
+const open = async (b: Browser, name: string, query: string, size = { width: 360, height: 640 }, saved: object = {}, hasTouch = true) => {
+  const ctx = await b.newContext({ viewport: size, hasTouch });
+  // Stands in for the motor of a phone, and writes down what it is told.
+  await ctx.addInitScript(() => {
+    window.buzzes = [];
+    navigator.vibrate = (x) => window.buzzes.push(x as VibratePattern) > 0;
+  });
   // Low graphics: this suite checks behaviour, and many pages share one GPU.
   await ctx.addInitScript((start) => localStorage.setItem('glidebeat.v1', JSON.stringify({ settings: { quality: 'low' }, ...start, ...JSON.parse(localStorage.getItem('glidebeat.v1') ?? '{}') })), { ...SETTLED, ...saved });
   const p = await ctx.newPage();
@@ -409,6 +415,120 @@ async function menus(b: Browser) {
   check(await p.locator('.title [data-act=play-menu]').isVisible(), 'menus: a second visit does not start with the title');
   console.log(`menus                  touch ${first.judge} (${first.err?.toFixed(0)} ms), calibration ${offset} ms, settings kept`);
   await p.context().close();
+}
+
+/** Hits and misses can be felt on a phone, unless the player switches that off. */
+async function vibration(b: Browser) {
+  const p = await open(b, 'vibration', '');
+  const cdp = await p.context().newCDPSession(p);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number }[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  /** What the phone was told since the last time. */
+  const felt = async (what: string, ...want: VibratePattern[]) => {
+    const got = JSON.stringify(await p.evaluate(() => window.buzzes.splice(0)));
+    check(got === JSON.stringify(want), `vibration: ${what} felt like ${got} instead of ${JSON.stringify(want)}`);
+  };
+  const due = (t: number) => p.waitForFunction((t) => window.__gb.app.session!.time >= t, t, { polling: 4, timeout: 30_000 });
+  /** A note, and where its ball is by now. */
+  const note = (i: number) => p.evaluate((i) => {
+    const { logic, time } = window.__gb.app.session!, l = logic.notes[i], [x, y] = logic.ball(l, time);
+    return { x, y, time, t: l.n.t, end: l.n.end, dir: l.n.dir ?? 0, judge: l.judge, type: l.n.type };
+  }, i);
+  const first = (type: string) => p.evaluate((type) => window.__gb.app.session!.logic.notes.findIndex((l) => l.n.type === type), type);
+  /** Taps a note and returns what that should feel like. */
+  const tap = async (i: number) => {
+    const { x, y, t } = await note(i);
+    await due(t - 0.03);
+    await touch('touchStart', { x, y });
+    await touch('touchEnd');
+    const { judge } = await note(i);
+    check(!!judge && judge !== 'miss', `vibration: note ${i} was ${judge}`);
+    return judge === 'perfect' ? 18 : 12;
+  };
+  const enter = async (to: string) => {
+    await p.tap('[data-act=enter]');
+    await p.tap(`[data-act=${to}]`);
+  };
+  const playing = () => p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 30_000 });
+  const flip = '[data-set=vibration]', on = () => p.isChecked(flip);
+
+  await enter('tutorial');
+  await playing();
+  await felt('the menu');
+  await felt('a tap in the warm-up', await tap(0));
+  await p.tap('.hud-skip');
+  await p.waitForSelector('.select');
+  await felt('Skip', 0);
+
+  await p.tap('.d-easy');
+  await p.tap('[data-act=start]');
+  await playing();
+  await felt('a tap', await tap(0));
+  await due((await note(1)).t + 0.25);
+  await felt('a miss', [24, 50, 24]);
+
+  const drag = await first('slider'), track = await note(drag);
+  await due(track.t - 0.03);
+  await touch('touchStart', track);
+  const head = (await note(drag)).judge === 'perfect' ? 18 : 12;
+  for (let now = await note(drag); now.time < track.end + 0.02; now = await note(drag)) await touch('touchMove', now);
+  await touch('touchEnd');
+  const tail = await p.evaluate(() => window.__gb.app.session!.logic.board.counts);
+  check(tail.miss === 1, `vibration: the drag was dropped (${JSON.stringify(tail)})`);
+  await felt('a drag, without its ticks', head, 30);
+
+  const swipe = await first('flick'), arrow = await note(swipe);
+  await p.evaluate((t) => window.__gb.app.session!.logic.skipTo(t - 0.001), arrow.t);
+  await touch('touchStart', { x: 20, y: 600 });
+  await touch('touchEnd');
+  await felt('a touch beside everything');
+  await due(arrow.t - 0.03);
+  await touch('touchStart', arrow);
+  await touch('touchMove', { x: arrow.x + Math.cos(arrow.dir) * 60, y: arrow.y + Math.sin(arrow.dir) * 60 });
+  await touch('touchEnd');
+  await felt('a flick', 30);
+  await p.tap('[data-act=pause]');
+  await felt('pausing', 0);
+  await p.tap('.card [data-act=quit]');
+  await p.waitForSelector('.select');
+  await felt('quitting', 0);
+
+  await p.tap('[data-act=settings]');
+  check(await on(), 'vibration: off at first');
+  await p.tap(flip);
+  await felt('switching it off');
+  await p.tap(flip);
+  await felt('switching it on', 30);
+  await p.tap(flip);
+  await p.reload();
+  await p.waitForFunction(() => !!window.__gb);
+  await enter('settings');
+  check(!(await on()), 'vibration: on again after a reload');
+  await p.tap('[data-act=close-settings]');
+  await p.tap('[data-act=play-menu]');
+  await p.tap('[data-act=start]');
+  await playing();
+  await tap(0);
+  await due((await note(1)).t + 0.25);
+  check((await note(1)).judge === 'miss', 'vibration: nothing was missed with it off');
+  await p.tap('[data-act=pause]');
+  await felt('a song with it off');
+  await p.context().close();
+
+  const mouse = await open(b, 'vibration, mouse', '', undefined, {}, false);
+  await mouse.click('[data-act=enter]');
+  await mouse.click('[data-act=settings]');
+  check((await mouse.locator(flip).count()) === 0 && (await mouse.locator('[data-set=noFail]').count()) === 1, 'vibration: a computer has a switch for it');
+  await mouse.context().close();
+
+  // The scripted thumb on a phone: one that hits everything, and one that misses everything.
+  await Promise.all(['perfect', 'none'].map(async (auto) => {
+    const q = await open(b, `vibration, ${auto}`, `?auto=${auto}&song=gold-shoes&diff=easy&from=80`);
+    await q.waitForSelector('.results', { timeout: 60_000 });
+    const seen = await q.evaluate(() => ({ judged: window.__gb.app.session!.logic.board.judged, buzzes: window.buzzes.length }));
+    check(seen.judged > 3 && seen.buzzes === 0, `vibration: the test player (${auto}): ${JSON.stringify(seen)}`);
+    await q.context().close();
+  }));
+  console.log('vibration              taps, drags, flicks and misses, off for good, none for a mouse and the test player');
 }
 
 /** Lists and volume sliders follow a held mouse button and a finger, and a drag never presses what is under it. */
@@ -1089,6 +1209,7 @@ const STREETS: [string, string, Hands][] = [['the-crooked-crown', 'hard', 1], ['
 const song = (id: string) => SONGS.find((s) => s.id === id)!;
 const queue = [
   () => guard('menus', () => menus(next())),
+  () => guard('vibration', () => vibration(next())),
   () => guard('drags', () => drags(next())),
   () => guard('modes', () => modes(next())),
   () => guard('first start', () => firstStart(next())),

@@ -2,6 +2,7 @@
 
 import type { Chart, SongFile } from '../charts/types.ts';
 import { audio } from '../core/audio.ts';
+import { buzz, feelOf, stopBuzz } from '../core/haptics.ts';
 import { type Mode, persist, save } from '../core/store.ts';
 import { type BlowContext, Brawl } from '../fight/brawl.ts';
 import { Duel } from '../fight/duel.ts';
@@ -87,6 +88,8 @@ export class Session {
   private readonly hud: Hud;
   private readonly hooks: SessionHooks;
   private readonly spb: number;
+  /** Whether the phone vibrates: only for somebody who is really playing. */
+  private readonly felt: boolean;
   private readonly lastEnd: number;
   private readonly from: number;
   private section = -1;
@@ -136,6 +139,7 @@ export class Session {
     }
     const { bot } = o;
     this.bots = !bot ? [] : this.duo ? [new Bot(this.logic, bot, 0), new Bot(this.logic, bot, 1)] : [new Bot(this.logic, bot)];
+    this.felt = !this.bots.length;
     this.lastEnd = end;
   }
 
@@ -254,6 +258,7 @@ export class Session {
     this.lastT = audio.songTime();
     this.state = 'paused';
     audio.stop();
+    if (this.felt) stopBuzz();
     this.logic.releaseAll();
     this.keys.clear();
     return true;
@@ -270,6 +275,7 @@ export class Session {
     clearInterval(this.botTimer);
     this.state = 'over';
     audio.stop(0.12);
+    if (this.felt) stopBuzz();
     this.hud.show(false);
     this.stage.setFever(false);
     this.stage.foes = [];
@@ -317,6 +323,7 @@ export class Session {
         // The coins of a boss battle come out of the boss.
         if (e.coins && !this.song.tutorial) field.coins(...(this.duel ? stage.heartOnScreen(true) : [e.x, e.y] as const), e.coins, this.hud.purse);
         const { n } = e.note;
+        if (this.felt) buzz(feelOf(e.part, e.judge));
         if (e.judge === 'miss') {
           if (this.fight) {
             audio.sfx('hurt');

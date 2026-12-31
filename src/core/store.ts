@@ -20,6 +20,8 @@ export interface Settings {
   leftHanded: boolean;
   noFail: boolean;
   reducedFlash: boolean;
+  /** Hits and misses can be felt, on phones that can vibrate (src/core/haptics.ts). */
+  vibration: boolean;
   /** A boss battle fills the screen behind the targets, like a street fight. If not, it takes place above them. */
   bossBehind: boolean;
   quality: Quality;
@@ -63,7 +65,7 @@ const prefersCalm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-re
 
 const DEFAULTS: Save = {
   defaults: 2,
-  settings: { music: 0.85, sfx: 0.6, offset: 0, leftHanded: false, noFail: false, reducedFlash: prefersCalm, bossBehind: true, quality: 'auto' },
+  settings: { music: 0.85, sfx: 0.6, offset: 0, leftHanded: false, noFail: false, reducedFlash: prefersCalm, vibration: true, bossBehind: true, quality: 'auto' },
   best: {},
   tutorialDone: false,
   lastSong: '',

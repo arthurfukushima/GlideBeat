@@ -50,6 +50,11 @@ describe('a save', () => {
     expect(restore({ defaults: 2, settings: { bossBehind: false } }).settings.bossBehind).toBe(false);
   });
 
+  it('switches vibration on for everybody, unless the player switched it off', () => {
+    for (const stored of [undefined, { settings: { music: 0.4 } }, { defaults: 2, settings: { reducedFlash: true } }]) expect(restore(stored).settings.vibration).toBe(true);
+    expect(next(restore({ defaults: 2, settings: { vibration: false } })).settings.vibration).toBe(false);
+  });
+
   it('never changes the defaults themselves', () => {
     const save = restore({});
     save.outfit.colours.tee = 'navy';

@@ -1,4 +1,5 @@
 import { DIFFICULTIES, type Difficulty, type Hands } from '../charts/types.ts';
+import { canBuzz } from '../core/haptics.ts';
 import { bestKey, bill, dailySong, type Mode, save, TWO_HANDS } from '../core/store.ts';
 import { choices, HAIR_COLOURS, HAIRSTYLES, hidden, type Outfit, type Slot, worn } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
@@ -268,6 +269,7 @@ export function settingsScreen() {
       <div class="field"><span>Timing<small>Fix hits that feel early or late</small></span>
         <div class="stepper"><button data-act="offset" data-v="-5" aria-label="5 milliseconds earlier">−</button><b id="offset">${s.offset} ms</b><button data-act="offset" data-v="5" aria-label="5 milliseconds later">+</button></div></div>
       <button class="btn" data-act="calibrate">Calibrate by tapping</button>
+      ${canBuzz() ? toggle('vibration', 'Vibration', 'Feel your hits and misses', s.vibration) : ''}
       ${toggle('leftHanded', 'Left-handed', 'Mirrors the play area', s.leftHanded)}
       ${toggle('noFail', 'No fail', 'Songs never stop early', s.noFail)}
       ${toggle('reducedFlash', 'Reduced flashing', 'Calmer lights, no screen shake', s.reducedFlash)}

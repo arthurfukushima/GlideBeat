@@ -39,6 +39,7 @@ Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the 
 - Swiping a gold note the wrong way, or not at all, still counts as Good.
 - Accurate hits fill the Fever bar. Fever lasts 10 seconds and doubles the score.
 - Running out of energy ends the song on Normal and Hard. Easy never fails.
+- Phones that can vibrate let you feel every hit and miss. Settings has a switch for it. iPhones don't support it.
 - On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses. In the menus, drag the lists or use the wheel.
 
 ### Fights
@@ -198,6 +199,8 @@ This opens a viewer with everything she can do: idling, dance moves, street figh
 
 `src/music/sfx.ts` has every sound that isn't music. Hits and misses are short, dull knocks, 15 dB or more below the music and without treble, so that they don't take the attention from it. How loud all of them are: **Effects volume** in Settings.
 
+How long the phone vibrates for each kind of hit, and for a miss: `LENGTHS` in `src/core/haptics.ts`.
+
 ## Change the boss battle
 
 - Moves: `src/fight/exchanges.ts` lists every blow together with its answer: both poses, the part of the body it meets, how hard it hits and how far it pushes. `DODGES` has the way out for each swipe. The distance between the two is worked out from their poses (`src/fight/contact.ts`), and the fist or foot is led to the exact spot in the last moments (`src/stage/spar.ts`).
@@ -240,7 +243,7 @@ The game plays a song perfectly and the result goes to `recordings/` as an MP4 w
 
 | Folder | Contents |
 |---|---|
-| `src/core` | Audio playback, song clock, saved data |
+| `src/core` | Audio playback, song clock, vibration, saved data |
 | `src/music`, `src/songs` | Synth, mixer, compositions |
 | `src/charts` | Beat-map generators and validators, for one thumb and two |
 | `scripts` | Song renderer, recorded-song importer, browser tests, video recorder, tools for checking the dancer |
