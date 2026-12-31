@@ -1,7 +1,8 @@
 import { DIFFICULTIES, type Difficulty, type Hands } from '../charts/types.ts';
-import { bestKey, bill, type Mode, save, TWO_HANDS } from '../core/store.ts';
+import { bestKey, bill, dailySong, type Mode, save, TWO_HANDS } from '../core/store.ts';
 import { choices, HAIR_COLOURS, HAIRSTYLES, hidden, type Outfit, type Slot, worn } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
+import { bonusFor, dayOf, paid, streakOn } from '../meta/daily.ts';
 import { type Growth, levelOf, type Line, REWARDS, songLevel } from '../meta/progress.ts';
 import { colourKey, type Item, ITEMS, opening, owns, pieceKey } from '../meta/shop.ts';
 import { SONGS, type SongDef } from '../songs/index.ts';
@@ -27,6 +28,22 @@ export const wallet = () => purse(save);
 const newSong = (id: string) => songLevel(id) > save.seen.songs && songLevel(id) <= level();
 const newItem = (item: Item) => item.level > save.seen.shop && item.level <= level() && !owns(save.owned, item.key);
 const anyNew = (tab?: StyleTab) => [...ITEMS.values()].some((item) => (!tab || item.tab === tab) && newItem(item));
+
+/** Today's song, and where the days in a row stand. `gold` is what the next bonus pays: today's, or once that is done tomorrow's. */
+function today() {
+  const day = dayOf(), id = dailySong(SONGS.map((s) => s.id), day), streak = streakOn(save.daily, day);
+  return { song: SONGS.find((s) => s.id === id)!, done: paid(save.daily, day), streak, gold: bonusFor(streak + 1) };
+}
+
+/** The way to today's song from the title screen. */
+function dailyCard() {
+  const { song, done, streak, gold } = today();
+  return `<button class="daily ${done ? 'done' : ''}" data-act="daily">
+    ${cover(song.id, song.colors)}
+    <span class="daily-text"><small>Today's song</small><b>${song.title}</b><small>${done ? `Done · +${gold} tomorrow` : 'Get a C or better'}</small></span>
+    <span class="daily-side">${done ? `<i aria-label="Done">${ICON.check}</i>` : `<b>+${gold}${ICON.coin}</b>`}${streak ? `<small>${ICON.flame}${streak} ${streak === 1 ? 'day' : 'days'}</small>` : ''}</span>
+  </button>`;
+}
 
 /** The reward of a run. RewardShow fills it: it starts with what the player had before. */
 function rewardPanel(lines: Line[], growth: Growth) {
@@ -70,8 +87,9 @@ export const titleScreen = (hands: Hands, fighting: boolean) => `
   <section class="screen title">
     ${wallet()}
     <h1 class="logo" aria-label="GlideBeat"><span>GLIDE</span><span>BEAT</span></h1>
-    <p class="tag">${hands === 2 ? 'Two thumbs' : 'One thumb'}. Every beat is a ${fighting ? 'blow' : 'move'}.</p>
+    ${save.tutorialDone ? '' : `<p class="tag">${hands === 2 ? 'Two thumbs' : 'One thumb'}. Every beat is a ${fighting ? 'blow' : 'move'}.</p>`}
     <div class="stack">
+      ${save.tutorialDone ? dailyCard() : ''}
       <button class="btn main" data-act="play-menu">Play</button>
       <button class="btn ${anyNew() ? 'new' : ''}" data-act="style">${ICON.style} Style your dancer</button>
       <div class="row">
@@ -150,12 +168,12 @@ export const firstTimeScreen = (fighting: boolean) => `
   </section>`;
 
 export function selectScreen(index: number, diff: Difficulty, hands: Hands, mode: Mode) {
-  const now = level(), opens = songLevel(SONGS[index].id);
+  const now = level(), opens = songLevel(SONGS[index].id), daily = today();
   const rows = SONGS.map((s, i) => {
     const best = save.best[bestKey(s.id, diff, hands, mode)], opens = songLevel(s.id), locked = opens > now;
     return `<button class="song ${i === index ? 'on' : ''} ${locked ? 'locked' : newSong(s.id) ? 'new' : ''}" data-act="song" data-i="${i}" aria-pressed="${i === index}" style="--a:${s.colors[0]};--b:${s.colors[1]}">
       ${cover(s.id, s.colors)}
-      <span class="song-text"><b>${s.title}</b><small>${s.style} · ${Math.round(s.bpm)} BPM</small></span>
+      <span class="song-text"><b>${s.title}</b>${s === daily.song && !daily.done ? `<small class="today">Today's song · +${daily.gold}${ICON.coin}</small>` : `<small>${s.style} · ${Math.round(s.bpm)} BPM</small>`}</span>
       <span class="song-side">${locked ? `<small class="lv">Level ${opens}</small>${ICON.lock}` : best ? `<em class="rank r-${best.rank}">${best.rank}</em><small>${best.score.toLocaleString('en-US')}</small>` : `<small class="lv">Lv</small><em class="level">${s.levels[diff]}</em>`}</span>
     </button>`;
   }).join('');

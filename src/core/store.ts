@@ -2,7 +2,8 @@
 
 import type { Difficulty, Hands } from '../charts/types.ts';
 import { cleanOutfit, type Outfit, starterOutfit } from '../dancer/wardrobe.ts';
-import { grow, type Purse } from '../meta/progress.ts';
+import { type Daily, dayOf, noDaily, paid, pickSong, streakOn } from '../meta/daily.ts';
+import { grow, levelOf, type Purse, songLevel } from '../meta/progress.ts';
 import { EVERYTHING, missing, wearable } from '../meta/shop.ts';
 
 /** What a song is played as: a dance, a fight against the crowd on the street, or one against a boss. */
@@ -53,6 +54,8 @@ interface Save {
   owned: string[];
   /** The level up to which new songs and new clothes have been looked at. */
   seen: { songs: number; shop: number };
+  /** Today's song and the days in a row (src/meta/daily.ts). */
+  daily: Daily;
 }
 
 const KEY = 'glidebeat.v1';
@@ -73,6 +76,7 @@ const DEFAULTS: Save = {
   gold: 0,
   owned: [],
   seen: { songs: 1, shop: 1 },
+  daily: noDaily(),
 };
 
 /** Saves used to keep the place of the last song in the list, which started with eight songs that are gone. */
@@ -96,6 +100,8 @@ export function restore(stored: unknown): Save {
   save.gold = count(gold);
   save.owned = Array.isArray(owned) ? EVERYTHING.filter((key) => owned.includes(key)) : [];
   save.seen = { songs: count(seen?.songs, 1), shop: count(seen?.shop, 1) };
+  const { day, song, done, streak } = raw.daily ?? noDaily();
+  save.daily = { day: count(day), song: typeof song === 'string' ? song : '', done: count(done), streak: count(streak) };
   save.outfit = raw.outfit ? wearable(cleanOutfit(outfit), save.owned) : starterOutfit();
   if (!TWO_HANDS) save.hands = 1;
   return save;
@@ -140,6 +146,26 @@ export function earn(reward: Purse, keep = true) {
     persist();
   }
   return growth;
+}
+
+/** Today's song: picked from those the player has open, and then kept for the day. */
+export function dailySong(ids: string[], day = dayOf()) {
+  const { level } = levelOf(save.xp);
+  const next = pickSong(save.daily, day, ids.filter((id) => songLevel(id) <= level));
+  if (next !== save.daily) {
+    save.daily = next;
+    persist();
+  }
+  return next.song;
+}
+
+/** Marks the song of a day as done. Returns the days in a row this makes, or 0 if that day's bonus has been paid. */
+export function finishDaily(day: number) {
+  if (paid(save.daily, day)) return 0;
+  const streak = streakOn(save.daily, day) + 1;
+  save.daily = { ...save.daily, done: day, streak };
+  persist();
+  return streak;
 }
 
 /** What she shows that isn't hers: for sale at this level at one price, or not open yet. */

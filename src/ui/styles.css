@@ -237,6 +237,23 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .prize .tile svg { width: 26px; height: 26px; }
 .card .reward { background: #161b4c; }
 
+/* Today's song. */
+.daily { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 14px 7px 7px; text-align: left; border-radius: 16px; border: 1.5px solid var(--gold); background: #0d1136e0; box-shadow: 0 0 20px #ffc44d40; transition: transform 0.1s; }
+.daily:active { transform: scale(0.97); }
+.daily.done { border-color: var(--line); box-shadow: none; }
+.daily-text { flex: 1; min-width: 0; display: grid; line-height: 1.2; }
+.daily-text b { font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.daily small { font-size: 13px; color: #cfd5ff; }
+.daily-side { display: grid; justify-items: end; gap: 3px; white-space: nowrap; }
+.daily-side b { display: flex; align-items: center; gap: 4px; font-size: 19px; font-weight: 600; color: var(--gold); }
+.daily-side i { display: grid; color: #7dffb0; }
+.daily-side small { display: flex; align-items: center; gap: 3px; color: #ffa35c; font-weight: 600; }
+.daily-side svg { width: 19px; height: 19px; }
+.daily-side i svg { width: 24px; height: 24px; }
+.daily-side small svg { width: 15px; height: 15px; }
+.song small.today { display: flex; align-items: center; gap: 4px; color: var(--gold); font-weight: 600; }
+.song small.today svg { width: 14px; height: 14px; }
+
 /* What is new, and what is not hers yet. */
 .new { position: relative; }
 .new::after { content: ''; position: absolute; top: -2px; right: -2px; width: 12px; height: 12px; border-radius: 50%; background: var(--pink); border: 2px solid var(--ink); }

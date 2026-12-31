@@ -10,6 +10,7 @@
 //   - dragging the lists and volume sliders of the menus, with a mouse and with a finger
 //   - a first start, and one with data from before the street was the default: look, mode and hands
 //   - levels, gold and the shop: a reward, a new level, trying on, buying, and a locked song
+//   - today's song: on the title and in the list, its bonus paid once, and not for a song left untouched
 //   - the style screen: hair, clothes and colours, and that she still wears them after a reload
 //   - a dress: with pants under it, after a reload, and her old clothes when it comes off
 //   - the athletic outfit: piece by piece, tucked in and loose, after a reload, under a dress, and in a song
@@ -26,6 +27,7 @@ import type { App } from '../src/app.ts';
 import type { audio } from '../src/core/audio.ts';
 import type { save } from '../src/core/store.ts';
 import { DIFFICULTIES, type Hands } from '../src/charts/types.ts';
+import { dayOf } from '../src/meta/daily.ts';
 import { xpFor } from '../src/meta/progress.ts';
 import { EVERYTHING } from '../src/meta/shop.ts';
 import { SONGS, type SongDef } from '../src/songs/index.ts';
@@ -951,6 +953,55 @@ async function progress(b: Browser) {
   await p.context().close();
 }
 
+/** Today's song: on the title and in the list, paid once when it is played with a C or better, and kept. */
+async function daily(b: Browser) {
+  const day = dayOf();
+  const p = await open(b, 'daily', '', { width: 360, height: 640 }, { tutorialDone: true, daily: { day, song: SONGS[0].id, done: day - 1, streak: 2 } });
+  const card = () => p.locator('.daily').innerText().then((t) => t.replace(/\s+/g, ' '));
+  const enter = async () => {
+    await p.tap('[data-act=enter]');
+    await p.waitForSelector('.daily');
+  };
+  /** The end of today's song, left alone or played by the test player. The app forgets the player, so the run counts. */
+  const run = async (bot: 'perfect' | null) => {
+    await p.evaluate(([song, bot]) => {
+      const app = window.__gb.app as unknown as { bot: unknown; play(s: unknown, d: string, from: number): Promise<void> };
+      app.bot = bot;
+      void app.play(song, 'easy', 80);
+    }, [SONGS[0], bot] as const);
+    await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 45_000 });
+    await p.evaluate(() => { (window.__gb.app as unknown as { bot: unknown }).bot = null; });
+    await p.waitForSelector('.results', { timeout: 60_000 });
+    const lines = (await p.locator('.gain').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()).filter((t) => t.startsWith('Daily'));
+    return { lines: lines.join(), ...(await p.evaluate(() => window.__gb.save.daily)) };
+  };
+  const leave = () => p.evaluate(() => (window.__gb.app as unknown as { act(a: string, el: HTMLElement): void }).act('to-select', document.body));
+
+  await enter();
+  const before = await card();
+  check([SONGS[0].title, '+150', '2 days', 'C or better'].every((x) => before.includes(x)), `daily: the title says "${before}"`);
+  await p.tap('.daily');
+  await p.waitForSelector('.select');
+  check((await p.textContent('.song.on b')) === SONGS[0].title && (await p.textContent('.song.on .today'))!.includes('+150'), 'daily: the list does not mark the song');
+  const idle = await run(null);
+  check(!idle.lines && idle.done === day - 1 && idle.streak === 2, `daily: untouched, ${JSON.stringify(idle)}`);
+  await leave();
+  const played = await run('perfect');
+  check(played.lines === 'Daily song, day 3 +150' && played.done === day && played.streak === 3, `daily: played, ${JSON.stringify(played)}`);
+  await leave();
+  const again = await run('perfect');
+  check(!again.lines && again.streak === 3, `daily: played again, ${JSON.stringify(again)}`);
+  await leave();
+  check((await p.locator('.song .today').count()) === 0, 'daily: the list still marks the song');
+  await p.reload();
+  await p.waitForFunction(() => !!window.__gb);
+  await enter();
+  const after = await card();
+  check(['+175 tomorrow', '3 days'].every((x) => after.includes(x)), `daily: after a reload the title says "${after}"`);
+  console.log('daily                  marked, not paid for an untouched run, paid once, kept');
+  await p.context().close();
+}
+
 /** The dancer fails to download at first: "Try again" has to bring the game up. */
 async function failedDownload(b: Browser) {
   const ctx = await b.newContext({ viewport: { width: 360, height: 640 }, hasTouch: true });
@@ -990,6 +1041,7 @@ const queue = [
   () => guard('first start', () => firstStart(next())),
   () => guard('dress fight', () => dressFight(next())),
   () => guard('progress', () => progress(next())),
+  () => guard('daily', () => daily(next())),
   () => guard('style', () => style(next())),
   () => guard('dress', () => dress(next())),
   () => guard('athletic', () => athletic(next())),

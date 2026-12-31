@@ -11,6 +11,8 @@ export const ICON = {
   fist: svg('<path d="M6 11V8.2a1.7 1.7 0 0 1 3.4 0V7a1.7 1.7 0 0 1 3.4 0v.4a1.7 1.7 0 0 1 3.4 0v1a1.6 1.6 0 0 1 3.1.6V14a5.6 5.6 0 0 1-5.6 5.6h-2.3A5.5 5.5 0 0 1 6 14.200z" fill="currentColor" stroke="none"/><path d="M6 12h6.500a1.900 1.900 0 0 1 0 3.800H10" stroke="#0a0d2a" stroke-width="1.7"/>'),
   boss: svg('<path d="M4.2 3.2c.2 3.200 1.400 5 3.300 5.900A7 7 0 0 1 12 7.600a7 7 0 0 1 4.500 1.500c1.900-.9 3.100-2.700 3.300-5.900 1.900 3.600 1.500 7.200-.9 9.600.4 3.800-1.500 6.100-3.600 7.800h-6.600c-2.100-1.700-4-4-3.600-7.800-2.400-2.400-2.800-6-.9-9.600z" fill="currentColor" stroke="none"/><path d="M8 13.200l2.800 1.300M16 13.200l-2.800 1.300" stroke="#0a0d2a" stroke-width="1.900"/>'),
   coin: svg('<circle cx="12" cy="12" r="10" fill="#ffc94d" stroke="#9a4d12" stroke-width="1.8"/><circle cx="12" cy="12" r="6.9" fill="#ee9f30" stroke="none"/><path d="M12 6.400l1.500 3.700 4 .3-3.050 2.600.95 3.900L12 14.800l-3.400 2.100.95-3.900L6.500 10.400l4-.3z" fill="#fff3b8" stroke="none"/>'),
+  check: svg('<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="3.4"/>'),
+  flame: svg('<path d="M12.6 2.8c.6 3.4 5.9 6.2 5.9 11.3a6.5 6.5 0 0 1-13 0c0-2.6 1.3-4.6 2.9-5.9.1 1.7.9 2.8 2 3.2-.5-3.2.4-6.4 2.2-8.6z" fill="currentColor" stroke="none"/>'),
   lock: svg('<rect x="5" y="10.5" width="14" height="10" rx="2.500" fill="currentColor" stroke="none"/><path d="M8.200 10V7.800a3.800 3.800 0 0 1 7.600 0V10"/>'),
   heart: svg('<path d="M12 19.5S4.5 15 4.5 9.6A3.9 3.9 0 0 1 12 8a3.9 3.9 0 0 1 7.5 1.6C19.5 15 12 19.5 12 19.5z" fill="currentColor" stroke="none"/>'),
 };
