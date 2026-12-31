@@ -173,7 +173,26 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .results { justify-content: flex-end; }
 .results .sheet { gap: 7px; justify-items: center; text-align: center; }
 .results .row { width: 100%; grid-template-columns: 2fr 3fr; margin-top: 5px; }
+.results .row.three { grid-template-columns: 52px 2fr 3fr; }
+.results .row .btn { white-space: nowrap; }
 .results .btn.main { min-height: 52px; font-size: 20px; }
+.dare { padding: 1px 12px; border-radius: 9px; font-size: 15px; font-weight: 600; color: #ffd98a; background: #ffc44d24; }
+.dare.beaten { color: #0a0d2a; background: #7dffb0; }
+.sharing { background: #06072acc; }
+.sharing small { margin-top: -6px; }
+.challenge p { display: grid; line-height: 1.1; }
+.challenge p b { font-size: 44px; font-style: italic; font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
+.link { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.link input { width: 100%; min-height: 44px; padding: 0 10px; font: inherit; color: var(--text); border: 1.5px solid var(--line); border-radius: 12px; background: #161b4c; user-select: text; -webkit-user-select: text; }
+.clip video { justify-self: center; max-width: 100%; max-height: 44cqh; border-radius: 14px; background: #05040f; }
+/* While a video is made, the game plays by itself: a line at the bottom says how far it is. */
+.filming { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 12px; padding: 9px 14px calc(var(--sab) + 9px); background: #0a0d2ae6; }
+.filming .bar { position: absolute; left: 0; right: 0; top: 0; height: 4px; border-radius: 0; }
+.filming .bar i { transform: scaleX(0); }
+.filming p { flex: 1; display: grid; font-size: 14px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.filming p b { font-size: 16px; font-weight: 600; color: var(--text); }
+.filming .btn { width: auto; min-height: 44px; }
+#app.film .hud-top .icon-btn { display: none; }
 .badge { width: min(calc(100cqw - 90px), 27cqh * 1.55, 340px); overflow: visible; animation: slam 0.55s cubic-bezier(0.2, 1.5, 0.4, 1) both; filter: drop-shadow(0 0 14px #ff7ad070); }
 @keyframes slam { from { transform: scale(2.1); opacity: 0; } }
 .badge text { text-anchor: middle; font-family: Kanit, sans-serif; font-style: italic; font-weight: 800; paint-order: stroke; stroke: #2a0f5c; stroke-width: 5px; stroke-linejoin: round; }
@@ -386,6 +405,10 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
   .cells div { padding: 2px; }
   .badge { width: min(calc(100cqw - 110px), 22cqh * 1.55); }
   .results .sheet { gap: 5px; }
+  /* The text reaches up to her here, where the light is. */
+  .results { background: linear-gradient(#07092600 8%, #070926b8 26%, #070926e6 50%); }
+  .clip .card { gap: 9px; padding: 16px 18px 10px; }
+  .clip video { max-height: 40cqh; }
   .results .btn, .results .btn.main { min-height: 46px; }
   .gain { line-height: 1.25; }
   .levelup .card { gap: 8px; padding: 16px 18px 14px; }
@@ -393,5 +416,5 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
   .prize { padding: 5px 9px; }
   .hud-banner { font-size: 40px; }
 }
-@container (max-width: 350px) { .cells div { gap: 0 3px; padding: 2px 0; } .cells b { font-size: 17px; } .cells small { font-size: 12px; } .facts { gap: 0 10px; font-size: 14px; } }
+@container (max-width: 350px) { .results .row.three { grid-template-columns: 46px 1fr 1.25fr; gap: 8px; } .results .row .btn { padding: 8px; } .cells div { gap: 0 3px; padding: 2px 0; } .cells b { font-size: 17px; } .cells small { font-size: 12px; } .facts { gap: 0 10px; font-size: 14px; } }
 @media (prefers-reduced-motion: reduce) { .rays { animation: none; } .gain { transition: none; } .screen, .badge, .star.on, .levelup .card, .lvl.big { animation-duration: 0.01s; animation-delay: 0s; } .splash span { animation: none; } }

@@ -13,6 +13,8 @@
 //   - a start with data from before the street was the default: look, mode and hands
 //   - levels, gold and the shop: a reward, a new level, trying on, buying, and a locked song
 //   - today's song: on the title and in the list, its bonus paid once, and not for a song left untouched
+//   - a link to beat a score: shared, copied, opened by a new player and for a locked song, broken ones, and gone once it is over
+//   - a video of a run: the replay ends the same and earns nothing, and the file is one that any app plays (needs ffprobe)
 //   - the style screen: hair, clothes and colours, and that she still wears them after a reload
 //   - a dress: with pants under it, after a reload, and her old clothes when it comes off
 //   - the athletic outfit: piece by piece, tucked in and loose, after a reload, under a dress, and in a song
@@ -23,6 +25,10 @@
 // Up to MAX_GAMES run at the same time; more would make frames late and fail good maps.
 // On a busy computer, lower it with E2E_GAMES=3.
 
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type Browser, chromium, type Page } from 'playwright-core';
 import { preview } from 'vite';
 import type { App } from '../src/app.ts';
@@ -1175,6 +1181,210 @@ async function daily(b: Browser) {
   await p.context().close();
 }
 
+/** The end of a song, played by the test player. The app forgets the player, so the run counts. */
+async function lateRun(p: Page, song: SongDef, from: number, bot: 'perfect' | 'sloppy', dare = false) {
+  await p.evaluate(([song, from, bot, dare]) => {
+    const app = window.__gb.app as unknown as { bot: unknown; challenge: unknown; play(s: unknown, d: string, from: number, dare: unknown): Promise<void> };
+    app.bot = bot;
+    void app.play(song, 'easy', from, dare ? app.challenge : null);
+  }, [song, from, bot, dare] as const);
+  await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 45_000 });
+  await p.evaluate(() => { (window.__gb.app as unknown as { bot: unknown }).bot = null; });
+  await p.waitForSelector('.results', { timeout: 60_000 });
+}
+
+/** "Beat my score": the ways a link gets out, and what happens to whoever opens it. */
+async function challenge(b: Browser) {
+  const [easy, locked] = [SONGS[0], SONGS[3]], hasCard = (p: Page) => p.locator('.challenge').isVisible(), query = (p: Page) => p.evaluate(() => location.search);
+  const again = async (p: Page) => {
+    await p.reload();
+    await p.waitForFunction(() => !!window.__gb);
+    await p.tap('[data-act=enter]');
+  };
+
+  // Out: the share sheet, then without one, then without a clipboard either.
+  let p = await open(b, 'challenge', '');
+  await p.evaluate(() => {
+    const out: unknown[] = [];
+    Object.assign(window, { out });
+    Object.assign(navigator, { share: (x: ShareData) => (out.push(x), out.length > 1 ? Promise.reject(new DOMException('', 'AbortError')) : Promise.resolve()) });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (x: string) => { out.push(x); } } });
+  });
+  const out = () => p.evaluate(() => (window as unknown as { out: unknown[] }).out);
+  await p.tap('[data-act=enter]');
+  await lateRun(p, easy, 80, 'perfect');
+  await p.tap('[data-act=share]');
+  await p.tap('[data-act=send-link]');
+  const score = await p.evaluate(() => window.__gb.app.session!.logic.board.score);
+  const link = `${base}?beat=${easy.id}.street.easy.${score}`, [sent] = (await out()) as ShareData[];
+  check(sent.url === link && sent.text!.includes(easy.title) && sent.text!.includes(score.toLocaleString('en-US')), `challenge: shared ${JSON.stringify(sent)}`);
+  await p.tap('[data-act=send-link]');
+  check((await out()).length === 2 && !(await p.locator('#toast.on').count()), 'challenge: closing the share sheet did something');
+  await p.evaluate(() => { Object.assign(navigator, { share: undefined }); });
+  await p.tap('[data-act=send-link]');
+  await p.waitForSelector('#toast.on');
+  check((await out())[2] === link && (await p.textContent('#toast'))!.includes('copied'), `challenge: copied ${(await out())[2]}`);
+  await p.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await p.tap('[data-act=send-link]');
+  check((await p.inputValue('.link input')) === link, 'challenge: the link is not shown');
+  await p.context().close();
+
+  // A new player: first the warm-up, then the challenge, until it is turned down.
+  p = await open(b, 'challenge', `?beat=${SONGS.at(-1)!.id}.boss.hard.500000&x=1`, { width: 320, height: 568 }, { ...UNMARKED, defaults: 2, tutorialDone: false });
+  await p.tap('[data-act=enter]');
+  await p.waitForFunction(() => window.__gb.app.session?.song.tutorial && window.__gb.app.session.time > -1, undefined, { timeout: 30_000 });
+  await p.tap('.hud-skip');
+  await p.waitForSelector('.challenge');
+  const says = (await p.locator('.challenge').innerText()).replace(/\s+/g, ' ');
+  check([SONGS.at(-1)!.title, 'Boss · Hard', '500,000'].every((x) => says.includes(x)), `challenge: the card says "${says}"`);
+  await again(p);
+  check(await hasCard(p), 'challenge: gone after a reload before it was answered');
+  await p.tap('[data-act=decline]');
+  await p.waitForSelector('.title .daily');
+  check((await query(p)) === '?x=1', `challenge: turned down, the address has ${await query(p)}`);
+  await again(p);
+  check(!(await hasCard(p)), 'challenge: back after it was turned down');
+  await p.context().close();
+
+  // A locked song opens for the challenge, also after a pause and once more, and stays locked in the list.
+  p = await open(b, 'challenge', `?beat=${locked.id}.dance.easy.500`, undefined, { ...UNMARKED, defaults: 2 });
+  await p.tap('[data-act=enter]');
+  await p.tap('[data-act=accept]');
+  const plays = async (when: string) => {
+    await p.waitForFunction(() => window.__gb.app.session?.state === 'play', undefined, { timeout: 45_000 });
+    const now = await p.evaluate(() => { const { session: s, field } = window.__gb.app; return `${s!.song.id} ${s!.mode} ${s!.chart.difficulty} ${field.layout.hands}`; });
+    check(now === `${locked.id} dance easy 1`, `challenge, ${when}: plays ${now}`);
+  };
+  await plays('at first');
+  await p.tap('[data-act=pause]');
+  await p.tap('.card [data-act=retry]');
+  await plays('restarted');
+  await lateRun(p, locked, 100, 'perfect', true);
+  const line = await p.textContent('.dare');
+  check(!!line?.startsWith('Challenge beaten by') && (await query(p)) === '', `challenge: the results say "${line}", the address has "${await query(p)}"`);
+  await p.locator('.levelup [data-act=close-level]').tap({ timeout: 8000 }).catch(() => {});
+  await p.tap('[data-act=retry]');
+  await plays('once more');
+  await p.tap('[data-act=pause]');
+  await p.tap('.card [data-act=quit]');
+  await p.waitForSelector('.select');
+  const left = await p.evaluate(() => ({ last: window.__gb.save.lastSong, mode: window.__gb.save.mode, best: Object.keys(window.__gb.save.best).join(), on: document.querySelector('.kinds .on')!.textContent, start: !!document.querySelector('[data-act=start]') }));
+  check(JSON.stringify(left) === JSON.stringify({ last: '', mode: 'street', best: `${locked.id}:easy`, on: 'Street', start: true }), `challenge: afterwards ${JSON.stringify(left)}`);
+  await again(p);
+  check(!(await hasCard(p)), 'challenge: back after it was beaten');
+  await p.context().close();
+
+  // One that is too hard stays. What isn't one never shows.
+  p = await open(b, 'challenge', `?beat=${easy.id}.street.easy.1900000`);
+  await p.tap('[data-act=enter]');
+  await p.waitForSelector('.challenge');
+  await lateRun(p, easy, 92, 'perfect', true);
+  check(/^1,8\d\d,\d{3} short of 1,900,000$/.test((await p.textContent('.dare'))!), `challenge: the results say "${await p.textContent('.dare')}"`);
+  await again(p);
+  check(await hasCard(p), 'challenge: gone before it was beaten');
+  for (const bad of ['gold-shoes.street.hard.-1', '<img src=x onerror=document.title="bad">.street.hard.5', 'gold-shoes.street.hard.<svg onload=document.title="bad">', 'warm-up.street.easy.5']) {
+    await p.goto(`${base}?beat=${encodeURIComponent(bad)}`);
+    await p.waitForFunction(() => !!window.__gb);
+    await p.tap('[data-act=enter]');
+    await p.waitForSelector('.title .daily');
+    check(!(await hasCard(p)) && (await p.title()) === 'GlideBeat' && !(await p.locator('img').count()), `challenge: ${bad} did something`);
+  }
+  console.log('challenge              shared, copied, shown, after the warm-up, for a locked song, beaten, too hard, and broken');
+  await p.context().close();
+}
+
+/** Names of the boxes of an MP4, in order. */
+function boxes(file: Buffer) {
+  const names: string[] = [];
+  for (let at = 0; at + 8 <= file.length;) {
+    const size = file.readUInt32BE(at);
+    names.push(file.toString('latin1', at + 4, at + 8));
+    at += size === 1 ? Number(file.readBigUInt64BE(at + 8)) : size || file.length;
+  }
+  return names.join(' ');
+}
+
+/** A run becomes a video. It earns nothing, ends the same, can be cancelled, and leads back to the same results. */
+async function video(b: Browser) {
+  const p = await open(b, 'video', '', { width: 390, height: 844 }, { best: {}, settings: { quality: 'low', music: 0 } });
+  await p.tap('[data-act=enter]');
+  await lateRun(p, SONGS[0], 80, 'sloppy');
+  /** Everything a replay must not change. */
+  const all = () => p.evaluate(() => {
+    const { app, save } = window.__gb, { board } = app.session!.logic;
+    return JSON.stringify([save, board, board.rank, window.buzzes.length]);
+  });
+  const shows = () => p.evaluate(() => document.querySelector('.results')!.textContent!.replace(/\s+/g, ' '));
+  const film = async () => {
+    await p.tap('[data-act=share]');
+    await p.tap('[data-act=film]');
+    await p.waitForSelector('.filming', { timeout: 15_000 });
+  };
+  // The first tap shows the rest of the reward, and with it a new level if there is one.
+  await p.waitForTimeout(4000);
+  const [before, text] = [await all(), await shows()];
+  const back = async (when: string) => {
+    await p.waitForSelector('.results', { timeout: 5000 });
+    check((await all()) === before, `video, ${when}: something changed: ${before} became ${await all()}`);
+    check((await shows()) === text, `video, ${when}: the results say "${await shows()}" instead of "${text}"`);
+  };
+  await film();
+  await p.waitForTimeout(1500);
+  check(await p.evaluate(() => getComputedStyle(window.__gb.app.field.el).pointerEvents === 'none'), 'video: the replay can be touched');
+  await p.tap('[data-act=cancel-film]');
+  await back('cancelled');
+
+  // Another tab in front.
+  const hide = (hidden: boolean) => p.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await film();
+  await p.waitForTimeout(800);
+  await hide(true);
+  await back('left the tab');
+  await hide(false);
+  check((await p.textContent('#toast.on', { timeout: 1000 }).catch(() => ''))!.includes('stopped'), 'video: nothing says why it stopped');
+
+  await film();
+  await p.waitForFunction(() => window.__gb.app.session!.state === 'over', undefined, { timeout: 60_000 });
+  check((await all()) === before, `video: the replay ended differently: ${before} became ${await all()}`);
+  await p.waitForSelector('.clip', { timeout: 60_000 });
+  const data = await p.evaluate(async () => {
+    const { file } = (window.__gb.app as unknown as { clip: { file: File } }).clip;
+    const url = await new Promise<string>((r) => {
+      const reader = new FileReader();
+      reader.onload = () => r(reader.result as string);
+      reader.readAsDataURL(file);
+    });
+    Object.assign(navigator, { share: async ({ files }: ShareData) => { document.title = files![0].name; } });
+    return url.slice(url.indexOf(',') + 1);
+  });
+  const file = Buffer.from(data, 'base64'), dir = mkdtempSync(join(tmpdir(), 'glidebeat-e2e-')), path = join(dir, 'video.mp4');
+  writeFileSync(path, file);
+  const { streams, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', path]).toString()) as { streams: { codec_name: string; width?: number; height?: number; nb_frames: string }[]; format: { duration: string } };
+  rmSync(dir, { recursive: true });
+  const picture = streams.find((s) => s.width)!, seconds = Number(format.duration), fps = Number(picture.nb_frames) / seconds;
+  check(boxes(file) === 'ftyp moov mdat', `video: the file is made of ${boxes(file)}`);
+  check(streams.map((s) => s.codec_name).sort().join() === 'aac,h264' && picture.width! % 2 === 0 && picture.height! % 2 === 0, `video: ${JSON.stringify(streams)}`);
+  // Lead-in, the song from 80 s, the celebration and the last picture.
+  check(Math.abs(seconds - 28.3) < 1 && file.length > 1e6 && file.length < 16e6 && fps > 20, `video: ${seconds} s, ${file.length} bytes, ${fps.toFixed(1)} frames per second`);
+  if (await p.locator('[data-act=send-video]').count()) {
+    await p.tap('[data-act=send-video]');
+    check((await p.title()) === `glidebeat-${SONGS[0].id}.mp4`, `video: shared as ${await p.title()}`);
+  }
+  const [saved] = await Promise.all([p.waitForEvent('download'), p.tap('[data-act=save-video]')]);
+  check(saved.suggestedFilename() === `glidebeat-${SONGS[0].id}.mp4`, `video: saved as ${saved.suggestedFilename()}`);
+  await p.tap('[data-act=close-clip]');
+  await back('done');
+  // A browser that can't make one, like Firefox.
+  await p.evaluate(() => { MediaRecorder.isTypeSupported = () => false; });
+  await p.tap('[data-act=share]');
+  check((await p.locator('[data-act=film]').count()) === 0 && (await p.locator('[data-act=send-link]').count()) === 1, 'video: offered by a browser that has no recorder for it');
+  console.log(`video                  ${seconds.toFixed(1)} s, ${(file.length / 1e6).toFixed(1)} MB, ${picture.width} x ${picture.height}, ${fps.toFixed(1)} frames per second, same results`);
+  await p.context().close();
+}
+
 /** The dancer fails to download at first: "Try again" has to bring the game up. */
 async function failedDownload(b: Browser) {
   const ctx = await b.newContext({ viewport: { width: 360, height: 640 }, hasTouch: true });
@@ -1217,6 +1427,8 @@ const queue = [
   () => guard('dress fight', () => dressFight(next())),
   () => guard('progress', () => progress(next())),
   () => guard('daily', () => daily(next())),
+  () => guard('challenge', () => challenge(next())),
+  () => guard('video', () => video(next())),
   () => guard('style', () => style(next())),
   () => guard('dress', () => dress(next())),
   () => guard('athletic', () => athletic(next())),

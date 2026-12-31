@@ -2,13 +2,20 @@
 
 import { makeBus, SR } from '../music/dsp.ts';
 import { POWERS, SECONDS, SFX, type Sfx } from '../music/sfx.ts';
-import { save } from './store.ts';
+import { FACTORY, save, type Settings } from './store.ts';
+
+const loudness = ({ music, sfx }: Pick<Settings, 'music' | 'sfx'>) => ({ music: music ** 1.5, sfx: sfx ** 1.5 * 1.1 });
 
 class AudioEngine {
   ctx: AudioContext | null = null;
   analyser: AnalyserNode | null = null;
+  /** What plays, before and after the volume settings. */
+  private musicIn!: GainNode;
+  private sfxIn!: GainNode;
   private musicBus!: GainNode;
   private sfxBus!: GainNode;
+  /** Everything on its way into a video, while one is made. */
+  private tape: { nodes: AudioNode[]; hush: ConstantSourceNode; out: MediaStreamAudioDestinationNode } | null = null;
   private sounds = new Map<Sfx, AudioBuffer>();
   private cache = new Map<string, Promise<AudioBuffer>>();
   /** Files fetched before there was a context to decode them. Null if that failed. */
@@ -27,8 +34,12 @@ class AudioEngine {
     if (!this.ctx) {
       const ctx = new AudioContext({ latencyHint: 'interactive' });
       this.ctx = ctx;
+      this.musicIn = ctx.createGain();
+      this.sfxIn = ctx.createGain();
       this.musicBus = ctx.createGain();
       this.sfxBus = ctx.createGain();
+      this.musicIn.connect(this.musicBus);
+      this.sfxIn.connect(this.sfxBus);
       this.analyser = ctx.createAnalyser();
       this.analyser.fftSize = 512;
       this.analyser.smoothingTimeConstant = 0.72;
@@ -57,8 +68,44 @@ class AudioEngine {
 
   applyVolume() {
     if (!this.ctx) return;
-    this.musicBus.gain.value = save.settings.music ** 1.5;
-    this.sfxBus.gain.value = save.settings.sfx ** 1.5 * 1.1;
+    const { music, sfx } = loudness(save.settings);
+    this.musicBus.gain.value = music;
+    this.sfxBus.gain.value = sfx;
+  }
+
+  /**
+   * A second way out, for a video. It is as loud as the settings are at first, so the video has sound even if the
+   * player has none. Until `stopTape` the song clock is that of the video: what plays now is heard now.
+   */
+  startTape() {
+    this.stopTape();
+    const ctx = this.ctx!, out = ctx.createMediaStreamDestination(), { music, sfx } = loudness(FACTORY);
+    // Sounds of the menu that still ring have the old way out to themselves.
+    this.sfxIn = ctx.createGain();
+    this.sfxIn.connect(this.sfxBus);
+    const nodes = ([[this.musicIn, music], [this.sfxIn, sfx]] as const).map(([from, level]) => {
+      const gain = ctx.createGain();
+      gain.gain.value = level;
+      from.connect(gain).connect(out);
+      return gain;
+    });
+    // While nothing plays, a browser may record nothing at all, instead of silence.
+    const hush = ctx.createConstantSource();
+    hush.offset.value = 0;
+    hush.connect(out);
+    hush.start();
+    this.tape = { nodes, hush, out };
+    return out.stream;
+  }
+
+  stopTape() {
+    if (!this.tape) return;
+    const [music, sfx] = this.tape.nodes;
+    this.musicIn.disconnect(music);
+    this.sfxIn.disconnect(sfx);
+    this.tape.hush.stop();
+    for (const track of this.tape.out.stream.getTracks()) track.stop();
+    this.tape = null;
   }
 
   private async fetch(id: string) {
@@ -96,7 +143,7 @@ class AudioEngine {
     src.buffer = buffer;
     // The song clock keeps counting up across repeats.
     src.loop = o.loop ?? false;
-    src.connect(fade).connect(this.musicBus);
+    src.connect(fade).connect(this.musicIn);
     this.startCtx = ctx.currentTime + delay;
     this.startAt = at;
     const g = o.gain ?? 1;
@@ -141,6 +188,13 @@ class AudioEngine {
     return perf / 1000 + (this.drift ?? 0) - this.latency;
   }
 
+  /** Plays a sound in a moment, and returns when that will be, as a performance.now() timestamp. */
+  cue(name: Sfx, delay: number) {
+    const at = this.ctx!.currentTime + delay;
+    this.sfx(name, { at });
+    return (at - this.drift!) * 1000;
+  }
+
   /** Call once per frame to keep the clock mapping fresh. */
   sync() {
     if (!this.ctx) return;
@@ -155,10 +209,11 @@ class AudioEngine {
     return Math.min(0.35, Math.max(0, c.outputLatency || c.baseLatency || 0));
   }
 
-  /** Song position being heard at a given performance.now() timestamp, calibration included. */
+  /** Song position being heard at a given performance.now() timestamp, calibration included. A video has no ears and no headphones. */
   songTime(perf = performance.now()) {
     if (!this.playing || this.drift === null) return this.frozen;
-    return perf / 1000 + this.drift - this.latency - this.startCtx + this.startAt - save.settings.offset / 1000;
+    const late = this.tape ? 0 : this.latency + save.settings.offset / 1000;
+    return perf / 1000 + this.drift - late - this.startCtx + this.startAt;
   }
 
   sfx(name: Sfx, o: { gain?: number; rate?: number; pan?: number; at?: number } = {}) {
@@ -171,7 +226,7 @@ class AudioEngine {
     g.gain.value = o.gain ?? 1;
     const p = this.ctx.createStereoPanner();
     p.pan.value = o.pan ?? 0;
-    src.connect(g).connect(p).connect(this.sfxBus);
+    src.connect(g).connect(p).connect(this.sfxIn);
     src.start(o.at ?? 0);
   }
 }

@@ -10,6 +10,8 @@ export class Hud {
   private shown = 0;
   /** Where the coins fly to. Measured when it may have moved. */
   private spot: [number, number] | null = null;
+  /** The last banner and when it came, for a video. */
+  said = { text: '', kind: '', at: -Infinity };
 
   constructor(el: HTMLElement) {
     this.el = el;
@@ -41,6 +43,7 @@ export class Hud {
     this.el.classList.toggle('boss', mode === 'boss');
     this.el.classList.remove('done');
     this.shown = 0;
+    this.said = { text: '', kind: '', at: -Infinity };
     this.last.clear();
     this.spot = null;
     for (const k of ['banner', 'caption', 'count', 'hurt']) this.q.get(k)!.className = `hud-${k}`;
@@ -160,6 +163,7 @@ export class Hud {
   }
 
   banner(text: string, kind = '') {
+    this.said = { text, kind, at: performance.now() };
     const n = this.q.get('banner')!;
     n.textContent = text;
     n.className = `hud-banner ${kind}`;

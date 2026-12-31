@@ -4,12 +4,16 @@ import { bestKey, bill, dailySong, type Mode, save, TWO_HANDS } from '../core/st
 import { choices, HAIR_COLOURS, HAIRSTYLES, hidden, type Outfit, type Slot, worn } from '../dancer/wardrobe.ts';
 import type { ScoreBoard } from '../game/scoring.ts';
 import { bonusFor, dayOf, paid, streakOn } from '../meta/daily.ts';
+import type { Challenge } from '../meta/challenge.ts';
 import { type Growth, levelOf, type Line, REWARDS, songLevel } from '../meta/progress.ts';
 import { colourKey, type Item, ITEMS, opening, owns, pieceKey } from '../meta/shop.ts';
 import { SONGS, type SongDef } from '../songs/index.ts';
 import { badge, cover, ICON } from './icons.ts';
 
 const NAMES: Record<Difficulty, string> = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
+
+/** What a run is called, in words. */
+export const kindOf = (d: Difficulty, mode: Mode, hands: Hands = 1) => `${NAMES[d]}${hands === 2 ? ' · 2 hands' : ''}${{ dance: '', street: ' · Street', boss: ' · Boss' }[mode]}`;
 
 const number = (n: number) => n.toLocaleString('en-US');
 const level = () => levelOf(save.xp).level;
@@ -225,13 +229,65 @@ export const readyScreen = () => `
     </div>
   </section>`;
 
+/** Somebody sent the player their score. `c` holds only what the game knows by that name: src/meta/challenge.ts. */
+export function challengeScreen(c: Challenge) {
+  const song = SONGS.find((s) => s.id === c.song)!;
+  return `
+  <section class="screen center dim">
+    <div class="card challenge">
+      <h2>Can you beat this?</h2>
+      <div class="prize">${cover(song.id, song.colors)}<span><b>${song.title}</b><small>${{ dance: 'Dance', street: 'Street', boss: 'Boss' }[c.mode]} · ${NAMES[c.diff]}</small></span></div>
+      <p>Score to beat<b>${number(c.score)}</b></p>
+      <button class="btn main" data-act="accept">Take it on</button>
+      <button class="btn ghost" data-act="decline">Not now</button>
+    </div>
+  </section>`;
+}
+
+/** Over the results: the ways to share the run. `seconds`: how long a video of it is, or 0 if there can't be one. */
+export const shareCard = (link: boolean, seconds: number) => `
+  <section class="screen center dim sharing" role="dialog" aria-label="Share">
+    <div class="card">
+      <h2>Share</h2>
+      ${link ? `<button class="btn" data-act="send-link">${ICON.share} Challenge a friend</button><small>A link with your score to beat</small>` : ''}
+      ${seconds ? `<button class="btn" data-act="film">${ICON.film} Share a video</button><small>Records a replay of your run, ${clock(seconds)}</small>` : ''}
+      <button class="btn ghost" data-act="close-share">Close</button>
+    </div>
+  </section>`;
+
+/** Instead of the way to send a link, where a browser has none: the link itself. */
+export const linkField = (link: string) => `<label class="link">Copy this link<input readonly value="${link}" /></label>`;
+
+export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
+/** While the replay runs, and then while the file is finished. */
+export const filmScreen = () => `
+  <section class="filming" aria-label="Making your video">
+    <div class="bar"><i id="film-bar"></i></div>
+    <p><b>Making your video</b><span id="film-left"></span></p>
+    <button class="btn" data-act="cancel-film">Cancel</button>
+  </section>`;
+
+/** The finished video. `url` is one the game made itself. */
+export const clipScreen = (url: string, bytes: number, seconds: number, canSend: boolean) => `
+  <section class="screen center dim clip">
+    <div class="card">
+      <h2>Your video</h2>
+      <video src="${url}" autoplay muted loop playsinline controls></video>
+      <small>${clock(seconds)} · ${(bytes / 1e6).toFixed(1)} MB${bytes > 30e6 ? ', which some apps find too large' : ''}</small>
+      ${canSend ? `<button class="btn main" data-act="send-video">${ICON.share} Share</button>` : ''}
+      <button class="btn ${canSend ? '' : 'main'}" data-act="save-video">${ICON.save} Save</button>
+      <button class="btn ghost" data-act="close-clip">Back to the results</button>
+    </div>
+  </section>`;
+
 const percentLeft = (hp: number) => `${Math.max(hp > 0 ? 1 : 0, Math.round(hp * 100))}%`;
 
 const CHEER: Record<string, string> = { SS: 'ULTIMATE', S: 'SENSATIONAL', A: 'GREAT SHOW', B: 'NICE MOVES', C: 'KEEP DANCING', D: 'WARMING UP' };
 const FIGHT_CHEER: typeof CHEER = { SS: 'UNTOUCHABLE', S: 'UNSTOPPABLE', A: 'GREAT FIGHT', B: 'STRONG FORM', C: 'STILL STANDING', D: 'BATTERED' };
 
-/** `boss` is the health the boss has left, from 0 to 1; undefined without one. */
-export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, mode: Mode, b: ScoreBoard, isBest: boolean, boss: number | undefined, gains: Line[], growth: Growth) {
+/** `boss` is the health the boss has left, from 0 to 1; undefined without one. `dare`: how a challenge went. `share`: whether there is a way to. */
+export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, mode: Mode, b: ScoreBoard, isBest: boolean, boss: number | undefined, gains: Line[], growth: Growth, dare: { beaten: boolean; text: string } | null, share: boolean) {
   const lost = !!boss;
   const cheer = (mode === 'dance' ? CHEER : FIGHT_CHEER)[b.rank];
   const fight = mode === 'dance' ? '' : `<span>${lost ? `Boss ${percentLeft(boss)} HP left` : boss === 0 ? 'Boss knocked out' : ''}</span><span>${boss === undefined ? '' : 'You '}${Math.round(b.hp * 100)}% HP left</span>`;
@@ -241,13 +297,14 @@ export function resultScreen(s: SongDef, d: Difficulty, hands: Hands, mode: Mode
   <section class="screen results">
     <div class="sheet clear">
       ${badge(lines, b.stars)}
-      <p class="song-line">${s.title} · ${NAMES[d]}${hands === 2 ? ' · 2 hands' : ''}${{ dance: '', street: ' · Street', boss: ' · Boss' }[mode]}</p>
+      <p class="song-line">${s.title} · ${kindOf(d, mode, hands)}</p>
       <div class="big-score"><b id="final-score">0</b>${isBest ? '<em>New best</em>' : ''}</div>
+      ${dare ? `<p class="dare ${dare.beaten ? 'beaten' : ''}">${dare.text}</p>` : ''}
       <div class="facts"><span>${(b.accuracy * 100).toFixed(1)}% accuracy</span><span>${b.maxCombo}x max combo</span>${fight}</div>
       ${lost ? '<p class="song-line">60% accuracy beats him.</p>' : ''}
       <div class="cells">${cell('Perfect', b.counts.perfect, 'c-p')}${cell('Great', b.counts.great, 'c-g')}${cell('Good', b.counts.good, 'c-o')}${cell('Miss', b.counts.miss, 'c-m')}</div>
       ${rewardPanel(gains, growth)}
-      <div class="row"><button class="btn ${lost ? 'main' : ''}" data-act="retry">${ICON.retry} Again</button><button class="btn ${lost ? '' : 'main'}" data-act="to-select">Next song</button></div>
+      <div class="row ${share ? 'three' : ''}">${share ? `<button class="btn" data-act="share" aria-label="Share">${ICON.share}</button>` : ''}<button class="btn ${lost ? 'main' : ''}" data-act="retry">${ICON.retry} Again</button><button class="btn ${lost ? '' : 'main'}" data-act="to-select">Next song</button></div>
     </div>
   </section>`;
 }

@@ -63,9 +63,11 @@ interface Save {
 const KEY = 'glidebeat.v1';
 const prefersCalm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** The settings of a new player. */
+export const FACTORY: Settings = { music: 0.85, sfx: 0.6, offset: 0, leftHanded: false, noFail: false, reducedFlash: prefersCalm, vibration: true, bossBehind: true, quality: 'auto' };
 const DEFAULTS: Save = {
   defaults: 2,
-  settings: { music: 0.85, sfx: 0.6, offset: 0, leftHanded: false, noFail: false, reducedFlash: prefersCalm, vibration: true, bossBehind: true, quality: 'auto' },
+  settings: FACTORY,
   best: {},
   tutorialDone: false,
   lastSong: '',

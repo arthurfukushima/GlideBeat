@@ -8,6 +8,7 @@ import { type BlowContext, Brawl } from '../fight/brawl.ts';
 import { Duel } from '../fight/duel.ts';
 import { Floor } from '../fight/floor.ts';
 import { PACE, Road } from '../fight/road.ts';
+import { type Call, LoggedLogic, Replay } from '../share/replay.ts';
 import type { SongDef } from '../songs/index.ts';
 import type { Stage } from '../stage/stage.ts';
 import type { Hud } from '../ui/hud.ts';
@@ -18,6 +19,8 @@ import type { Playfield } from './playfield.ts';
 import { milestone } from './scoring.ts';
 
 const LEAD_IN = 2.4;
+/** Seconds between the end of the last note and that of the song. */
+const LAST = 0.45;
 const TIPS: [number, number, string, string][] = [
   [0, 16, 'Tap on the beat', 'Touch each circle as its ring closes in.'],
   [17, 28, 'Drag along the track', 'Press the white knob, then follow the arrows to the end.'],
@@ -69,10 +72,30 @@ export interface SessionHooks {
   onFail(s: Session): void;
 }
 
+export interface Setup {
+  song: SongDef;
+  file: SongFile;
+  chart: Chart;
+  buffer: AudioBuffer;
+  stage: Stage;
+  field: Playfield;
+  hud: Hud;
+  mode: Mode;
+  bot?: BotMode | null;
+  from?: number;
+  /** The log of a run to play again, instead of touches. */
+  replay?: readonly Call[];
+  hooks: SessionHooks;
+}
+
 export class Session {
+  readonly setup: Setup;
   readonly song: SongDef;
   readonly chart: Chart;
   readonly logic: GameLogic;
+  /** Everything the rules were told, for a replay. Empty in a replay. */
+  readonly log: readonly Call[];
+  private readonly replay: Replay | null;
   readonly bots: Bot[];
   readonly mode: Mode;
   /** One of these in a fight, depending on the mode. */
@@ -110,7 +133,8 @@ export class Session {
   /** Longest frame during play in ms, for tests and tuning. */
   worstFrame = 0;
 
-  constructor(o: { song: SongDef; file: SongFile; chart: Chart; buffer: AudioBuffer; stage: Stage; field: Playfield; hud: Hud; mode: Mode; bot?: BotMode | null; from?: number; hooks: SessionHooks }) {
+  constructor(o: Setup) {
+    this.setup = o;
     this.song = o.song;
     this.file = o.file;
     this.chart = o.chart;
@@ -121,12 +145,16 @@ export class Session {
     this.hooks = o.hooks;
     this.mode = o.mode;
     this.spb = 60 / o.song.bpm;
-    this.logic = new GameLogic(o.chart, o.field.layout, (e) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial, fight: o.mode !== 'dance' });
+    const rules = [o.chart, o.field.layout, (e: GameEvent) => this.on(e), { noFail: save.settings.noFail || o.song.tutorial, fight: o.mode !== 'dance' }] as const;
+    this.replay = o.replay ? new Replay(o.replay, o.field.layout) : null;
+    const logged = this.replay ? null : new LoggedLogic(...rules);
+    this.logic = logged ?? new GameLogic(...rules);
+    this.log = logged?.log ?? [];
     const { sections } = o.file;
     const end = o.chart.notes[o.chart.notes.length - 1].end;
     if (o.mode === 'boss') {
       this.fight = this.duel = new Duel(this.logic, o.song.bpm, o.field.layout.mirror, sections);
-      if (!save.bossMet) this.planTips();
+      if (!save.bossMet && !this.replay) this.planTips();
     } else if (o.mode === 'street') {
       // Less movement for players who asked for less flashing.
       this.road = new Road(sections, this.spb, end, PACE * (save.settings.reducedFlash ? 0.5 : 1));
@@ -139,7 +167,7 @@ export class Session {
     }
     const { bot } = o;
     this.bots = !bot ? [] : this.duo ? [new Bot(this.logic, bot, 0), new Bot(this.logic, bot, 1)] : [new Bot(this.logic, bot)];
-    this.felt = !this.bots.length;
+    this.felt = !this.bots.length && !this.replay;
     this.lastEnd = end;
   }
 
@@ -162,6 +190,16 @@ export class Session {
 
   get progress() {
     return Math.max(0, Math.min(1, this.time / this.lastEnd));
+  }
+
+  /** Seconds from `start` to `onEnd`, without pauses. */
+  get length() {
+    return LEAD_IN + this.lastEnd - this.from + LAST + this.ending;
+  }
+
+  /** Seconds to celebrate. Her last beam takes its time. */
+  private get ending() {
+    return !this.duel ? 1.7 : this.won ? 4.1 : 2.7;
   }
 
   get feverOn() {
@@ -293,10 +331,18 @@ export class Session {
     return this.feverOn ? 3 : c >= 30 ? 2 : c >= 10 ? 1 : 0;
   }
 
+  /** Where a place in the window of a replayed run is in this one, which may have another size. */
+  private placed(x: number, y: number): [number, number] {
+    if (!this.replay) return [x, y];
+    const { layout: from } = this.replay, to = this.field.layout;
+    return [to.ox + ((x - from.ox) / from.w) * to.w, to.oy + ((y - from.oy) / from.h) * to.h];
+  }
+
   private on(e: GameEvent) {
     const { stage, field } = this;
     const t = this.logic.time;
-    const pan = 'x' in e ? (e.x / field.layout.width - 0.5) * 0.7 : 0;
+    const [x, y] = 'x' in e ? this.placed(e.x, e.y) : [0, 0];
+    const pan = 'x' in e ? (x / field.layout.width - 0.5) * 0.7 : 0;
     stage.tier = this.tier();
     this.fight?.on(e, { t, spb: this.spb, tier: stage.tier });
     switch (e.k) {
@@ -304,13 +350,13 @@ export class Session {
         audio.sfx('tap', { gain: 0.6, pan });
         break;
       case 'stray':
-        field.stray(e.x, e.y);
+        field.stray(x, y);
         break;
       case 'cross':
         field.cross();
         break;
       case 'tick':
-        field.tick(e.x, e.y, e.ok, e.note);
+        field.tick(x, y, e.ok, e.note);
         if (e.ok) {
           audio.sfx(!this.fight ? 'slide' : e.note.hue === 1 ? 'block' : 'light', { gain: e.note.hue === 1 ? 0.45 : 0.7, pan });
           if (!this.duel) stage.dancer.pulse(0.3);
@@ -319,9 +365,9 @@ export class Session {
       case 'hit': {
         // In a boss battle, energy flies to whoever feels this one.
         const target = stage.heartOnScreen(e.note.hue === 0);
-        field.hit(e.note, e.judge, e.x, e.y, { target, part: e.part });
+        field.hit(e.note, e.judge, x, y, { target, part: e.part });
         // The coins of a boss battle come out of the boss.
-        if (e.coins && !this.song.tutorial) field.coins(...(this.duel ? stage.heartOnScreen(true) : [e.x, e.y] as const), e.coins, this.hud.purse);
+        if (e.coins && !this.song.tutorial) field.coins(...(this.duel ? stage.heartOnScreen(true) : [x, y] as const), e.coins, this.hud.purse);
         const { n } = e.note;
         if (this.felt) buzz(feelOf(e.part, e.judge));
         if (e.judge === 'miss') {
@@ -390,12 +436,13 @@ export class Session {
       if (t > 0 && this.lastT > 0) this.worstFrame = Math.max(this.worstFrame, (t - this.lastT) * 1000);
       this.lastT = t;
       if (this.keys.size) this.steerKeys(t);
-      logic.update(t);
+      if (this.replay) this.replay.feed(logic, t, (id, x, y, down) => field.pointer(...this.placed(x, y), down, id));
+      else logic.update(t);
       this.follow(t);
       this.fight?.update(t, dt);
       if (this.duel) this.hear(this.duel);
       if (this.duel?.beaten && !this.knocked) this.knockOut();
-      if (this.state === 'play' && logic.finished && t > this.lastEnd + 0.45) this.finish();
+      if (this.state === 'play' && logic.finished && t > this.lastEnd + LAST && (!this.replay || this.replay.over)) this.finish();
     } else if (this.state === 'resuming') {
       this.wait -= dt;
       const n = Math.ceil(this.wait / 0.65);
@@ -517,7 +564,7 @@ export class Session {
 
   private finish() {
     this.state = 'ending';
-    this.wait = 1.7;
+    this.wait = this.ending;
     const { board } = this.logic;
     this.stage.setFever(false);
     this.field.fever = 0;
@@ -526,8 +573,6 @@ export class Session {
       this.stage.release();
     }
     if (this.duel) {
-      // Her last beam takes its time.
-      this.wait = this.won ? 4.1 : 2.7;
       this.hud.close();
       this.duel.finish(this.won);
       if (!this.won) this.hud.banner('BOSS WINS');
