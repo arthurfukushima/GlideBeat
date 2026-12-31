@@ -21,6 +21,7 @@ export class Hud {
           <div class="hud-score"><b data-k="score">0</b><span><em data-k="acc">100.0%</em><em class="kos" aria-label="Enemies beaten">${ICON.fist}<i data-k="kos">0</i></em><em class="coins" data-k="purse" aria-label="Gold">${ICON.coin}<i data-k="coins">0</i></em></span>
             <div class="energy" data-k="energyBox">${ICON.heart}<div><i data-k="energy"></i></div></div></div>
         </div>
+        <button class="hud-skip" data-act="quit">Skip</button>
         <button class="icon-btn" data-act="pause" aria-label="Pause">${ICON.pause}</button>
       </div>
       <div class="hp boss-hp" data-k="bossBox" role="img" aria-label="Health of the boss"><div><i class="lost" data-k="bossLost"></i><i data-k="boss"></i></div>${ICON.boss}</div>

@@ -368,7 +368,8 @@ select { min-height: 44px; padding: 0 10px; font: inherit; color: inherit; borde
 .boss .hud-caption.blue b { color: var(--cyan); }
 .boss .hud-caption.pink b { color: var(--pink); }
 .tutorial .hud-score, .tutorial .hud-combo, .tutorial .hud-fever { visibility: hidden; }
-.tutorial:not(.fight) .hud-top { justify-content: flex-end; }
+.hud-skip { display: none; min-width: 54px; height: 46px; margin: 0 8px 0 auto; padding: 0 10px; border: 0; border-radius: 14px; background: #0a0d2ad0; font-size: 17px; font-weight: 600; pointer-events: auto; }
+.tutorial .hud-skip { display: block; }
 
 #toast { position: absolute; left: 18px; right: 18px; bottom: calc(var(--sab) + 24px); padding: 12px 16px; text-align: center; border-radius: 14px; background: #3a1236; border: 1.5px solid #ff7da6; opacity: 0; transform: translateY(20px); transition: 0.25s; pointer-events: none; }
 #toast.on { opacity: 1; transform: none; }

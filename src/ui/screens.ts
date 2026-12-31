@@ -157,16 +157,6 @@ export const styleScreen = () => `
     <div class="below"><div id="buy-bar" aria-live="polite"></div><div class="sheet" id="style-sheet"></div></div>
   </section>`;
 
-export const firstTimeScreen = (fighting: boolean) => `
-  <section class="screen center dim">
-    <div class="card">
-      <h2>First time here?</h2>
-      <p>A 40-second warm-up shows you ${fighting ? 'how to punch, chain blows and kick' : 'taps, slides and flicks'}.</p>
-      <button class="btn main" data-act="tutorial">Start warm-up</button>
-      <button class="btn ghost" data-act="skip-tutorial">Skip to songs</button>
-    </div>
-  </section>`;
-
 export function selectScreen(index: number, diff: Difficulty, hands: Hands, mode: Mode) {
   const now = level(), opens = songLevel(SONGS[index].id), daily = today();
   const rows = SONGS.map((s, i) => {

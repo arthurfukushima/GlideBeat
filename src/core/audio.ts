@@ -11,6 +11,8 @@ class AudioEngine {
   private sfxBus!: GainNode;
   private sounds = new Map<Sfx, AudioBuffer>();
   private cache = new Map<string, Promise<AudioBuffer>>();
+  /** Files fetched before there was a context to decode them. Null if that failed. */
+  private ahead = new Map<string, Promise<ArrayBuffer | null>>();
   private source: AudioBufferSourceNode | null = null;
   private fade: GainNode | null = null;
   private startCtx = 0;
@@ -59,15 +61,24 @@ class AudioEngine {
     this.sfxBus.gain.value = save.settings.sfx ** 1.5 * 1.1;
   }
 
+  private async fetch(id: string) {
+    const r = await fetch(`${import.meta.env.BASE_URL}songs/${id}/audio.flac`);
+    if (!r.ok) throw new Error(`Could not load ${id} (${r.status})`);
+    return r.arrayBuffer();
+  }
+
+  /** Fetches a song before the first tap, when it can't be decoded yet. If that fails, `load` simply fetches it again. */
+  fetchAhead(id: string) {
+    if (!this.ahead.has(id)) this.ahead.set(id, this.fetch(id).catch(() => null));
+  }
+
   load(id: string): Promise<AudioBuffer> {
     let job = this.cache.get(id);
     if (!job) {
-      job = fetch(`${import.meta.env.BASE_URL}songs/${id}/audio.flac`)
-        .then((r) => {
-          if (!r.ok) throw new Error(`Could not load ${id} (${r.status})`);
-          return r.arrayBuffer();
-        })
-        .then((b) => this.ctx!.decodeAudioData(b));
+      const ahead = this.ahead.get(id) ?? Promise.resolve(null);
+      // Decoding uses the bytes up, so they are good for one time only.
+      this.ahead.delete(id);
+      job = ahead.then((b) => b ?? this.fetch(id)).then((b) => this.ctx!.decodeAudioData(b));
       job.catch(() => this.cache.delete(id));
       this.cache.set(id, job);
       // Decoded songs are large; keep the two most recent, plus the short menu theme.

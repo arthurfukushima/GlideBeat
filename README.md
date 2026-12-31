@@ -23,6 +23,8 @@ npm run dev
 
 ## How to play
 
+The first tap of a new player starts a 40-second warm-up. **Skip** ends it, and **How to play** on the title screen brings it back.
+
 Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the same notes. Best scores are kept apart.
 
 ### Dance
@@ -128,7 +130,7 @@ These songs were AI-generated with Google Flow Music. The warm-up and the menu t
 
 Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo. Shuffles and shanties, whose beats split into three, work too.
 
-The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `dance` list in that file sets which move the dancer does on which beat, and `boxing` what she does while Street or Boss is picked. Run `npm run songs -- menu` to render it again after a change.
+The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). For new players that tap starts the warm-up instead. The `dance` list in that file sets which move the dancer does on which beat, and `boxing` what she does while Street or Boss is picked. Run `npm run songs -- menu` to render it again after a change.
 
 ### Change or add a song
 

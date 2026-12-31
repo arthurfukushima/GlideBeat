@@ -23,7 +23,7 @@ import { Loot } from './ui/loot.ts';
 import { RewardShow } from './ui/rewards.ts';
 import * as ui from './ui/screens.ts';
 
-type ScreenName = 'splash' | 'title' | 'first' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate' | 'style';
+type ScreenName = 'splash' | 'title' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate' | 'style';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const IDLE_MOVES = ['pointL', 'hipPopR', 'waveL', 'headphones', 'reachR', 'heart', 'shoulderL', 'vHands', 'peace', 'archerR', 'elbowL', 'spinR'];
@@ -111,6 +111,12 @@ export class App {
     const d = DIFFICULTIES.find((x) => x === q.get('diff'));
     // Browsers block sound until a tap, so the menu music starts from a splash screen.
     this.show(this.bot && want ? 'title' : 'splash');
+    // A new player's first tap leads straight into the warm-up, so its files are fetched while the splash screen waits.
+    if (this.screen === 'splash' && !save.tutorialDone) {
+      audio.fetchAhead(TUTORIAL.id);
+      void this.file(TUTORIAL.id);
+      void this.maps(TUTORIAL.id);
+    }
     if (this.bot && want) void audio.unlock().then(() => this.play(want, d ?? 'easy', Number(q.get('from') ?? 0)));
     const lost = this.lost().map((slot) => worn(save.outfit, slot).piece.name);
     if (lost.length) this.missing(new Intl.ListFormat('en-GB').format(lost));
@@ -197,7 +203,7 @@ export class App {
     this.rewards?.stop();
     this.rewards = null;
     const html: Partial<Record<ScreenName, () => string>> = {
-      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands, this.fighting), first: () => ui.firstTimeScreen(this.fighting), select: () => ui.selectScreen(this.song, this.diff, this.hands, this.mode), settings: ui.settingsScreen,
+      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands, this.fighting), select: () => ui.selectScreen(this.song, this.diff, this.hands, this.mode), settings: ui.settingsScreen,
       calibrate: ui.calibrateScreen, style: ui.styleScreen, ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
     };
     const scroll = this.screens.querySelector('.songs')?.scrollTop ?? 0;
@@ -212,7 +218,7 @@ export class App {
     // On the style screen her fists come down, so the clothes stay easy to see.
     const playing = name === 'play' || name === 'loading' || name === 'pause' || name === 'fail';
     this.stage.dancer.stance = (playing ? this.arena !== 'dance' : this.fighting && name !== 'style') ? 'guard' : 'groove';
-    if (name === 'splash' || name === 'title' || name === 'first') this.setShot('title');
+    if (name === 'splash' || name === 'title') this.setShot('title');
     if (name === 'select') this.setShot('select');
     if (name === 'style') {
       this.showStyleTab(this.styleTab);
@@ -223,7 +229,7 @@ export class App {
     if (name === 'play' || name === 'loading') this.setShot(this.arena === 'dance' ? 'dance' : 'fight');
     // While the theme plays, its sections set the colours.
     if ((name === 'splash' || name === 'title') && !this.menu) this.stage.setPalette(MENU.palettes[0], 'verse', 0.55);
-    if (name === 'title' || name === 'first') void this.startMenu();
+    if (name === 'title') void this.startMenu();
     if (name === 'calibrate') this.startCalibration();
     else this.cal = null;
   }
@@ -468,14 +474,15 @@ export class App {
       this.stage.dancer.relax(0);
       audio.play(buffer, 0, 0.05, { gain: 0.75, fadeIn: 0.3, loop: true });
     } catch (e) {
-      this.toast((e as Error).message);
+      // A message that is up already matters more than the theme.
+      if (!$('#toast').matches('.on')) this.toast((e as Error).message);
     }
   }
 
-  /** True on the title screen, including its first-time card, the style screen and settings opened from it. */
+  /** True on the title screen, the style screen and settings opened from it. */
   private get onMainMenu() {
     const screen = this.screen === 'settings' ? this.before : this.screen;
-    return screen === 'title' || screen === 'first' || screen === 'style';
+    return screen === 'title' || screen === 'style';
   }
 
   // ---------------------------------------------------------------- playing
@@ -517,12 +524,21 @@ export class App {
       });
       this.session.start();
       if (document.hidden) this.pause();
+      // Whoever gets to a song without the warm-up, because it could not be loaded, doesn't need it any more.
+      if (!song.tutorial && !this.bot) this.warmedUp();
       // Keep the screen on while playing (only available on secure pages).
       this.wake = await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
     } catch (e) {
+      // Effects that are being warmed up would stay in the picture.
+      while (this.warmFrames > 0) await new Promise((r) => setTimeout(r, 30));
       if (job !== this.startJob) return;
-      this.toast(`${(e as Error).message}. Check the connection and try again.`);
-      this.leave();
+      if (!song.tutorial) {
+        this.toast(`${(e as Error).message}. Check the connection and try again.`);
+        return this.leave();
+      }
+      // The title offers both: "How to play" to try again, and "Play" to go without.
+      this.missing('The warm-up');
+      this.leave('title');
     }
   }
 
@@ -531,15 +547,22 @@ export class App {
     return dailySong(SONGS.map((s) => s.id), day);
   }
 
-  private leave() {
+  /** Nobody is sent into the warm-up again after this. */
+  private warmedUp() {
+    if (save.tutorialDone) return;
+    save.tutorialDone = true;
+    persist();
+  }
+
+  private leave(to: 'select' | 'title' = 'select') {
     this.session?.dispose();
     this.session = null;
     void this.wake?.release();
     this.wake = null;
     this.stage.dancer.relax(this.idleT);
     void this.change(false);
-    this.show('select');
-    void this.startPreview();
+    this.show(to);
+    if (to === 'select') void this.startPreview();
   }
 
   private failed() {
@@ -580,8 +603,7 @@ export class App {
   private finished(s: Session) {
     this.hud.show(false);
     if (s.song.tutorial) {
-      save.tutorialDone = true;
-      persist();
+      this.warmedUp();
       this.show('ready');
       return;
     }
@@ -745,11 +767,8 @@ export class App {
     if (a !== 'buy') audio.sfx(/home|close|quit|untry/.test(a) ? 'back' : 'ui');
     switch (a) {
       case 'enter':
-        this.show('title');
-        break;
-      case 'play-menu':
-        if (save.tutorialDone) this.act('to-select', el);
-        else this.show('first');
+        if (save.tutorialDone) this.show('title');
+        else void this.play(TUTORIAL, 'easy');
         break;
       case 'daily': {
         const id = this.today();
@@ -759,11 +778,7 @@ export class App {
         this.leave();
         break;
       }
-      case 'skip-tutorial':
-        save.tutorialDone = true;
-        persist();
-        this.act('to-select', el);
-        break;
+      case 'play-menu':
       case 'to-select':
         this.leave();
         break;
@@ -849,10 +864,7 @@ export class App {
         if (this.session) void this.play(this.session.song, this.session.chart.difficulty);
         break;
       case 'quit':
-        if (this.session?.song.tutorial) {
-          save.tutorialDone = true;
-          persist();
-        }
+        if (this.session?.song.tutorial) this.warmedUp();
         this.leave();
         break;
       case 'settings':
@@ -957,7 +969,7 @@ export class App {
 
   private danceIdle(beat: number) {
     const b = Math.floor(beat);
-    if (b === this.idleBeat || (this.screen !== 'splash' && this.screen !== 'title' && this.screen !== 'first')) return;
+    if (b === this.idleBeat || (this.screen !== 'splash' && this.screen !== 'title')) return;
     this.idleBeat = b;
     if (b % 4) return;
     if (this.fighting) this.shadowBox(IDLE_BLOWS[(b / 4) % IDLE_BLOWS.length], this.idleT, 60 / 112);
