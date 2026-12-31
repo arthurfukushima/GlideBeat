@@ -23,6 +23,8 @@ npm run dev
 
 ## How to play
 
+The first tap of a new player starts a 40-second warm-up. **Skip** ends it, and **How to play** on the title screen brings it back.
+
 Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the same notes. Best scores are kept apart.
 
 ### Dance
@@ -37,6 +39,7 @@ Pick **Dance**, **Street** or **Boss** above the difficulty. All three have the 
 - Swiping a gold note the wrong way, or not at all, still counts as Good.
 - Accurate hits fill the Fever bar. Fever lasts 10 seconds and doubles the score.
 - Running out of energy ends the song on Normal and Hard. Easy never fails.
+- Phones that can vibrate let you feel every hit and miss. Settings has a switch for it. iPhones don't support it.
 - On a computer, use the mouse. Z and X also tap at the pointer, and Esc pauses. In the menus, drag the lists or use the wheel.
 
 ### Fights
@@ -104,6 +107,20 @@ To tune it:
 - The show after a song: `src/ui/rewards.ts`; the coins and sparks over the menus: `src/ui/loot.ts`; the coins during a song: `coins` in `src/game/playfield.ts`.
 - On the development server, `/?xp=5000&gold=9000` starts with that much and saves it. `&auto=perfect&song=gold-shoes&from=80` goes almost straight to a reward; the test player only shows it and earns nothing.
 
+## Sharing
+
+The share button on the results has two ways:
+
+- **Challenge a friend** sends a link with the song, mode, difficulty and score: `/?beat=gold-shoes.street.hard.123456`. Whoever opens it gets a card with the score to beat, new players after the warm-up. It opens the song even if it is still locked for them, but only for the challenge. The results say how it went.
+- **Share a video** makes an MP4 of the whole run, 720 pixels wide, which ends with the score and the address of the game. Nothing is recorded while playing. The game only keeps a log of the touches, plays the run again from it afterwards, and records that. It takes as long as the song, and the tab has to stay open. Browsers that can't record an MP4, such as Firefox, only offer the link.
+
+To tune it:
+
+- Width, frames per second, size and bitrates of the video: the top of `src/share/film.ts`. The size is worked out for about 22 MB, so the longest song gets 1 Mbit/s. `src/share/mp4.ts` encodes a file above 30 MB once more.
+- Score, health, combo and banners in the video are drawn by `film.ts`, not by the overlay of the game. A change to `src/ui/hud.ts`, `#veil` or `#shade` has to be made there as well.
+- The video is as loud as the settings are at first, whatever the player's are. The beep before the song tells `mp4.ts` how far the sound is behind the picture, which it then puts right.
+- What a link says and which ones are ignored: `src/meta/challenge.ts`. What chat apps show of it: the `og:` lines in `index.html` and `public/preview.jpg`.
+
 ## Songs
 
 | Song | Style | BPM |
@@ -128,7 +145,7 @@ These songs were AI-generated with Google Flow Music. The warm-up and the menu t
 
 Make the song in Google Flow Music, put the files in `music/<id>/`, and run `npm run import-song -- <id> --bpm <tempo>`. [docs/flow-music.md](docs/flow-music.md) has the full steps, with ready-made prompts and lyrics for three songs. The importer needs `ffmpeg` and a recording with a steady tempo. Shuffles and shanties, whose beats split into three, work too.
 
-The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). The `dance` list in that file sets which move the dancer does on which beat, and `boxing` what she does while Street or Boss is picked. Run `npm run songs -- menu` to render it again after a change.
+The main menu plays its own looping theme, `src/songs/menuTheme.ts`, after a "Tap to start" screen (browsers block sound until a tap). For new players that tap starts the warm-up instead. The `dance` list in that file sets which move the dancer does on which beat, and `boxing` what she does while Street or Boss is picked. Run `npm run songs -- menu` to render it again after a change.
 
 ### Change or add a song
 
@@ -196,6 +213,8 @@ This opens a viewer with everything she can do: idling, dance moves, street figh
 
 `src/music/sfx.ts` has every sound that isn't music. Hits and misses are short, dull knocks, 15 dB or more below the music and without treble, so that they don't take the attention from it. How loud all of them are: **Effects volume** in Settings.
 
+How long the phone vibrates for each kind of hit, and for a miss: `LENGTHS` in `src/core/haptics.ts`.
+
 ## Change the boss battle
 
 - Moves: `src/fight/exchanges.ts` lists every blow together with its answer: both poses, the part of the body it meets, how hard it hits and how far it pushes. `DODGES` has the way out for each swipe. The distance between the two is worked out from their poses (`src/fight/contact.ts`), and the fist or foot is led to the exact spot in the last moments (`src/stage/spar.ts`).
@@ -217,7 +236,7 @@ npm test                         # rules, every map, the fights, audio alignment
 npm run build && npm run e2e     # dances every map and fights some in Microsoft Edge (about 20 minutes)
 ```
 
-Set `BROWSER_CHANNEL=chrome` to use Chrome instead.
+Set `BROWSER_CHANNEL=chrome` to use Chrome instead. The check of a shared video needs `ffprobe`, which comes with `ffmpeg`.
 
 To watch the game play itself, open `/?auto=perfect&song=last-bell&diff=hard`. Add `&mode=street` or `&mode=boss` for a fight, `&hands=2` for two hands, and `&from=40` to start 40 seconds in.
 
@@ -234,17 +253,22 @@ The game plays a song perfectly and the result goes to `recordings/` as an MP4 w
 - It does not run live: each frame is drawn, photographed and given its sound before the clock moves on. So nothing stutters on a busy computer, but a whole song takes several times its length.
 - `--root ../other-copy` records another worktree, `--fps 30` halves the time, and `--out` names the file. All options are at the top of `scripts/record.ts`.
 
+## Libraries
+
+The game is built with [three.js](https://threejs.org) (MIT), the [Kanit](https://fontsource.org/fonts/kanit) typeface (OFL-1.1) and, for shared videos, [mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0, used unchanged). The build writes the licences of the two script libraries to `licenses.md`, next to the game. The font files carry their own.
+
 ## Code map
 
 | Folder | Contents |
 |---|---|
-| `src/core` | Audio playback, song clock, saved data |
+| `src/core` | Audio playback, song clock, vibration, saved data |
 | `src/music`, `src/songs` | Synth, mixer, compositions |
 | `src/charts` | Beat-map generators and validators, for one thumb and two |
 | `scripts` | Song renderer, recorded-song importer, browser tests, video recorder, tools for checking the dancer |
 | `art/dancer` | Drawings of the dancer and the script that builds her model |
 | `music` | Source files of recorded songs, not part of the built game |
-| `src/meta` | Levels, rewards, and what the shop sells |
+| `src/meta` | Levels, rewards, challenges, and what the shop sells |
+| `src/share` | Replay of a run, the video of it, and the ways out of the game |
 | `src/game` | Rules, scoring, playfield drawing, play session |
 | `src/fight` | Enemies and the boss: where they stand, what they do, how they and the targets look |
 | `src/dancer`, `src/stage` | The dancer, set, street, lights, camera |

@@ -10,6 +10,8 @@ export class Hud {
   private shown = 0;
   /** Where the coins fly to. Measured when it may have moved. */
   private spot: [number, number] | null = null;
+  /** The last banner and when it came, for a video. */
+  said = { text: '', kind: '', at: -Infinity };
 
   constructor(el: HTMLElement) {
     this.el = el;
@@ -21,6 +23,7 @@ export class Hud {
           <div class="hud-score"><b data-k="score">0</b><span><em data-k="acc">100.0%</em><em class="kos" aria-label="Enemies beaten">${ICON.fist}<i data-k="kos">0</i></em><em class="coins" data-k="purse" aria-label="Gold">${ICON.coin}<i data-k="coins">0</i></em></span>
             <div class="energy" data-k="energyBox">${ICON.heart}<div><i data-k="energy"></i></div></div></div>
         </div>
+        <button class="hud-skip" data-act="quit">Skip</button>
         <button class="icon-btn" data-act="pause" aria-label="Pause">${ICON.pause}</button>
       </div>
       <div class="hp boss-hp" data-k="bossBox" role="img" aria-label="Health of the boss"><div><i class="lost" data-k="bossLost"></i><i data-k="boss"></i></div>${ICON.boss}</div>
@@ -40,6 +43,7 @@ export class Hud {
     this.el.classList.toggle('boss', mode === 'boss');
     this.el.classList.remove('done');
     this.shown = 0;
+    this.said = { text: '', kind: '', at: -Infinity };
     this.last.clear();
     this.spot = null;
     for (const k of ['banner', 'caption', 'count', 'hurt']) this.q.get(k)!.className = `hud-${k}`;
@@ -159,6 +163,7 @@ export class Hud {
   }
 
   banner(text: string, kind = '') {
+    this.said = { text, kind, at: performance.now() };
     const n = this.q.get('banner')!;
     n.textContent = text;
     n.className = `hud-banner ${kind}`;

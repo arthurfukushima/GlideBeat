@@ -1,6 +1,7 @@
 import type { Difficulty, DuoFile, Hands, SongFile } from './charts/types.ts';
 import { DIFFICULTIES } from './charts/types.ts';
 import { audio } from './core/audio.ts';
+import { buzz } from './core/haptics.ts';
 import { bestKey, buy, dailySong, earn, finishDaily, type Mode, persist, recordBest, save, type Settings } from './core/store.ts';
 import type { BotMode } from './game/bot.ts';
 import { makeLayout } from './game/layout.ts';
@@ -11,10 +12,13 @@ import { type Clothes, type DancerFile, loadHair, loadPiece } from './dancer/mod
 import { choose, hairOf, HAIRSTYLES, hidden, inDress, type Outfit, type Piece, pieces, shown, type Slot, SLOTS, without, worn } from './dancer/wardrobe.ts';
 import { planStrikes } from './fight/strikes.ts';
 import { Targets } from './fight/targets.ts';
+import { type Challenge, challengeLink, readChallenge, verdict, withoutChallenge } from './meta/challenge.ts';
 import { dayOf, earnsDaily } from './meta/daily.ts';
 import { type Growth, levelOf, type Reward, rewardOf, type Run, songLevel } from './meta/progress.ts';
 import { missing, owns, pieceKey, wearable } from './meta/shop.ts';
 import type { Section } from './music/score.ts';
+import { canFilm, CARD, Film } from './share/film.ts';
+import { canSend, download, sendFile, sendLink } from './share/send.ts';
 import { MENU, SONGS, type SongDef, TUTORIAL } from './songs/index.ts';
 import { type Shot, Stage } from './stage/stage.ts';
 import { dragScroll, dragSliders } from './ui/drag.ts';
@@ -23,11 +27,12 @@ import { Loot } from './ui/loot.ts';
 import { RewardShow } from './ui/rewards.ts';
 import * as ui from './ui/screens.ts';
 
-type ScreenName = 'splash' | 'title' | 'first' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate' | 'style';
+type ScreenName = 'splash' | 'title' | 'select' | 'loading' | 'play' | 'pause' | 'fail' | 'results' | 'ready' | 'settings' | 'calibrate' | 'style' | 'challenge' | 'film' | 'clip';
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 const IDLE_MOVES = ['pointL', 'hipPopR', 'waveL', 'headphones', 'reachR', 'heart', 'shoulderL', 'vHands', 'peace', 'archerR', 'elbowL', 'spinR'];
 const IDLE_BLOWS = ['jabL', 'crossL', 'roundhouseR', 'hookL', 'uppercutL', 'frontKickR', 'jabR', 'elbowStrikeL', 'spinKickR', 'kneeL', 'crossR', 'risingBlowL'];
+const CANT_FILM = 'The video could not be made.';
 
 export class App {
   readonly stage: Stage;
@@ -76,6 +81,17 @@ export class App {
   private shot: Shot = 'title';
   private box = { left: 0, top: 0 };
   private mouse: [number, number] = [0, 0];
+  /** Somebody's score to beat, from the address, until it is beaten or left. */
+  private challenge = readChallenge(location.search, SONGS.map((s) => s.id));
+  /** The same while it is being played, also after it was beaten: the song may be locked otherwise. */
+  private dare: Challenge | null = null;
+  /** What the results show, for when the player comes back to them from a video. */
+  private result: { s: Session; best: boolean; reward: Reward; growth: Growth; dare: ReturnType<typeof verdict> | null } | null = null;
+  /** The video that is being made, and the one that is done. */
+  private film: Film | null = null;
+  private clip: { file: File; url: string } | null = null;
+  /** Something to say once the player is back in this tab. */
+  private later = '';
   private cal: { ticks: number[]; taps: number[]; start: number } | null = null;
   private wake: { release(): Promise<void> } | null = null;
   private readonly bot: BotMode | null;
@@ -111,6 +127,12 @@ export class App {
     const d = DIFFICULTIES.find((x) => x === q.get('diff'));
     // Browsers block sound until a tap, so the menu music starts from a splash screen.
     this.show(this.bot && want ? 'title' : 'splash');
+    // A new player's first tap leads straight into the warm-up, so its files are fetched while the splash screen waits.
+    if (this.screen === 'splash' && !save.tutorialDone) {
+      audio.fetchAhead(TUTORIAL.id);
+      void this.file(TUTORIAL.id);
+      void this.maps(TUTORIAL.id);
+    }
     if (this.bot && want) void audio.unlock().then(() => this.play(want, d ?? 'easy', Number(q.get('from') ?? 0)));
     const lost = this.lost().map((slot) => worn(save.outfit, slot).piece.name);
     if (lost.length) this.missing(new Intl.ListFormat('en-GB').format(lost));
@@ -120,6 +142,13 @@ export class App {
   /** Whether a song can be played at the player's level. */
   private open({ id }: SongDef) {
     return songLevel(id) <= levelOf(save.xp).level;
+  }
+
+  /** The challenge is over, and a reload doesn't bring it back. */
+  private settle() {
+    if (!this.challenge) return;
+    this.challenge = null;
+    history.replaceState(null, '', withoutChallenge(location.href));
   }
 
   get field() {
@@ -197,8 +226,9 @@ export class App {
     this.rewards?.stop();
     this.rewards = null;
     const html: Partial<Record<ScreenName, () => string>> = {
-      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands, this.fighting), first: () => ui.firstTimeScreen(this.fighting), select: () => ui.selectScreen(this.song, this.diff, this.hands, this.mode), settings: ui.settingsScreen,
+      splash: ui.splashScreen, title: () => ui.titleScreen(this.hands, this.fighting), select: () => ui.selectScreen(this.song, this.diff, this.hands, this.mode), settings: ui.settingsScreen,
       calibrate: ui.calibrateScreen, style: ui.styleScreen, ready: ui.readyScreen, pause: () => ui.pauseScreen(!!this.session?.song.tutorial),
+      challenge: () => ui.challengeScreen(this.challenge!), film: ui.filmScreen, clip: () => ui.clipScreen(this.clip!.url, this.clip!.file.size, this.filmLength, canSend(this.clip!.file)),
     };
     const scroll = this.screens.querySelector('.songs')?.scrollTop ?? 0;
     this.screens.innerHTML = html[name]?.() ?? '';
@@ -208,11 +238,12 @@ export class App {
       list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
     }
     this.fieldEl.classList.toggle('live', name === 'play');
-    if (name === 'play') this.fieldEl.classList.remove('gone');
+    this.frameEl.classList.toggle('film', name === 'film');
+    if (name === 'play' || name === 'film') this.fieldEl.classList.remove('gone');
     // On the style screen her fists come down, so the clothes stay easy to see.
-    const playing = name === 'play' || name === 'loading' || name === 'pause' || name === 'fail';
+    const playing = name === 'play' || name === 'loading' || name === 'pause' || name === 'fail' || name === 'film';
     this.stage.dancer.stance = (playing ? this.arena !== 'dance' : this.fighting && name !== 'style') ? 'guard' : 'groove';
-    if (name === 'splash' || name === 'title' || name === 'first') this.setShot('title');
+    if (name === 'splash' || name === 'title' || name === 'challenge') this.setShot('title');
     if (name === 'select') this.setShot('select');
     if (name === 'style') {
       this.showStyleTab(this.styleTab);
@@ -220,10 +251,10 @@ export class App {
     }
     // Whatever she was boxing at, on the style screen too.
     this.stage.dancer.faceFront();
-    if (name === 'play' || name === 'loading') this.setShot(this.arena === 'dance' ? 'dance' : 'fight');
+    if (name === 'play' || name === 'loading' || name === 'film') this.setShot(this.arena === 'dance' ? 'dance' : 'fight');
     // While the theme plays, its sections set the colours.
-    if ((name === 'splash' || name === 'title') && !this.menu) this.stage.setPalette(MENU.palettes[0], 'verse', 0.55);
-    if (name === 'title' || name === 'first') void this.startMenu();
+    if ((name === 'splash' || name === 'title' || name === 'challenge') && !this.menu) this.stage.setPalette(MENU.palettes[0], 'verse', 0.55);
+    if (name === 'title' || name === 'challenge') void this.startMenu();
     if (name === 'calibrate') this.startCalibration();
     else this.cal = null;
   }
@@ -468,28 +499,32 @@ export class App {
       this.stage.dancer.relax(0);
       audio.play(buffer, 0, 0.05, { gain: 0.75, fadeIn: 0.3, loop: true });
     } catch (e) {
-      this.toast((e as Error).message);
+      // A message that is up already matters more than the theme.
+      if (!$('#toast').matches('.on')) this.toast((e as Error).message);
     }
   }
 
-  /** True on the title screen, including its first-time card, the style screen and settings opened from it. */
+  /** True on the title screen, the style screen and settings opened from it, and on a challenge. */
   private get onMainMenu() {
     const screen = this.screen === 'settings' ? this.before : this.screen;
-    return screen === 'title' || screen === 'first' || screen === 'style';
+    return screen === 'title' || screen === 'style' || screen === 'challenge';
   }
 
   // ---------------------------------------------------------------- playing
 
-  private async play(song: SongDef, diff: Difficulty, from = 0) {
-    if (!this.open(song) && !this.bot) return;
+  /** `dare`: the challenge it is played for. That also opens a song that is locked. */
+  private async play(song: SongDef, diff: Difficulty, from = 0, dare: Challenge | null = null) {
+    if (!this.open(song) && !this.bot && !dare) return;
     const job = ++this.startJob;
+    this.dare = dare;
+    this.result = null;
     const day = dayOf();
     this.dailyRun = !song.tutorial && song.id === this.today(day) ? day : 0;
     this.stopPreview();
     this.session?.dispose();
     this.session = null;
     this.hud.show(false);
-    this.arena = song.tutorial && this.mode === 'boss' ? 'street' : this.mode;
+    this.arena = dare ? dare.mode : song.tutorial && this.mode === 'boss' ? 'street' : this.mode;
     this.resize();
     const kind = this.arena === 'dance' ? 'dance' : 'fight';
     if (!this.warm.has(kind)) {
@@ -517,13 +552,27 @@ export class App {
       });
       this.session.start();
       if (document.hidden) this.pause();
-      // Keep the screen on while playing (only available on secure pages).
-      this.wake = await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
+      // Whoever gets to a song without the warm-up, because it could not be loaded, doesn't need it any more.
+      if (!song.tutorial && !this.bot) this.warmedUp();
+      await this.stayAwake();
     } catch (e) {
+      // Effects that are being warmed up would stay in the picture.
+      while (this.warmFrames > 0) await new Promise((r) => setTimeout(r, 30));
       if (job !== this.startJob) return;
-      this.toast(`${(e as Error).message}. Check the connection and try again.`);
-      this.leave();
+      if (!song.tutorial) {
+        this.toast(`${(e as Error).message}. Check the connection and try again.`);
+        return this.leave(this.dare && this.challenge ? 'challenge' : 'select');
+      }
+      // The title offers both: "How to play" to try again, and "Play" to go without.
+      this.missing('The warm-up');
+      this.leave(this.challenge ? 'challenge' : 'title');
     }
+  }
+
+  /** Keeps the screen on while playing (only available on secure pages). */
+  private async stayAwake() {
+    void this.wake?.release();
+    this.wake = await navigator.wakeLock?.request('screen').catch(() => null) ?? null;
   }
 
   /** The id of the song of a day. */
@@ -531,15 +580,24 @@ export class App {
     return dailySong(SONGS.map((s) => s.id), day);
   }
 
-  private leave() {
+  /** Nobody is sent into the warm-up again after this. */
+  private warmedUp() {
+    if (save.tutorialDone) return;
+    save.tutorialDone = true;
+    persist();
+  }
+
+  private leave(to: 'select' | 'title' | 'challenge' = 'select') {
     this.session?.dispose();
     this.session = null;
+    this.result = this.dare = null;
+    if (to !== 'challenge') this.settle();
     void this.wake?.release();
     this.wake = null;
     this.stage.dancer.relax(this.idleT);
     void this.change(false);
-    this.show('select');
-    void this.startPreview();
+    this.show(to);
+    if (to === 'select') void this.startPreview();
   }
 
   private failed() {
@@ -580,23 +638,19 @@ export class App {
   private finished(s: Session) {
     this.hud.show(false);
     if (s.song.tutorial) {
-      save.tutorialDone = true;
-      persist();
-      this.show('ready');
+      this.warmedUp();
+      if (this.challenge) this.leave('challenge');
+      else this.show('ready');
       return;
     }
     const b = s.logic.board;
-    const boss = s.duel?.hp;
     const known = !!save.best[bestKey(s.song.id, s.chart.difficulty, this.hands, s.mode)];
     const best = this.bot || !s.won ? false : recordBest(s.song.id, s.chart.difficulty, this.hands, s.mode, { score: b.score, accuracy: b.accuracy, rank: b.rank, fullCombo: b.fullCombo });
-    this.screen = 'results';
-    this.fieldEl.classList.remove('live');
-    this.stage.face(null);
-    this.setShot('results');
-    const { reward, growth } = this.reward(s, s.won, !best ? undefined : known ? 'best' : 'first');
-    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, s.mode, b, best, boss, reward.lines, growth);
+    const { reward, growth } = this.reward(s, s.won, !best ? undefined : known ? 'best' : 'first'), dare = this.dare && verdict(b.score, this.dare.score);
+    if (dare?.beaten) this.settle();
+    this.result = { s, best, reward, growth, dare };
+    this.showResult();
     this.present(reward, growth, 1.3);
-    this.stage.dancer.freeze(!s.won ? 'slump' : b.stars >= 1 ? 'victory' : 'peace', this.dancerTime, 0.3);
     if (b.stars >= 2) this.stage.confetti(140, true);
     for (let i = 0; i < b.stars; i++) setTimeout(() => this.screen === 'results' && audio.sfx('star', { rate: 1 + i * 0.12 }), 480 + i * 170);
     const el = $('#final-score');
@@ -608,6 +662,141 @@ export class App {
       if (u < 1) requestAnimationFrame(roll);
     };
     roll();
+  }
+
+  /** The end of a run: she shows how she feels about it. */
+  private bow({ won, logic: { board } }: Session) {
+    this.stage.face(null);
+    this.setShot('results');
+    this.stage.dancer.freeze(!won ? 'slump' : board.stars >= 1 ? 'victory' : 'peace', this.dancerTime, 0.3);
+  }
+
+  private showResult() {
+    const { s, best, reward, growth, dare } = this.result!, ways = this.ways(s);
+    this.screen = 'results';
+    this.fieldEl.classList.remove('live');
+    this.frameEl.classList.remove('film');
+    this.bow(s);
+    this.screens.innerHTML = ui.resultScreen(s.song, s.chart.difficulty, this.hands, s.mode, s.logic.board, best, s.duel?.hp, reward.lines, growth, dare, ways.link || ways.seconds > 0);
+  }
+
+  /** Coming back from a video: everything is as it was left, and nothing is paid again. */
+  private backToResult() {
+    const { s, reward, growth } = this.result!, { after, to } = growth;
+    this.session = s;
+    this.showResult();
+    $('#final-score').textContent = s.logic.board.score.toLocaleString('en-US');
+    this.present(reward, { before: after, after, from: to, to }, 0);
+    this.rewards!.skip();
+  }
+
+  // ---------------------------------------------------------------- sharing
+
+  /** How a run can be shared. A link always asks for one hand. */
+  private ways(s: Session) {
+    return { link: !s.duo, seconds: canFilm() && s.log.length ? s.length + CARD : 0 };
+  }
+
+  private share() {
+    if (!this.result) return;
+    // The counting would go on behind the card.
+    this.rewards?.skip();
+    const { link, seconds } = this.ways(this.result.s);
+    this.screens.insertAdjacentHTML('beforeend', ui.shareCard(link, seconds));
+  }
+
+  private async sendChallenge() {
+    const { s } = this.result!, score = s.logic.board.score, diff = s.chart.difficulty;
+    const link = challengeLink(location.origin + location.pathname, { song: s.song.id, mode: s.mode, diff, score });
+    const how = await sendLink(link, `I scored ${score.toLocaleString('en-US')} in ${s.song.title} (${ui.kindOf(diff, s.mode)}). Can you beat me?`);
+    if (how === 'copied') this.toast('Link copied. Paste it into a chat.');
+    const button = this.screens.querySelector('.sharing [data-act=send-link]');
+    if (how !== 'failed' || !button) return;
+    button.outerHTML = ui.linkField(link);
+    this.screens.querySelector<HTMLInputElement>('.link input')!.select();
+  }
+
+  /** Plays the run again from its log and records that. Nothing was recorded while it was played, so it was as smooth as ever. */
+  private async makeFilm() {
+    const { result } = this;
+    if (!result || this.film) return;
+    const { s } = result, job = ++this.startJob;
+    // The part that finishes the file comes first: without it the replay would be for nothing.
+    const tools = await import('./share/mp4.ts').catch(() => null);
+    if (job !== this.startJob || !this.screens.querySelector('.sharing') || document.hidden) return;
+    if (!tools) return this.toast('The video maker could not be loaded. Check the connection and try again.');
+    s.dispose();
+    this.show('film');
+    const { board } = s.logic, credits = { title: s.song.title, kind: ui.kindOf(s.chart.difficulty, s.mode, this.hands), board, lost: !s.won };
+    try {
+      this.film = new Film({ scene: this.scene(), sound: audio.startTape(), length: s.length, credits });
+    } catch {
+      return this.stopFilm(CANT_FILM);
+    }
+    const { film } = this, run = new Session({ ...s.setup, bot: null, replay: s.log, hooks: { onEnd: () => {
+      this.hud.show(false);
+      this.bow(s);
+      film.end();
+      setTimeout(() => void finish(), CARD * 1000);
+    }, onFail: () => this.stopFilm(CANT_FILM) } });
+    const finish = async () => {
+      if (this.film !== film) return;
+      try {
+        const raw = await film.finish();
+        if (this.film !== film) return;
+        audio.stopTape();
+        $('.filming b').textContent = 'Finishing the video';
+        const file = await tools.tidy(raw, film.length, film.at(cue));
+        if (this.film !== film) return;
+        this.film = null;
+        run.dispose();
+        this.clip = { file: new File([file], `glidebeat-${s.song.id}.mp4`, { type: 'video/mp4' }), url: URL.createObjectURL(file) };
+        this.show('clip');
+      } catch (e) {
+        console.warn(e);
+        if (this.film === film) this.stopFilm(CANT_FILM);
+      }
+    };
+    this.session = run;
+    run.start();
+    film.start();
+    // It tells where the sound of the file starts: see mp4.ts.
+    const cue = audio.cue('count', 0.5);
+    await this.stayAwake();
+  }
+
+  private get filmLength() {
+    return this.result!.s.length + CARD;
+  }
+
+  private scene() {
+    const { width, height, top } = this.field.layout;
+    return { stage: this.stageEl, field: this.fieldEl, hud: this.hud, width, height: height + top, split: top, behind: save.settings.bossBehind };
+  }
+
+  /** Gives up on the video that is being made. */
+  private stopFilm(why = '') {
+    this.film?.close();
+    this.film = null;
+    audio.stopTape();
+    if (this.session !== this.result!.s) this.session?.dispose();
+    this.backToResult();
+    if (why) this.toast(why);
+  }
+
+  /** One picture for the video, and how far it is. */
+  private roll(film: Film, s: Session) {
+    if (film.broken) return this.stopFilm(CANT_FILM);
+    film.frame(s, this.scene());
+    const left = Math.max(0, film.length - film.time), text = left ? `${ui.clock(Math.ceil(left))} left. Stay in this tab` : 'Almost done', el = $('#film-left');
+    if (el.textContent !== text) el.textContent = text;
+    $('#film-bar').style.transform = `scaleX(${(1 - left / film.length).toFixed(4)})`;
+  }
+
+  private closeClip() {
+    if (this.clip) URL.revokeObjectURL(this.clip.url);
+    this.clip = null;
+    this.backToResult();
   }
 
   private pause() {
@@ -664,10 +853,17 @@ export class App {
     addEventListener('orientationchange', this.resize);
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        // Without frames there is no picture. Once the file is being finished, it can go on alone.
+        if (this.film?.recording) {
+          this.stopFilm();
+          this.later = 'The video stopped because you left the game.';
+        }
         this.pause();
         if (this.preview) audio.stop(0.05);
         else if (!this.session) this.stopPreview(0.05);
       } else {
+        if (this.later) this.toast(this.later);
+        this.later = '';
         // Today's song may be another one by now.
         if (this.drawn !== dayOf() && (this.screen === 'title' || this.screen === 'select')) this.show(this.screen);
         if (this.screen === 'select') void this.startPreview();
@@ -696,6 +892,7 @@ export class App {
       if (e.key === 'Escape') {
         if (this.screen === 'play') this.pause();
         else if (this.screen === 'pause') this.act('resume', e.target as HTMLElement);
+        else if (this.screen === 'film') this.stopFilm();
       } else if (this.screen === 'play' && /^[zx]$/i.test(e.key)) this.session?.key(true, /z/i.test(e.key) ? 0 : 1, ...this.mouse);
     });
     addEventListener('keyup', (e) => {
@@ -706,6 +903,8 @@ export class App {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
       // During the reward a tap anywhere shows all of it. So does a button if there is a new level to be seen first.
       if (this.rewards && !this.rewards.over && (!b || this.rewards.promises)) return this.rewards.skip();
+      // Browsers only share during a tap, so nothing may come before that.
+      if (b && /^send/.test(b.dataset.act!)) return this.act(b.dataset.act!, b);
       if (b) void audio.unlock().then(() => this.act(b.dataset.act!, b));
     });
     // On the style screen, dragging beside the rows turns the dancer.
@@ -738,18 +937,52 @@ export class App {
       if (k === 'quality') this.stage.setQuality(save.settings.quality);
       if (k === 'leftHanded' || k === 'bossBehind') this.resize();
       if (k === 'sfx') audio.sfx('tap');
+      if (k === 'vibration') buzz('heavy');
     });
   }
 
   private act(a: string, el: HTMLElement) {
-    if (a !== 'buy') audio.sfx(/home|close|quit|untry/.test(a) ? 'back' : 'ui');
+    if (a !== 'buy') audio.sfx(/home|close|quit|untry|decline|cancel/.test(a) ? 'back' : 'ui');
     switch (a) {
       case 'enter':
+        if (save.tutorialDone) this.show(this.challenge ? 'challenge' : 'title');
+        else void this.play(TUTORIAL, 'easy');
+        break;
+      case 'accept': {
+        const { challenge } = this;
+        if (!challenge) break;
+        // Only the address can ask for two.
+        this.hands = 1;
+        void this.play(SONGS.find((s) => s.id === challenge.song)!, challenge.diff, 0, challenge);
+        break;
+      }
+      case 'decline':
+        this.settle();
         this.show('title');
         break;
-      case 'play-menu':
-        if (save.tutorialDone) this.act('to-select', el);
-        else this.show('first');
+      case 'share':
+        this.share();
+        break;
+      case 'close-share':
+        this.screens.querySelector('.sharing')?.remove();
+        break;
+      case 'send-link':
+        void this.sendChallenge();
+        break;
+      case 'film':
+        void this.makeFilm();
+        break;
+      case 'cancel-film':
+        this.stopFilm();
+        break;
+      case 'send-video':
+        void sendFile(this.clip!.file).then((ok) => ok || this.toast('Sharing did not work. Save the video instead.'));
+        break;
+      case 'save-video':
+        download(this.clip!.url, this.clip!.file.name);
+        break;
+      case 'close-clip':
+        this.closeClip();
         break;
       case 'daily': {
         const id = this.today();
@@ -759,11 +992,7 @@ export class App {
         this.leave();
         break;
       }
-      case 'skip-tutorial':
-        save.tutorialDone = true;
-        persist();
-        this.act('to-select', el);
-        break;
+      case 'play-menu':
       case 'to-select':
         this.leave();
         break;
@@ -846,12 +1075,15 @@ export class App {
         this.session?.resume();
         break;
       case 'retry':
-        if (this.session) void this.play(this.session.song, this.session.chart.difficulty);
+        if (this.session) void this.play(this.session.song, this.session.chart.difficulty, 0, this.dare);
         break;
       case 'quit':
         if (this.session?.song.tutorial) {
-          save.tutorialDone = true;
-          persist();
+          this.warmedUp();
+          if (this.challenge) {
+            this.leave('challenge');
+            break;
+          }
         }
         this.leave();
         break;
@@ -924,6 +1156,7 @@ export class App {
       this.dancePreview(t);
     } else if (!s) this.danceIdle(beat);
     this.stage.render(t, beat, playing || !s || s.state === 'over' || s.state === 'failing' ? dt : 0.0001, audio.analyser);
+    if (this.film && s) this.roll(this.film, s);
     if (this.cal) this.pulseCalibration();
   };
 
@@ -957,7 +1190,7 @@ export class App {
 
   private danceIdle(beat: number) {
     const b = Math.floor(beat);
-    if (b === this.idleBeat || (this.screen !== 'splash' && this.screen !== 'title' && this.screen !== 'first')) return;
+    if (b === this.idleBeat || (this.screen !== 'splash' && this.screen !== 'title')) return;
     this.idleBeat = b;
     if (b % 4) return;
     if (this.fighting) this.shadowBox(IDLE_BLOWS[(b / 4) % IDLE_BLOWS.length], this.idleT, 60 / 112);
