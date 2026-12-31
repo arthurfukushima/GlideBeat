@@ -1,7 +1,7 @@
 import type { Difficulty, DuoFile, Hands, SongFile } from './charts/types.ts';
 import { DIFFICULTIES } from './charts/types.ts';
 import { audio } from './core/audio.ts';
-import { bestKey, buy, earn, type Mode, persist, recordBest, save, type Settings } from './core/store.ts';
+import { bestKey, buy, dailySong, earn, finishDaily, type Mode, persist, recordBest, save, type Settings } from './core/store.ts';
 import type { BotMode } from './game/bot.ts';
 import { makeLayout } from './game/layout.ts';
 import { GameLogic } from './game/logic.ts';
@@ -11,6 +11,7 @@ import { type Clothes, type DancerFile, loadHair, loadPiece } from './dancer/mod
 import { choose, hairOf, HAIRSTYLES, hidden, inDress, type Outfit, type Piece, pieces, shown, type Slot, SLOTS, without, worn } from './dancer/wardrobe.ts';
 import { planStrikes } from './fight/strikes.ts';
 import { Targets } from './fight/targets.ts';
+import { dayOf, earnsDaily } from './meta/daily.ts';
 import { type Growth, levelOf, type Reward, rewardOf, type Run, songLevel } from './meta/progress.ts';
 import { missing, owns, pieceKey, wearable } from './meta/shop.ts';
 import type { Section } from './music/score.ts';
@@ -68,6 +69,10 @@ export class App {
   private menuStep = -1;
   private menuSection: Section | null = null;
   private startJob = 0;
+  /** The day whose song is being played, or 0 if it is another one. A run that passes midnight counts for the day it began. */
+  private dailyRun = 0;
+  /** The day the screen was drawn: the menus show today's song. */
+  private drawn = 0;
   private shot: Shot = 'title';
   private box = { left: 0, top: 0 };
   private mouse: [number, number] = [0, 0];
@@ -188,6 +193,7 @@ export class App {
 
   private show(name: ScreenName) {
     this.screen = name;
+    this.drawn = dayOf();
     this.rewards?.stop();
     this.rewards = null;
     const html: Partial<Record<ScreenName, () => string>> = {
@@ -477,6 +483,8 @@ export class App {
   private async play(song: SongDef, diff: Difficulty, from = 0) {
     if (!this.open(song) && !this.bot) return;
     const job = ++this.startJob;
+    const day = dayOf();
+    this.dailyRun = !song.tutorial && song.id === this.today(day) ? day : 0;
     this.stopPreview();
     this.session?.dispose();
     this.session = null;
@@ -518,6 +526,11 @@ export class App {
     }
   }
 
+  /** The id of the song of a day. */
+  private today(day = dayOf()) {
+    return dailySong(SONGS.map((s) => s.id), day);
+  }
+
   private leave() {
     this.session?.dispose();
     this.session = null;
@@ -542,7 +555,8 @@ export class App {
   /** What a run brought in. It is saved at once, whatever is shown afterwards. The test player earns nothing. */
   private reward({ mode, chart, logic: { board } }: Session, won: boolean, record?: Run['record']) {
     const { kos, coins, accuracy, rank, fullCombo } = board;
-    const reward = rewardOf({ mode, difficulty: chart.difficulty, kos, coins, accuracy, rank, fullCombo, won, record });
+    const daily = !this.bot && this.dailyRun && earnsDaily(won, rank) ? finishDaily(this.dailyRun) : 0;
+    const reward = rewardOf({ mode, difficulty: chart.difficulty, kos, coins, accuracy, rank, fullCombo, won, record, daily });
     return { reward, growth: earn(reward, !this.bot) };
   }
 
@@ -653,8 +667,12 @@ export class App {
         this.pause();
         if (this.preview) audio.stop(0.05);
         else if (!this.session) this.stopPreview(0.05);
-      } else if (this.screen === 'select') void this.startPreview();
-      else if (this.onMainMenu) void this.startMenu();
+      } else {
+        // Today's song may be another one by now.
+        if (this.drawn !== dayOf() && (this.screen === 'title' || this.screen === 'select')) this.show(this.screen);
+        if (this.screen === 'select') void this.startPreview();
+        else if (this.onMainMenu) void this.startMenu();
+      }
       this.last = performance.now();
     });
     document.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -733,6 +751,14 @@ export class App {
         if (save.tutorialDone) this.act('to-select', el);
         else this.show('first');
         break;
+      case 'daily': {
+        const id = this.today();
+        this.song = SONGS.findIndex((s) => s.id === id);
+        save.lastSong = id;
+        persist();
+        this.leave();
+        break;
+      }
       case 'skip-tutorial':
         save.tutorialDone = true;
         persist();

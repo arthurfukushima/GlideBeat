@@ -94,11 +94,13 @@ The screen splits down the middle: the left thumb plays the left half, the right
 - A new level opens songs, puts clothes, hairstyles and colours in the shop, and brings 100 gold.
 - "Style your dancer" is the shop. Anything can be tried on; buying it takes gold and the right level. A piece brings one colour, the others are bought one by one. Taking clothes off is free.
 - Locked songs can be heard in the list, but not played.
+- **Today's song:** one of the open songs each day, on the title screen and marked in the list. Finishing it with a C or better, in any mode and difficulty, pays 100 gold, and 25 more for every day in a row, up to 250. A day without it starts the count again. The day turns at the player's midnight, and no server is involved.
 
 To tune it:
 
 - Rewards, XP per level and which level opens which song: `src/meta/progress.ts`. A new song needs a line in `SONG_LEVELS`, or it is open from the start.
 - Prices and levels of clothes, hairstyles and colours: `src/meta/shop.ts`. What a new player has is `starterOutfit` in `src/dancer/wardrobe.ts`.
+- The bonus of today's song, and which song it is: `src/meta/daily.ts`.
 - The show after a song: `src/ui/rewards.ts`; the coins and sparks over the menus: `src/ui/loot.ts`; the coins during a song: `coins` in `src/game/playfield.ts`.
 - On the development server, `/?xp=5000&gold=9000` starts with that much and saves it. `&auto=perfect&song=gold-shoes&from=80` goes almost straight to a reward; the test player only shows it and earns nothing.
 

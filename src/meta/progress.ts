@@ -3,6 +3,7 @@
 
 import type { Difficulty } from '../charts/types.ts';
 import type { Mode } from '../core/store.ts';
+import { bonusFor } from './daily.ts';
 
 /** XP and gold. */
 type Pay = readonly [xp: number, gold: number];
@@ -61,6 +62,8 @@ export interface Run {
   /** Finished, with the boss beaten if there was one. */
   won: boolean;
   record?: 'first' | 'best';
+  /** Days in a row, if this run is the one that earns the bonus of today's song. */
+  daily?: number;
 }
 export interface Line { label: string; count?: number; xp: number; gold: number }
 export interface Reward { lines: Line[]; xp: number; gold: number }
@@ -78,6 +81,7 @@ export function rewardOf(run: Run): Reward {
     add(`Rank ${run.rank}`, REWARDS.rank[run.rank]);
     if (run.fullCombo) add('Full combo', REWARDS.fullCombo);
     if (run.record) add(run.record === 'first' ? 'First clear' : 'New best', REWARDS[run.record]);
+    if (run.daily) add(`Daily song, day ${run.daily}`, [0, bonusFor(run.daily)]);
   }
   return { lines, xp: lines.reduce((s, l) => s + l.xp, 0), gold: lines.reduce((s, l) => s + l.gold, 0) };
 }
